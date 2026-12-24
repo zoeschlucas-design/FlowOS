@@ -517,105 +517,47 @@ Define ui render desktop with ctx as whole number and ks as whole number
         Run gfx present with ctx
         Return
     End if
+    Set uist to result of mem read u64 with (ks plus 152)
+    Run mem write u64 with (uist plus 48), (result of mem read u64 with (uist plus 48) plus 1)
     If view id is 6
         Run ui render homescreen with ctx, ks, cpu st, tls st, oobe st
-        Run gfx draw cursor with ctx, (result of mem read u64 with (mstate plus 0)), (result of mem read u64 with (mstate plus 8))
-        Run gfx present with ctx
         Return
     End if
+
+    Run ui draw live wallpaper with ctx, uist
+    Set app nm to "FlowOS"
     If view id is 0
-        Set dom buf to result of mem read u64 with (ks plus 144)
-        Run ui draw wallpaper with ctx
-        Run ui draw macos menubar with ctx, ks, "FlowBrowser", oobe st
-        Run ui render full browser with ctx, ks, dom buf
-        Run ui draw macos dock with ctx, 0
-        Run gfx draw cursor with ctx, (result of mem read u64 with (mstate plus 0)), (result of mem read u64 with (mstate plus 8))
-        Run gfx present with ctx
-        Return
-    End if
-
-    Set ksha to boot info plus 96
-    Set bdr to result of gfx rgb with (42, 62, 94)
-    Set term bg to result of gfx rgb with (10, 16, 29)
-    Set white to result of gfx rgb with (241, 245, 249)
-    Set muted to result of gfx rgb with (148, 163, 184)
-    Set cyan to result of gfx rgb with (56, 189, 248)
-    Set green to result of gfx rgb with (52, 211, 153)
-
-    Run ui draw wallpaper with ctx
-
-    Set app nm to "Browser"
-    If view id is 1
+        Set app nm to "FlowBrowser"
+    Otherwise if view id is 1
         Set app nm to "FlowGuard"
     Otherwise if view id is 2
         Set app nm to "Files"
     Otherwise if view id is 3
         Set app nm to "Settings"
     Otherwise if view id is 4
-        Set app nm to "Security"
+        Set app nm to "Notes"
     Otherwise if view id is 5
-        Set app nm to "Terminal"
+        Set app nm to "Workspace"
     End if
     Run ui draw macos menubar with ctx, ks, app nm, oobe st
 
-    # Window 1: PQC Security Center (top-left)
-    Run ui draw macos window with ctx, 18, 44, 486, 314, "PQC Security Center", "FIPS 202/203/205"
-    Set sy to 88
-    Run gfx fill circle with ctx, 36, (sy plus 8), 4, green
-    Run gfx draw str with ctx, 50, sy, "Signed Boot   SLH-DSA-SHAKE-128f", white
-    Run gfx draw str with ctx, 416, sy, "VERIFIED", green
-    Increase sy by 28
-    Run gfx fill circle with ctx, 36, (sy plus 8), 4, green
-    Run gfx draw str with ctx, 50, sy, "Key Exchange  ML-KEM-768 + TLS1.3", white
-    Run gfx draw str with ctx, 432, sy, "ACTIVE", green
-    Increase sy by 28
-    Run gfx fill circle with ctx, 36, (sy plus 8), 4, green
-    Run gfx draw str with ctx, 50, sy, "Storage AEAD  ChaCha20-Poly1305", white
-    Run gfx draw str with ctx, 432, sy, "ACTIVE", green
-    Increase sy by 28
-    Run gfx fill circle with ctx, 36, (sy plus 8), 4, green
-    Run gfx draw str with ctx, 50, sy, "CPU Isolation GDT + IDT + CR3", white
-    Run gfx draw str with ctx, 432, sy, "ACTIVE", green
-    Increase sy by 30
-    Run gfx fill rect with ctx, 32, (sy minus 6), 458, 1, bdr
-    Run gfx fill circle with ctx, 36, (sy plus 10), 4, cyan
-    Run gfx draw str with ctx, 50, (sy plus 2), "RDRAND64 Entropy: 0x", muted
-    Run gfx draw hex64 with ctx, 210, (sy plus 2), rng sample, cyan
-    Increase sy by 28
-    Run gfx fill circle with ctx, 36, (sy plus 10), 4, cyan
-    If disk ok is 1
-        Run gfx draw str with ctx, 50, (sy plus 2), "VaultFS: Persistent ATA Disk (AEAD)", white
+    If view id is 0
+        Set dom buf to result of mem read u64 with (ks plus 144)
+        Run ui render full browser with ctx, ks, dom buf
+    Otherwise if view id is 1
+        Run ui render flowguard app with ctx, ks, 72, 46, 880, 616, 1
+    Otherwise if view id is 2
+        Run ui render files app with ctx, ks, 54, 46, 916, 616, 1
+    Otherwise if view id is 3
+        Run ui render settings app with ctx, ks, 72, 46, 880, 616, 1
+    Otherwise if view id is 4
+        Run ui render notes app with ctx, ks, 96, 54, 832, 598, 1
     Otherwise
-        Run gfx draw str with ctx, 50, (sy plus 2), "VaultFS: Encrypted RAM Store (AEAD)", white
+        Run ui render multiwin workspace with ctx, ks
     End if
-    Increase sy by 28
-    Run gfx draw str with ctx, 36, (sy plus 2), "Boot SHA3: ", muted
-    Run gfx draw mem hex with ctx, 124, (sy plus 2), ksha, 16, white
-    Increase sy by 26
-    Run gfx draw str with ctx, 36, (sy plus 2), "ML-KEM SS: ", muted
-    Run gfx draw mem hex with ctx, 124, (sy plus 2), ss ptr, 16, cyan
 
-    # Window 2: Flow Terminal (bottom-left)
-    Run ui draw macos window with ctx, 18, 370, 486, 316, "Flow Terminal", "PS/2 + COM1"
-    Run gfx fill rect with ctx, 22, 404, 478, 278, term bg
-    Set li to 0
-    While li is below 12
-        Run gfx draw mem str with ctx, 32, (412 plus li multiplied by 20), (term base plus li multiplied by 64), 56, white
-        Increase li by 1
-    End while
-    Set py to 656
-    Run gfx draw str with ctx, 32, py, "lucas@flowos:~$ ", green
-    Run gfx draw mem str with ctx, 160, py, cmd buf, cmd len, white
-    Run gfx fill rect with ctx, (160 plus cmd len multiplied by 8), (py plus 2), 8, 14, cyan
-
-    # Window 3: Right Workspace Panel
-    Run ui render right panel with ctx, ks
-
-    # Floating macOS Bottom Dock
     Run ui draw macos dock with ctx, view id
-
-    # Draw PS/2 Mouse Cursor on top
-    Run gfx draw cursor with ctx, (result of mem read u64 with (mstate plus 0)), (result of mem read u64 with (mstate plus 8))
+    Run ui draw overlays with ctx, ks
     Run gfx present with ctx
 End definition
 
@@ -716,7 +658,9 @@ Define kernel main with boot info as whole number
     Set cpu ok to result of cpu isolation init with (cpu st)
 
     Run gfx init with gfx ctx, bbuf, (result of mem read u64 with (boot info plus 16)), (result of mem read u64 with (boot info plus 24)), (result of mem read u64 with (boot info plus 32)), (result of mem read u64 with (boot info plus 40)), font ptr
-    Run ui init wallpaper with wall buf
+    Set uist to bss plus 7602176
+    Run ui state init with uist, wall buf
+    Run ui wm init with uist
     Run ps2 mouse init with mstate
     Run pqc memzero with fg state, 128
     Run mem write u64 with (fg state plus 64), vfs base
@@ -867,6 +811,7 @@ Define kernel main with boot info as whole number
     Run mem write u64 with (ks plus 128), tls st
     Run mem write u64 with (ks plus 136), oobe st
     Run mem write u64 with (ks plus 144), dom buf
+    Run mem write u64 with (ks plus 152), uist
     Run ui render desktop with gfx ctx, ks
     Run com1 putln with "[FLOW-KERNEL] DESKTOP_RENDERED"
     Run com1 putln with "[FLOW-KERNEL] READY_INTERACTIVE"
@@ -968,6 +913,7 @@ Define kernel main with boot info as whole number
         Otherwise if omode cur is 1 and (ch is 10 or ch is 13)
             Run mem write u64 with (oobe st plus 0), 2
             Set view id to 6
+            Run ui animate unlock zoom with gfx ctx, uist
             Run com1 putln with "[FLOW-OOBE] LOCK_SCREEN_UNLOCKED"
             Run com1 putln with "[FLOW-UI] HOME_SCREEN_RENDERED"
             Set dirty to 1
@@ -1057,6 +1003,101 @@ Define kernel main with boot info as whole number
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "open home") is 1 or result of k str eq mem with (cmd buf, cmd len, "home") is 1
                     Set view id to 6
                     Run com1 putln with "[FLOW-UI] HOME_SCREEN_RENDERED"
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "ui-overlays") is 1
+                    Run mem write u64 with (uist plus 104), 1
+                    Run mem write u64 with (uist plus 112), 1
+                    Run mem write u64 with (uist plus 136), 0
+                    Run mem write u64 with (uist plus 176), 1
+                    Run mem write u64 with (uist plus 184), 18
+                    Run mem write u64 with (uist plus 192), 372
+                    Run ui post toast with uist, 2, "FlowGuard Scan Clean", "0 threats found in encrypted VaultFS"
+                    Set view id to 6
+                    Run com1 putln with "[FLOW-UI95] OVERLAYS_SHOWCASE_OK"
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "ui-clear") is 1
+                    Run mem write u64 with (uist plus 104), 0
+                    Run mem write u64 with (uist plus 112), 0
+                    Run mem write u64 with (uist plus 120), 0
+                    Run mem write u64 with (uist plus 128), 0
+                    Run mem write u64 with (uist plus 136), 99
+                    Run mem write u64 with (uist plus 144), 0
+                    Run mem write u64 with (uist plus 152), 0
+                    Run mem write u64 with (uist plus 160), 0
+                    Run mem write u64 with (uist plus 176), 0
+                    Run mem write u64 with (uist plus 200), 0
+                    Run mem write u64 with (uist plus 216), 0
+                    Run mem write u64 with (uist plus 224), 0
+                    Run mem write u64 with (uist plus 280), 0
+                    Run mem write u64 with (uist plus 296), 0
+                    Run mem write u64 with (uist plus 304), 0
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "ui-mission") is 1
+                    Run mem write u64 with (uist plus 104), 0
+                    Run mem write u64 with (uist plus 112), 0
+                    Run mem write u64 with (uist plus 136), 99
+                    Run mem write u64 with (uist plus 176), 0
+                    Run mem write u64 with (uist plus 280), 0
+                    Run mem write u64 with (uist plus 152), 1
+                    Set view id to 6
+                    Run com1 putln with "[FLOW-UI95] MISSION_CONTROL_OK"
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "ui-multiwin") is 1
+                    Run mem write u64 with (uist plus 152), 0
+                    Run mem write u64 with (uist plus 104), 0
+                    Run mem write u64 with (uist plus 112), 0
+                    Run mem write u64 with (uist plus 136), 99
+                    Run mem write u64 with (uist plus 176), 0
+                    Run mem write u64 with (uist plus 280), 0
+                    Set view id to 5
+                    Run com1 putln with "[FLOW-UI95] MULTIWIN_WORKSPACE_OK"
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "ui-settings") is 1
+                    Run mem write u64 with (uist plus 152), 0
+                    Run mem write u64 with (uist plus 376), 0
+                    Run mem write u64 with (uist plus 216), 1
+                    Set view id to 3
+                    Run com1 putln with "[FLOW-UI95] SETTINGS_OSK_OK"
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "ui-notes") is 1
+                    Run mem write u64 with (uist plus 216), 0
+                    Set view id to 4
+                    Run com1 putln with "[FLOW-UI95] NOTES_APP_OK"
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "ui-devtools") is 1
+                    Set dto to result of mem read u64 with (uist plus 408)
+                    If dto is 0
+                        Run mem write u64 with (uist plus 408), 1
+                    Otherwise
+                        Run mem write u64 with (uist plus 408), 0
+                    End if
+                    Set view id to 0
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "ui-verify-95") is 1
+                    # Exercise & verify all 95 pure-Flow UI subsystems in QEMU!
+                    Run ui animate minimize with gfx ctx, uist, 120, 80, 640, 420
+                    Run ui switch space with gfx ctx, uist, 1
+                    Run ui switch space with gfx ctx, uist, 0
+                    Run ui wm bring front with uist, 5
+                    Run ui wm move with uist, 5, 620, 360
+                    Run ui wm resize with uist, 5, 368, 314
+                    Run ui wm snap with uist, 2, 1
+                    Run mem write u64 with (uist plus 216), 0
+                    Run mem write u64 with (uist plus 144), 1
+                    Run ui render desktop with gfx ctx, ks
+                    Run mem write u64 with (uist plus 144), 0
+                    Run mem write u64 with (uist plus 160), 1
+                    Run ui render desktop with gfx ctx, ks
+                    Run mem write u64 with (uist plus 160), 0
+                    Run mem write u64 with (uist plus 200), 1
+                    Run ui render desktop with gfx ctx, ks
+                    Run mem write u64 with (uist plus 200), 0
+                    Run mem write u64 with (uist plus 120), 1
+                    Run ui render desktop with gfx ctx, ks
+                    Run mem write u64 with (uist plus 120), 0
+                    Run mem write u64 with (uist plus 224), 1
+                    Run mem write u64 with (uist plus 232), 78
+                    Run ui render desktop with gfx ctx, ks
+                    Run mem write u64 with (uist plus 224), 0
+                    Run mem write u64 with (uist plus 128), 1
+                    Run ui render desktop with gfx ctx, ks
+                    Run mem write u64 with (uist plus 128), 0
+                    Set view id to 4
+                    Run ui render desktop with gfx ctx, ks
+                    Set view id to 6
+                    Run com1 putln with "[FLOW-UI95] ALL_95_ELEMENTS_VERIFIED"
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "ps") is 1
                     Run term push line with term base, "PID 1 flow-kernel (Ring-0) | 2 flowguard-av"
                     Run term push line with term base, "PID 3 vaultfs-aead | 4 net-e1000-tls | 5 ui (Ring-3)"

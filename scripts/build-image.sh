@@ -38,7 +38,7 @@ grep -q '^FLOW_UEFI_HEX_BEGIN$' build/pure/bios.hex || { grep -v '^$' build/pure
 "$HEX2BIN" FLOW_UEFI_HEX_BEGIN FLOW_UEFI_HEX_END < build/pure/bios.hex > build/BOOTX64.EFI
 
 echo "=== [3/5] Compiling 100% pure-Flow KERNEL.ELF (bare-elf64, zero C) ==="
-cat crypto/sha3.flow crypto/sha256.flow crypto/chacha20_poly1305.flow crypto/x25519.flow crypto/ml_kem768.flow shared/flow_font.flow shared/flow_gfx.flow kernel/cpu_isolation.flow kernel/ata_vault.flow kernel/flowguard.flow kernel/net_e1000.flow kernel/tls13.flow kernel/ps2_mouse.flow kernel/ui_shell.flow kernel/flow_css_js.flow kernel/flow_browser.flow kernel/flow_kernel.flow > build/pure/kernel_all.flow
+cat crypto/sha3.flow crypto/sha256.flow crypto/chacha20_poly1305.flow crypto/x25519.flow crypto/ml_kem768.flow shared/flow_font.flow shared/flow_gfx.flow kernel/cpu_isolation.flow kernel/ata_vault.flow kernel/flowguard.flow kernel/net_e1000.flow kernel/tls13.flow kernel/ps2_mouse.flow kernel/ui_theme.flow kernel/ui_widgets.flow kernel/ui_wm.flow kernel/ui_overlays.flow kernel/flow_css_js.flow kernel/flow_browser.flow kernel/ui_apps.flow kernel/ui_shell.flow kernel/flow_kernel.flow > build/pure/kernel_all.flow
 { printf 'bare-elf64
 1
 '; wc -l < build/pure/kernel_all.flow | tr -d ' '; cat build/pure/kernel_all.flow; } > build/pure/kernel.in

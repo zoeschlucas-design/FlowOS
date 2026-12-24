@@ -1,0 +1,400 @@
+# ==============================================================================
+# FlowOS v0.6 — Theme, Accent Palette, 4 Procedural Wallpapers & Live Aurora
+# Elements #40, #41, #42, #43 | 100% Pure Flow
+# ==============================================================================
+
+Define ui write str with dst as whole number and maxn as whole number and s as text returning whole number
+    Set n to length of s
+    If n is greater than maxn minus 1
+        Set n to maxn minus 1
+    End if
+    Set i to 1
+    While i is at most n
+        Run mem write u8 with (dst plus i minus 1), (byte i of s)
+        Increase i by 1
+    End while
+    Run mem write u8 with (dst plus n), 0
+    Return n
+End definition
+
+# Element #43: System-Wide Accent Color Palette (0=Flow Blue, 1=Violet, 2=Emerald, 3=Amber, 4=Rose, 5=Cyan)
+Define ui accent rgb with acc id as whole number returning whole number
+    If acc id is 1
+        Return result of gfx rgb with (139, 92, 246)
+    Otherwise if acc id is 2
+        Return result of gfx rgb with (16, 185, 129)
+    Otherwise if acc id is 3
+        Return result of gfx rgb with (245, 158, 11)
+    Otherwise if acc id is 4
+        Return result of gfx rgb with (244, 63, 94)
+    Otherwise if acc id is 5
+        Return result of gfx rgb with (6, 182, 212)
+    End if
+    Return result of gfx rgb with (36, 132, 240)
+End definition
+
+Define ui accent r with acc id as whole number returning whole number
+    If acc id is 1
+        Return 139
+    Otherwise if acc id is 2
+        Return 16
+    Otherwise if acc id is 3
+        Return 245
+    Otherwise if acc id is 4
+        Return 244
+    Otherwise if acc id is 5
+        Return 6
+    End if
+    Return 36
+End definition
+
+Define ui accent g with acc id as whole number returning whole number
+    If acc id is 1
+        Return 92
+    Otherwise if acc id is 2
+        Return 185
+    Otherwise if acc id is 3
+        Return 158
+    Otherwise if acc id is 4
+        Return 63
+    Otherwise if acc id is 5
+        Return 182
+    End if
+    Return 132
+End definition
+
+Define ui accent b with acc id as whole number returning whole number
+    If acc id is 1
+        Return 246
+    Otherwise if acc id is 2
+        Return 129
+    Otherwise if acc id is 3
+        Return 11
+    Otherwise if acc id is 4
+        Return 94
+    Otherwise if acc id is 5
+        Return 212
+    End if
+    Return 240
+End definition
+
+# Element #42: Light, Dark & Midnight Themes (0=Dark, 1=Light, 2=Midnight)
+# slot: 0=cardR, 1=cardG, 2=cardB, 3=textRGB, 4=mutedRGB, 5=barRGB, 6=borderRGB, 7=cardAlpha
+Define ui theme val with mode as whole number and slot as whole number returning whole number
+    If mode is 1
+        # Light Glass Theme
+        If slot is 0
+            Return 238
+        Otherwise if slot is 1
+            Return 244
+        Otherwise if slot is 2
+            Return 252
+        Otherwise if slot is 3
+            Return result of gfx rgb with (15, 23, 42)
+        Otherwise if slot is 4
+            Return result of gfx rgb with (71, 85, 105)
+        Otherwise if slot is 5
+            Return result of gfx rgb with (232, 239, 248)
+        Otherwise if slot is 6
+            Return result of gfx rgb with (196, 210, 228)
+        End if
+        Return 226
+    Otherwise if mode is 2
+        # Midnight OLED Theme
+        If slot is 0
+            Return 11
+        Otherwise if slot is 1
+            Return 14
+        Otherwise if slot is 2
+            Return 24
+        Otherwise if slot is 3
+            Return result of gfx rgb with (244, 248, 255)
+        Otherwise if slot is 4
+            Return result of gfx rgb with (136, 152, 178)
+        Otherwise if slot is 5
+            Return result of gfx rgb with (8, 10, 18)
+        Otherwise if slot is 6
+            Return result of gfx rgb with (38, 48, 72)
+        End if
+        Return 236
+    End if
+    # Default: Dark Frosted Glass Theme (0)
+    If slot is 0
+        Return 22
+    Otherwise if slot is 1
+        Return 31
+    Otherwise if slot is 2
+        Return 50
+    Otherwise if slot is 3
+        Return result of gfx rgb with (241, 245, 249)
+    Otherwise if slot is 4
+        Return result of gfx rgb with (154, 172, 196)
+    Otherwise if slot is 5
+        Return result of gfx rgb with (14, 21, 36)
+    Otherwise if slot is 6
+        Return result of gfx rgb with (68, 92, 128)
+    End if
+    Return 218
+End definition
+
+# Element #41: Multi-Wallpaper Gallery (4 procedural 1024x768 wallpapers cached in wall_buf)
+# kind: 0=Volumetric Aurora, 1=Deep Dusk, 2=Emerald Mist, 3=Obsidian Silk
+Define ui render wallpaper kind with wall buf as whole number and kind as whole number
+    Set y to 0
+    While y is below 768
+        Set row0 to wall buf plus y multiplied by 4096
+        Set row1 to wall buf plus (y plus 1) multiplied by 4096
+        Set br0 to 8 plus result of bshr with (y multiplied by 18, 10)
+        Set bg0 to 13 plus result of bshr with (y multiplied by 28, 10)
+        Set bb0 to 30 plus result of bshr with (y multiplied by 56, 10)
+        If kind is 1
+            # Deep Dusk (warm indigo -> twilight plum -> amber horizon)
+            Set br0 to 18 plus result of bshr with (y multiplied by 44, 10)
+            Set bg0 to 12 plus result of bshr with (y multiplied by 20, 10)
+            Set bb0 to 36 plus result of bshr with (y multiplied by 34, 10)
+        Otherwise if kind is 2
+            # Emerald Mist (deep forest teal -> luminous jade)
+            Set br0 to 6 plus result of bshr with (y multiplied by 14, 10)
+            Set bg0 to 20 plus result of bshr with (y multiplied by 42, 10)
+            Set bb0 to 26 plus result of bshr with (y multiplied by 38, 10)
+        Otherwise if kind is 3
+            # Obsidian Silk (minimalist graphite -> silver sapphire sheen)
+            Set br0 to 10 plus result of bshr with (y multiplied by 14, 10)
+            Set bg0 to 12 plus result of bshr with (y multiplied by 16, 10)
+            Set bb0 to 18 plus result of bshr with (y multiplied by 22, 10)
+        End if
+
+        Set dy1 to y minus 190
+        Set dy1s to dy1 multiplied by dy1
+        Set dy2 to y minus 550
+        Set dy2s to dy2 multiplied by dy2
+        Set dy3 to y minus 640
+        Set dy3s to dy3 multiplied by dy3
+
+        Set x to 0
+        While x is below 1024
+            Set rr to br0
+            Set gg to bg0
+            Set bb to bb0
+
+            Set dx1 to x minus 785
+            Set d1 to result of bshr with (dx1 multiplied by dx1 plus dy1s, 11)
+            If d1 is below 96
+                Set w1 to 96 minus d1
+                Set w1q to result of bshr with (w1 multiplied by w1, 6)
+                If kind is 1
+                    Increase rr by result of bshr with (w1q multiplied by 138, 8)
+                    Increase gg by result of bshr with (w1q multiplied by 52, 8)
+                    Increase bb by result of bshr with (w1q multiplied by 92, 8)
+                Otherwise if kind is 2
+                    Increase rr by result of bshr with (w1q multiplied by 16, 8)
+                    Increase gg by result of bshr with (w1q multiplied by 128, 8)
+                    Increase bb by result of bshr with (w1q multiplied by 96, 8)
+                Otherwise if kind is 3
+                    Increase rr by result of bshr with (w1q multiplied by 44, 8)
+                    Increase gg by result of bshr with (w1q multiplied by 54, 8)
+                    Increase bb by result of bshr with (w1q multiplied by 78, 8)
+                Otherwise
+                    Increase rr by result of bshr with (w1q multiplied by 10, 8)
+                    Increase gg by result of bshr with (w1q multiplied by 78, 8)
+                    Increase bb by result of bshr with (w1q multiplied by 138, 8)
+                End if
+            End if
+
+            Set dx2 to x minus 500
+            Set d2 to result of bshr with (dx2 multiplied by dx2 plus dy2s, 11)
+            If d2 is below 110
+                Set w2 to 110 minus d2
+                Set w2q to result of bshr with (w2 multiplied by w2, 6)
+                If kind is 1
+                    Increase rr by result of bshr with (w2q multiplied by 120, 8)
+                    Increase gg by result of bshr with (w2q multiplied by 68, 8)
+                    Increase bb by result of bshr with (w2q multiplied by 40, 8)
+                Otherwise if kind is 2
+                    Increase rr by result of bshr with (w2q multiplied by 20, 8)
+                    Increase gg by result of bshr with (w2q multiplied by 96, 8)
+                    Increase bb by result of bshr with (w2q multiplied by 112, 8)
+                Otherwise if kind is 3
+                    Increase rr by result of bshr with (w2q multiplied by 32, 8)
+                    Increase gg by result of bshr with (w2q multiplied by 36, 8)
+                    Increase bb by result of bshr with (w2q multiplied by 52, 8)
+                Otherwise
+                    Increase rr by result of bshr with (w2q multiplied by 54, 8)
+                    Increase gg by result of bshr with (w2q multiplied by 44, 8)
+                    Increase bb by result of bshr with (w2q multiplied by 142, 8)
+                End if
+            End if
+
+            Set dx3 to x minus 180
+            Set d3 to result of bshr with (dx3 multiplied by dx3 plus dy3s, 11)
+            If d3 is below 88
+                Set w3 to 88 minus d3
+                Set w3q to result of bshr with (w3 multiplied by w3, 6)
+                Increase rr by result of bshr with (w3q multiplied by 14, 8)
+                Increase gg by result of bshr with (w3q multiplied by 64, 8)
+                Increase bb by result of bshr with (w3q multiplied by 104, 8)
+            End if
+
+            # Flowing diagonal volumetric silk ribbon
+            Set xc to x minus 512
+            Set wy to 612 minus result of bshr with (x multiplied by 3, 3) plus result of bshr with (xc multiplied by xc, 12)
+            Set dw to y minus wy
+            If dw is below 0
+                Set dw to 0 minus dw
+            End if
+            If dw is below 130
+                Set ww to 130 minus dw
+                Set wq to result of bshr with (ww multiplied by ww, 7)
+                If kind is 1
+                    Increase rr by result of bshr with (wq multiplied by 128, 8)
+                    Increase gg by result of bshr with (wq multiplied by 56, 8)
+                    Increase bb by result of bshr with (wq multiplied by 98, 8)
+                Otherwise if kind is 2
+                    Increase rr by result of bshr with (wq multiplied by 18, 8)
+                    Increase gg by result of bshr with (wq multiplied by 120, 8)
+                    Increase bb by result of bshr with (wq multiplied by 96, 8)
+                Otherwise if kind is 3
+                    Increase rr by result of bshr with (wq multiplied by 46, 8)
+                    Increase gg by result of bshr with (wq multiplied by 56, 8)
+                    Increase bb by result of bshr with (wq multiplied by 82, 8)
+                Otherwise
+                    Increase rr by result of bshr with (wq multiplied by 26, 8)
+                    Increase gg by result of bshr with (wq multiplied by 72, 8)
+                    Increase bb by result of bshr with (wq multiplied by 148, 8)
+                End if
+            End if
+
+            If rr is greater than 255
+                Set rr to 255
+            End if
+            If gg is greater than 255
+                Set gg to 255
+            End if
+            If bb is greater than 255
+                Set bb to 255
+            End if
+            Set col to result of gfx rgb with (rr, gg, bb)
+            Set col64 to result of bor with (col, result of bshl with (col, 32))
+            Set off to x multiplied by 4
+            Run mem write u64 with (row0 plus off), col64
+            Run mem write u64 with (row1 plus off), col64
+            Increase x by 2
+        End while
+        Increase y by 2
+    End while
+End definition
+
+# Element #40: Volumetric Aurora Live Wallpaper (blits cached wallpaper + subtle breathing glow)
+Define ui draw live wallpaper with ctx as whole number and uist as whole number
+    Set wbuf to result of mem read u64 with (uist plus 584)
+    Run gfx blit fast with ctx, wbuf
+    Set anim to result of mem read u64 with (uist plus 32)
+    If anim is 1
+        Set tk to result of mem read u64 with (uist plus 48)
+        Set ph to result of bmod with (tk, 16)
+        If ph is greater than 8
+            Set ph to 16 minus ph
+        End if
+        Set acc to result of ui accent rgb with (result of mem read u64 with (uist plus 8))
+        Run gfx fill circle alpha with ctx, (770 plus ph multiplied by 3), (186 plus ph multiplied by 2), 118, acc, (12 plus ph)
+        Run gfx fill circle alpha with ctx, (240 minus ph multiplied by 2), (610 minus ph), 96, acc, (10 plus ph)
+    End if
+End definition
+
+Define ui push notif with uist as whole number and msg as text
+    Set cnt to result of mem read u64 with (uist plus 544)
+    Set slot to result of bmod with (cnt, 6)
+    Set dst to uist plus 3072 plus slot multiplied by 64
+    Run pqc memzero with dst, 64
+    Set ln to result of ui write str with (dst, 62, msg)
+    If cnt is below 6
+        Run mem write u64 with (uist plus 544), (cnt plus 1)
+    End if
+End definition
+
+Define ui post toast with uist as whole number and kind as whole number and title as text and body as text
+    Set dnd to result of mem read u64 with (uist plus 264)
+    If dnd is 1
+        Return
+    End if
+    Run mem write u64 with (uist plus 280), 1
+    Run mem write u64 with (uist plus 288), kind
+    Run pqc memzero with (uist plus 4096), 256
+    Set l1 to result of ui write str with (uist plus 4096, 120, title)
+    Set l2 to result of ui write str with (uist plus 4224, 120, body)
+    Run ui push notif with uist, title
+End definition
+
+Define ui state init with uist as whole number and wall buf as whole number
+    Run pqc memzero with uist, 16384
+    Run mem write u64 with (uist plus 0), 0
+    Run mem write u64 with (uist plus 8), 0
+    Run mem write u64 with (uist plus 16), 0
+    Run mem write u64 with (uist plus 24), 100
+    Run mem write u64 with (uist plus 32), 1
+    Run mem write u64 with (uist plus 40), 1
+    Run mem write u64 with (uist plus 48), 3
+    Run mem write u64 with (uist plus 56), 0
+    Run mem write u64 with (uist plus 72), 0
+    Run mem write u64 with (uist plus 80), 1
+    Run mem write u64 with (uist plus 88), 7
+    Run mem write u64 with (uist plus 96), 1
+    Run mem write u64 with (uist plus 136), 99
+    Run mem write u64 with (uist plus 240), 78
+    Run mem write u64 with (uist plus 248), 88
+    Run mem write u64 with (uist plus 272), 1
+    Run mem write u64 with (uist plus 344), 99
+    Run mem write u64 with (uist plus 352), 99
+    Run mem write u64 with (uist plus 360), 99
+    Run mem write u64 with (uist plus 416), 100
+    Run mem write u64 with (uist plus 432), 1
+    Run mem write u64 with (uist plus 448), 100
+    Run mem write u64 with (uist plus 472), 2026
+    Run mem write u64 with (uist plus 496), 1
+    Run mem write u64 with (uist plus 584), wall buf
+
+    # Desktop Icon Grid Positions (6 icons, draggable via #23)
+    Set i to 0
+    While i is below 6
+        Set ip to uist plus 2048 plus i multiplied by 64
+        Set colx to 34
+        Set rowy to 54 plus i multiplied by 96
+        If i is at least 5
+            Set colx to 144
+            Set rowy to 54
+        End if
+        Run mem write u64 with (ip plus 0), colx
+        Run mem write u64 with (ip plus 8), rowy
+        Run mem write u64 with (ip plus 16), i
+        Run mem write u64 with (ip plus 24), 0
+        Run mem write u64 with (ip plus 32), 0
+        Increase i by 1
+    End while
+
+    # Seed Sparkline History (#29, #70)
+    Set s0 to 0
+    While s0 is below 24
+        Set sv to 24 plus (result of bmod with (s0 multiplied by 19 plus 11, 58))
+        Run mem write u64 with (uist plus 5120 plus s0 multiplied by 8), sv
+        Increase s0 by 1
+    End while
+
+    # Seed Quick Note (#28) & Notes App (#94)
+    Set qn to result of ui write str with (uist plus 4736, 120, "FlowOS v0.6: 95 UI elements live!")
+    Run mem write u64 with (uist plus 568), qn
+    Set sq to result of ui write str with (uist plus 4608, 120, "flow")
+    Run mem write u64 with (uist plus 576), sq
+
+    Set n0 to result of ui write str with (uist plus 6144, 240, "Welcome to FlowOS v0.6 Notes — AES/ChaCha20-Poly1305 VaultFS encrypted.")
+    Set n1 to result of ui write str with (uist plus 6400, 240, "Roadmap: Ring-3 ELF multitasking, X.509/PQC cert chains, USB/NVMe.")
+    Set n2 to result of ui write str with (uist plus 6656, 240, "Music Ideas: Glitch In My Orbit — futuristic dark atmospheric EDM-pop.")
+
+    # Seed Notification History (#11)
+    Run ui push notif with uist, "FlowGuard: Boot scan clean (0 threats)"
+    Run ui push notif with uist, "VaultFS: Encrypted disk mounted & verified"
+    Run ui push notif with uist, "FlowTLS: Live HTTPS TLS 1.3 connected"
+
+    # Pre-render default Aurora wallpaper (#41)
+    Run ui render wallpaper kind with wall buf, 0
+    Run com1 putln with "[FLOW-UI95] THEME_ENGINE_READY"
+End definition

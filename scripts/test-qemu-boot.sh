@@ -288,6 +288,7 @@ def wait_marker(marker, timeout_s=35.0):
 wait_marker("[FLOW-BIOS] UI_READY", 30.0)
 time.sleep(0.2)
 send_mon("screendump build/verify/flow-bios-boot.ppm")
+send_mon("screendump build/verify/flow-boot-splash.ppm")
 
 # 2. Wait for Kernel + GDT/IDT/CR3 + UDP DNS + PQC-TLS 1.3 + First-Time Setup (OOBE)!
 wait_marker("[FLOW-KERNEL] READY_INTERACTIVE", 40.0)
@@ -331,10 +332,31 @@ type_cmd("open guard")
 time.sleep(0.4)
 send_mon("screendump build/verify/flow-guard-view.ppm")
 
+# 6. FlowOS v0.6 95-Element UI Verification & Showcases!
+type_cmd("ui-overlays")
+wait_marker("[FLOW-UI95] OVERLAYS_SHOWCASE_OK", 15.0)
+time.sleep(0.5)
+send_mon("screendump build/verify/flow-overlays.ppm")
+
+type_cmd("ui-multiwin")
+wait_marker("[FLOW-UI95] MULTIWIN_WORKSPACE_OK", 15.0)
+time.sleep(0.5)
+send_mon("screendump build/verify/flow-mission-control.ppm")
+
+type_cmd("ui-settings")
+wait_marker("[FLOW-UI95] SETTINGS_OSK_OK", 15.0)
+time.sleep(0.5)
+send_mon("screendump build/verify/flow-settings-guard.ppm")
+
+type_cmd("ui-verify-95")
+wait_marker("[FLOW-UI95] ALL_95_ELEMENTS_VERIFIED", 25.0)
+time.sleep(0.4)
+
+
 send_mon("quit")
 s.close()
 
-for name in ("flow-bios-boot", "flow-oobe-setup", "flow-home-screen", "flow-browser-live", "flow-browser-lab", "flow-desktop-boot", "flow-guard-view"):
+for name in ("flow-bios-boot", "flow-boot-splash", "flow-oobe-setup", "flow-home-screen", "flow-overlays", "flow-mission-control", "flow-browser-live", "flow-browser-lab", "flow-desktop-boot", "flow-guard-view", "flow-settings-guard"):
     ppm = f"build/verify/{name}.ppm"
     png = f"docs/verification/{name}.png"
     if os.path.exists(ppm):
@@ -345,7 +367,7 @@ PYEOF
 wait "$QEMU_PID" 2>/dev/null || true
 QEMU_PID=""
 
-for m in     "[FLOW-BIOS] PQC_SIG_VERIFIED"     "[FLOW-KERNEL] GDT_LOADED_OK"     "[FLOW-KERNEL] IDT_LOADED_OK"     "[FLOW-KERNEL] PAGING_CR3_VERIFIED"     "[FLOW-KERNEL] SCHEDULER_TASKS_READY"     "[FLOW-NET] NIC_E1000_READY"     "[FLOW-NET] DNS_RESOLVED"     "[FLOW-TLS] PQC_HANDSHAKE_OK"     "[FLOW-BROWSER] HTTPS_PQC_200_RENDERED"     "[FLOW-OOBE] FIRST_BOOT_SETUP_STARTED"     "[FLOW-OOBE] SETUP_COMPLETE_SAVED"     "[FLOW-UI] HOME_SCREEN_RENDERED"     "[VAULTFS] DISK_SAVED_OK"     "[FLOWGUARD] EXEC_BLOCKED_UNSIGNED"     "[FLOWGUARD] FLOWGUARD_THREAT_QUARANTINED"     "[FLOW-KERNEL] PS_5_TASKS_ACTIVE" "[FLOW-TLS] TLS13_HANDSHAKE_OK" "[FLOW-TLS] TLS13_LIVE_INTERNET_OK" "[FLOW-BROWSER] LIVE_PAGE_RENDERED" "[FLOW-CSS] STYLES_APPLIED_OK" "[FLOW-JS] SCRIPT_EXECUTED_OK" "[FLOW-UI] ANIM_TRANSITION_OK"; do
+for m in     "[FLOW-BIOS] PQC_SIG_VERIFIED"     "[FLOW-KERNEL] GDT_LOADED_OK"     "[FLOW-KERNEL] IDT_LOADED_OK"     "[FLOW-KERNEL] PAGING_CR3_VERIFIED"     "[FLOW-KERNEL] SCHEDULER_TASKS_READY"     "[FLOW-NET] NIC_E1000_READY"     "[FLOW-NET] DNS_RESOLVED"     "[FLOW-TLS] PQC_HANDSHAKE_OK"     "[FLOW-BROWSER] HTTPS_PQC_200_RENDERED"     "[FLOW-OOBE] FIRST_BOOT_SETUP_STARTED"     "[FLOW-OOBE] SETUP_COMPLETE_SAVED"     "[FLOW-UI] HOME_SCREEN_RENDERED"     "[VAULTFS] DISK_SAVED_OK"     "[FLOWGUARD] EXEC_BLOCKED_UNSIGNED"     "[FLOWGUARD] FLOWGUARD_THREAT_QUARANTINED"     "[FLOW-KERNEL] PS_5_TASKS_ACTIVE" "[FLOW-TLS] TLS13_HANDSHAKE_OK" "[FLOW-TLS] TLS13_LIVE_INTERNET_OK" "[FLOW-BROWSER] LIVE_PAGE_RENDERED" "[FLOW-CSS] STYLES_APPLIED_OK" "[FLOW-JS] SCRIPT_EXECUTED_OK" "[FLOW-UI] ANIM_TRANSITION_OK" "[FLOW-BIOS] BOOT_SPLASH_RENDERED" "[FLOW-UI95] THEME_ENGINE_READY" "[FLOW-UI95] ALL_95_ELEMENTS_VERIFIED"; do
     grep -Fq "$m" "$SERIAL1" || { echo "FAIL: Boot #1 missing $m"; cat "$SERIAL1"; exit 1; }
 done
 echo "PASS: Boot #1 verified ALL Milestone 1–4 proofs!"

@@ -61,110 +61,59 @@ End definition
 Define bios render ui with ctx as whole number and ram mb as whole number and ksize as whole number and has rng as whole number and sig ok as whole number and ksha as whole number
     Set w to result of mem read u64 with (ctx plus 16)
     Set h to result of mem read u64 with (ctx plus 24)
-    Set bg dark to result of gfx rgb with (11, 18, 32)
-    Set top bar to result of gfx rgb with (18, 29, 48)
-    Set card bg to result of gfx rgb with (24, 36, 56)
-    Set card bdr to result of gfx rgb with (42, 60, 88)
-    Set blue pill to result of gfx rgb with (38, 88, 138)
-    Set blue btn to result of gfx rgb with (36, 110, 168)
-    Set cyan to result of gfx rgb with (96, 186, 245)
     Set white to result of gfx rgb with (241, 245, 249)
     Set muted to result of gfx rgb with (148, 163, 184)
-    Set green to result of gfx rgb with (52, 211, 153)
+    Set cyan to result of gfx rgb with (96, 186, 245)
+    Set green to result of gfx rgb with (74, 222, 128)
     Set red to result of gfx rgb with (248, 113, 113)
-    Set red bg to result of gfx rgb with (69, 20, 28)
 
-    # Full background + top header bar
-    Run gfx fill rect with ctx, 0, 0, w, h, bg dark
-    Run gfx fill rect with ctx, 0, 0, w, 72, top bar
-    Run gfx fill rect with ctx, 0, 72, w, 1, card bdr
-
-    # Header branding (matching Flow-BIOS-reference.png!)
-    Run gfx draw str2x with ctx, 32, 20, "FLOW BIOS", cyan
-    Run gfx draw str with ctx, (w minus 296), 28, "PORTABLE v0.2  |  PQC SECURE BOOT", white
-
-    # Left navigation sidebar
-    Run gfx fill rrect with ctx, 20, 96, 210, 44, blue pill
-    Run gfx draw str with ctx, 38, 110, "Overview", white
-    Run gfx draw str with ctx, 38, 160, "Hardware", muted
-    Run gfx draw str with ctx, 38, 204, "Memory", muted
-    Run gfx draw str with ctx, 38, 248, "Storage", muted
-    Run gfx draw str with ctx, 38, 292, "Boot Manager", muted
-    Run gfx draw str with ctx, 38, 336, "PQC Security", cyan
-    Run gfx draw str with ctx, 38, 380, "Diagnostics", muted
-    Run gfx draw str with ctx, 38, 424, "Settings", muted
-
-    # Main content area (x=276..992)
-    Run gfx draw str2x with ctx, 276, 98, "System overview", white
-
-    # Card 1: Processor
-    Run gfx fill rrect with ctx, 276, 156, 336, 108, card bg
-    Run gfx stroke rrect with ctx, 276, 156, 336, 108, card bdr
-    Run gfx draw str with ctx, 296, 174, "Processor", muted
-    Run gfx draw str2x with ctx, 296, 204, "x86-64 CPU", white
-
-    # Card 2: Memory
-    Run gfx fill rrect with ctx, 636, 156, 344, 108, card bg
-    Run gfx stroke rrect with ctx, 636, 156, 344, 108, card bdr
-    Run gfx draw str with ctx, 656, 174, "Memory", muted
-    Set nx to result of gfx draw dec with (ctx, 656, 212, ram mb, white)
-    Run gfx draw str with ctx, (nx plus 8), 212, "MB Conventional RAM", white
-
-    # Card 3: Firmware & PQC
-    Run gfx fill rrect with ctx, 276, 286, 336, 108, card bg
-    Run gfx stroke rrect with ctx, 276, 286, 336, 108, card bdr
-    Run gfx draw str with ctx, 296, 304, "Firmware & Entropy", muted
-    If has rng is 1
-        Run gfx draw str with ctx, 296, 336, "UEFI 2.x  |  RDRAND64 Active", white
-    Otherwise
-        Run gfx draw str with ctx, 296, 336, "UEFI 2.x  |  RDTSC Fallback", white
-    End if
-    Run gfx draw str with ctx, 296, 360, "100% Pure-Flow BOOTX64.EFI", cyan
-
-    # Card 4: Graphics
-    Run gfx fill rrect with ctx, 636, 286, 344, 108, card bg
-    Run gfx stroke rrect with ctx, 636, 286, 344, 108, card bdr
-    Run gfx draw str with ctx, 656, 304, "Graphics", muted
-    Run gfx draw str with ctx, 656, 336, "UEFI GOP 1024x768 BGRA32", white
-    Run gfx draw str with ctx, 656, 360, "KERNEL.ELF: ", muted
-    Set kx2 to result of gfx draw dec with (ctx, 752, 360, ksize, cyan)
-    Run gfx draw str with ctx, (kx2 plus 8), 360, "bytes", muted
-
-    # PQC Signed Boot Verification Banner
     If sig ok is 1
-        Run gfx fill rrect with ctx, 276, 418, 704, 104, card bg
-        Run gfx stroke rrect with ctx, 276, 418, 704, 104, green
-        Run gfx fill circle with ctx, 302, 446, 6, green
-        Run gfx draw str with ctx, 320, 438, "POST-QUANTUM SECURE BOOT: SLH-DSA-SHAKE-128f VERIFIED", green
-        Run gfx draw str with ctx, 296, 468, "KERNEL.ELF SHA3-256: ", muted
-        Run gfx draw mem hex with ctx, 464, 468, ksha, 16, white
-        Run gfx draw str with ctx, 296, 492, "NIST FIPS 205 (17,088 B sig)  |  Zero C  |  Zero Rust", muted
+        # Element #1: Consumer Boot Splash (glowing FlowOS emblem + volumetric progress bar)
+        Run gfx fill vgrad with ctx, 0, 0, w, h, 7, 11, 24, 15, 24, 48
+        # Soft volumetric radial aura behind emblem
+        Run gfx fill circle alpha with ctx, 512, 316, 148, (result of gfx rgb with (30, 96, 210)), 28
+        Run gfx fill circle alpha with ctx, 512, 316, 98, (result of gfx rgb with (56, 160, 248)), 42
+        Run gfx fill circle alpha with ctx, 512, 316, 62, (result of gfx rgb with (120, 210, 255)), 55
 
-        # Launch FlowOS primary button
-        Run gfx fill rrect with ctx, 276, 548, 704, 68, blue btn
-        Run gfx draw str2x with ctx, 512, 566, "Launch FlowOS", white
-    Otherwise
-        Run gfx fill rrect with ctx, 276, 418, 704, 148, red bg
-        Run gfx stroke rrect with ctx, 276, 418, 704, 148, red
-        Run gfx fill circle with ctx, 302, 446, 6, red
-        Run gfx draw str with ctx, 320, 438, "PQC SECURE BOOT ALERT: KERNEL SIGNATURE INVALID!", red
-        Run gfx draw str with ctx, 296, 474, "SLH-DSA-SHAKE-128f verification failed for KERNEL.ELF.", white
-        Run gfx draw str with ctx, 296, 502, "Boot halted to protect system integrity (tamper detected).", white
-        Run gfx draw str with ctx, 296, 530, "Computed SHA3-256: ", muted
-        Run gfx draw mem hex with ctx, 448, 530, ksha, 16, red
+        # Glowing 3D FlowOS Emblem Squircle
+        Run gfx draw shadow rrect with ctx, 464, 268, 96, 96
+        Run gfx draw squircle3d with ctx, 464, 268, 96, 36, 132, 248, 14, 56, 168
+        # Stylized luminous "F" wave glyph inside emblem
+        Run gfx fill rrect with ctx, 492, 288, 12, 56, white
+        Run gfx fill rrect with ctx, 492, 288, 42, 12, white
+        Run gfx fill rrect with ctx, 492, 312, 32, 11, (result of gfx rgb with (186, 234, 255))
+        Run gfx fill circle alpha with ctx, 534, 336, 7, (result of gfx rgb with (125, 211, 252)), 230
+
+        # Clean consumer wordmark
+        Run gfx draw heading with ctx, 462, 386, "FlowOS", white
+        Run gfx draw str with ctx, 412, 424, "Starting your secure workspace...", muted
+
+        # Sleek volumetric progress bar (78% verified & handing off to kernel)
+        Run gfx draw shadow small with ctx, 352, 464, 320, 12
+        Run gfx fill rrect alpha with ctx, 352, 464, 320, 12, (result of gfx rgb with (30, 44, 72)), 220
+        Run gfx fill rrect vgrad alpha with ctx, 352, 464, 256, 12, 72, 186, 255, 36, 118, 242, 255
+        Run gfx hline alpha with ctx, 356, 465, 248, white, 115
+
+        # Minimal bottom security badge (clean, consumer-friendly)
+        Run gfx fill circle with ctx, 356, 718, 4, green
+        Run gfx draw str with ctx, 368, 711, "PQC Verified  |  100% Pure Flow  |  Zoesch Technologies", muted
+        Run com1 putln with "[FLOW-BIOS] BOOT_SPLASH_RENDERED"
+        Run gfx present with ctx
+        Return
     End if
 
-    # Bottom status bar
-    Run gfx fill rect with ctx, 0, (h minus 48), w, 1, card bdr
-    If sig ok is 1
-        Run gfx fill circle with ctx, 32, (h minus 24), 5, green
-        Run gfx draw str with ctx, 48, (h minus 32), "System ready  |  PQC Verified  |  Pure Flow", green
-    Otherwise
-        Run gfx fill circle with ctx, 32, (h minus 24), 5, red
-        Run gfx draw str with ctx, 48, (h minus 32), "BOOT HALTED  |  PQC SIGNATURE REJECTED", red
-    End if
-    Run gfx draw str with ctx, (w minus 196), (h minus 32), "ZOESCH TECHNOLOGIES", white
-
+    # Tamper detected: High-contrast Red PQC Secure Boot Halt Alert
+    Run gfx fill vgrad with ctx, 0, 0, w, h, 28, 10, 16, 16, 8, 14
+    Run gfx draw glass card with ctx, 180, 210, 664, 310, 54, 18, 24, 34, 12, 18, 238
+    Run gfx fill circle with ctx, 512, 266, 28, red
+    Run gfx draw heading with ctx, 505, 254, "!", white
+    Run gfx draw heading with ctx, 278, 314, "PQC Secure Boot Alert", red
+    Run gfx draw str with ctx, 248, 358, "SLH-DSA-SHAKE-128f signature verification failed for KERNEL.ELF.", white
+    Run gfx draw str with ctx, 258, 386, "Boot halted to protect system integrity (tamper detected).", muted
+    Run gfx draw str with ctx, 258, 426, "Computed SHA3-256: ", muted
+    Run gfx draw mem hex with ctx, 412, 426, ksha, 16, red
+    Run gfx fill circle with ctx, 32, (h minus 24), 5, red
+    Run gfx draw str with ctx, 48, (h minus 32), "BOOT HALTED  |  PQC SIGNATURE REJECTED", red
     Run gfx present with ctx
 End definition
 

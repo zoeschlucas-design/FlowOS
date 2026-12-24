@@ -1,461 +1,393 @@
 # ==============================================================================
-# FlowOS v0.5 — 3D Glassmorphic Desktop Shell, Volumetric Aurora Wallpaper,
-# Sculpted 3D Icons, Dock Hover Lift & Smooth Double-Buffered Animations
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS v0.6 — Frosted 3D Glass Desktop Shell, Top Menu Bar, Clean Dock w/
+# Hover Tooltips & 3D Trash, OOBE, Lock Screen & Home Screen
+# Elements #2, #4, #5, #12-#16, #23, #39, #50 | 100% Pure Flow
 # ==============================================================================
 
-# Pre-render 1024x768 Volumetric Aurora Wallpaper ONCE into wall_buf (bss + 1048576, 3 MiB).
-# Uses smooth continuous radial blooms + flowing diagonal silk ribbon (zero banded rings!).
 Define ui init wallpaper with wall buf as whole number
-    Set y to 0
-    While y is below 768
-        Set row0 to wall buf plus y multiplied by 4096
-        Set row1 to wall buf plus (y plus 1) multiplied by 4096
-        # Vertical base sky gradient: deep midnight navy -> twilight indigo
-        Set br0 to 8 plus result of bshr with (y multiplied by 18, 10)
-        Set bg0 to 13 plus result of bshr with (y multiplied by 28, 10)
-        Set bb0 to 30 plus result of bshr with (y multiplied by 56, 10)
-
-        Set dy1 to y minus 190
-        Set dy1s to dy1 multiplied by dy1
-        Set dy2 to y minus 550
-        Set dy2s to dy2 multiplied by dy2
-        Set dy3 to y minus 640
-        Set dy3s to dy3 multiplied by dy3
-
-        Set x to 0
-        While x is below 1024
-            Set rr to br0
-            Set gg to bg0
-            Set bb to bb0
-
-            # Bloom 1: Upper-right electric cyan-sapphire volumetric orb (cx=785, cy=190)
-            Set dx1 to x minus 785
-            Set d1 to result of bshr with (dx1 multiplied by dx1 plus dy1s, 11)
-            If d1 is below 96
-                Set w1 to 96 minus d1
-                Set w1q to result of bshr with (w1 multiplied by w1, 6)
-                Increase rr by result of bshr with (w1q multiplied by 10, 8)
-                Increase gg by result of bshr with (w1q multiplied by 78, 8)
-                Increase bb by result of bshr with (w1q multiplied by 138, 8)
-            End if
-
-            # Bloom 2: Lower-center royal indigo-violet volumetric orb (cx=500, cy=550)
-            Set dx2 to x minus 500
-            Set d2 to result of bshr with (dx2 multiplied by dx2 plus dy2s, 11)
-            If d2 is below 110
-                Set w2 to 110 minus d2
-                Set w2q to result of bshr with (w2 multiplied by w2, 6)
-                Increase rr by result of bshr with (w2q multiplied by 54, 8)
-                Increase gg by result of bshr with (w2q multiplied by 44, 8)
-                Increase bb by result of bshr with (w2q multiplied by 142, 8)
-            End if
-
-            # Bloom 3: Lower-left deep aurora teal glow (cx=180, cy=640)
-            Set dx3 to x minus 180
-            Set d3 to result of bshr with (dx3 multiplied by dx3 plus dy3s, 11)
-            If d3 is below 88
-                Set w3 to 88 minus d3
-                Set w3q to result of bshr with (w3 multiplied by w3, 6)
-                Increase rr by result of bshr with (w3q multiplied by 12, 8)
-                Increase gg by result of bshr with (w3q multiplied by 68, 8)
-                Increase bb by result of bshr with (w3q multiplied by 108, 8)
-            End if
-
-            # Flowing diagonal volumetric silk ribbon (macOS Sequoia / Win11 Bloom wave)
-            Set xc to x minus 512
-            Set wy to 612 minus result of bshr with (x multiplied by 3, 3) plus result of bshr with (xc multiplied by xc, 12)
-            Set dw to y minus wy
-            If dw is below 0
-                Set dw to 0 minus dw
-            End if
-            If dw is below 130
-                Set ww to 130 minus dw
-                Set wq to result of bshr with (ww multiplied by ww, 7)
-                Increase rr by result of bshr with (wq multiplied by 26, 8)
-                Increase gg by result of bshr with (wq multiplied by 72, 8)
-                Increase bb by result of bshr with (wq multiplied by 148, 8)
-            End if
-
-            If rr is greater than 255
-                Set rr to 255
-            End if
-            If gg is greater than 255
-                Set gg to 255
-            End if
-            If bb is greater than 255
-                Set bb to 255
-            End if
-            Set col to result of gfx rgb with (rr, gg, bb)
-            Set col64 to result of bor with (col, result of bshl with (col, 32))
-            Set off to x multiplied by 4
-            Run mem write u64 with (row0 plus off), col64
-            Run mem write u64 with (row1 plus off), col64
-            Increase x by 2
-        End while
-        Increase y by 2
-    End while
+    Run ui render wallpaper kind with wall buf, 0
 End definition
 
-# Instant 64-bit blit of cached volumetric aurora wallpaper
 Define ui draw wallpaper with ctx as whole number
     Set bss to result of bss addr
-    Run gfx blit fast with ctx, (bss plus 1048576)
+    Set uist to bss plus 7602176
+    Run ui draw live wallpaper with ctx, uist
 End definition
 
-# 3D glossy macOS Traffic-Light Window Controls (with specular highlight dots)
 Define ui draw traffic lights with ctx as whole number and wx as whole number and wy as whole number
-    Run gfx fill circle with ctx, wx, wy, 6, 16736086
-    Run gfx blendpx with ctx, (wx minus 2), (wy minus 2), 16777215, 160
-    Run gfx fill circle with ctx, (wx plus 19), wy, 6, 16760110
-    Run gfx blendpx with ctx, (wx plus 17), (wy minus 2), 16777215, 160
-    Run gfx fill circle with ctx, (wx plus 38), wy, 6, 2673472
-    Run gfx blendpx with ctx, (wx plus 36), (wy minus 2), 16777215, 160
+    Run ui wm draw traffic lights with ctx, (wx minus 18), (wy minus 18), 1, 1
 End definition
 
-# 3D Glassmorphic macOS Window Frame (feathered shadow + translucent glass + specular rim)
 Define ui draw macos window with ctx as whole number and wx as whole number and wy as whole number and ww as whole number and wh as whole number and title as text and subtitle as text
-    Run gfx draw glass card with ctx, wx, wy, ww, wh, 26, 36, 54, 15, 21, 34, 238
-    # Subtle glass titlebar separator
-    Run gfx hline alpha with ctx, (wx plus 2), (wy plus 34), (ww minus 4), 16777215, 28
-    Run ui draw traffic lights with ctx, (wx plus 16), (wy plus 18)
-    Set tw to result of gfx measure str with (ctx, title, 0)
-    Run gfx draw str with ctx, (wx plus result of bshr with (ww minus tw, 1)), (wy plus 10), title, 15791358
-    If length of subtitle is greater than 0
-        Set sw to result of gfx measure str with (ctx, subtitle, 0)
-        Run gfx draw str with ctx, (wx plus ww minus sw minus 14), (wy plus 10), subtitle, 8827647
-    End if
-End definition
-
-# Translucent 3D Glass macOS Top Menu Bar (28px)
-Define ui draw macos menubar with ctx as whole number and ks as whole number and app name as text and oobe st as whole number
-    Run gfx fill rect alpha with ctx, 0, 0, 1024, 28, (result of gfx rgb with (12, 18, 30)), 195
-    Run gfx hline alpha with ctx, 0, 27, 1024, 16777215, 36
-    # 3D mini FlowOS badge
-    Run gfx fill rrect vgrad alpha with ctx, 12, 5, 18, 18, 66, 162, 255, 28, 102, 224, 255
-    Run gfx draw str with ctx, 17, 6, "F", 16777215
-    Run gfx draw str with ctx, 38, 6, app name, 16777215
-    Set mx0 to 38 plus result of gfx measure str with (ctx, app name, 0) plus 26
-    Run gfx draw str with ctx, mx0, 6, "File", 13687796
-    Run gfx draw str with ctx, (mx0 plus 42), 6, "Edit", 13687796
-    Run gfx draw str with ctx, (mx0 plus 86), 6, "View", 13687796
-    Run gfx draw str with ctx, (mx0 plus 136), 6, "Window", 13687796
-    Run gfx draw str with ctx, (mx0 plus 206), 6, "Help", 13687796
-
-    # Right status indicators
-    Run gfx fill circle with ctx, 718, 14, 4, 3463553
-    Run gfx draw str with ctx, 728, 6, "Protected", 13687796
-    Run gfx fill circle with ctx, 814, 14, 4, 4565503
-    Run gfx draw str with ctx, 824, 6, "Connected", 13687796
-    Run gfx fill rrect alpha with ctx, 906, 4, 58, 20, 16777215, 26
-    Run gfx draw str with ctx, 914, 6, "Search", 14806518
-    Run gfx draw str with ctx, 974, 6, "09:41", 16777215
-End definition
-
-# Sculpted 3D Squircle App Icons (gradient body + drop shadow + glossy dome + specular rim + vector glyph)
-# kind: 0=Files, 1=Browser, 2=FlowGuard, 3=Terminal, 4=Settings, 5=Document, 6=+ New File
-Define ui draw app glyph with ctx as whole number and ix as whole number and iy as whole number and sz as whole number and kind as whole number
-    If kind is 0
-        # Files: Warm Amber-Gold 3D Folder
-        Run gfx draw squircle3d with ctx, ix, iy, sz, 252, 186, 62, 214, 128, 24
-        Run gfx fill rrect with ctx, (ix plus 9), (iy plus 13), (sz minus 28), 7, 255
-        Run gfx fill rrect with ctx, (ix plus 9), (iy plus 13), (sz minus 28), 7, (result of gfx rgb with (255, 240, 198))
-        Run gfx fill rrect with ctx, (ix plus 8), (iy plus 18), (sz minus 16), (sz minus 26), (result of gfx rgb with (255, 248, 224))
-    Otherwise if kind is 1
-        # Browser: Radiant Sapphire-Cyan 3D Globe
-        Run gfx draw squircle3d with ctx, ix, iy, sz, 66, 178, 255, 22, 92, 218
-        Set cx to ix plus result of bshr with (sz, 1)
-        Set cy to iy plus result of bshr with (sz, 1)
-        Set rad to result of bshr with (sz, 1) minus 9
-        Run gfx fill circle with ctx, cx, cy, rad, (result of gfx rgb with (110, 214, 255))
-        Run gfx fill circle with ctx, cx, cy, (rad minus 2), (result of gfx rgb with (32, 128, 236))
-        Run gfx fill rect with ctx, (cx minus rad plus 2), cy, (rad multiplied by 2 minus 4), 2, 16777215
-        Run gfx fill rect with ctx, cx, (cy minus rad plus 2), 2, (rad multiplied by 2 minus 4), 16777215
-        Run gfx fill circle with ctx, cx, cy, 4, 16777215
-    Otherwise if kind is 2
-        # FlowGuard: Emerald-Teal 3D Shield
-        Run gfx draw squircle3d with ctx, ix, iy, sz, 44, 212, 148, 14, 134, 88
-        Set cx to ix plus result of bshr with (sz, 1)
-        Run gfx fill rrect with ctx, (cx minus 10), (iy plus 10), 20, 18, 16777215
-        Run gfx fill circle with ctx, cx, (iy plus 26), 9, 16777215
-        Run gfx fill rect with ctx, (cx minus 2), (iy plus 14), 4, 13, (result of gfx rgb with (18, 156, 104))
-        Run gfx fill rect with ctx, (cx minus 6), (iy plus 18), 12, 4, (result of gfx rgb with (18, 156, 104))
-    Otherwise if kind is 3
-        # Terminal: Obsidian-Indigo 3D Console
-        Run gfx draw squircle3d with ctx, ix, iy, sz, 64, 76, 118, 28, 34, 58
-        Run gfx draw str with ctx, (ix plus 11), (iy plus result of bshr with (sz, 1) minus 8), ">_", 11585535
-    Otherwise if kind is 4
-        # Settings: Brushed Violet-Slate 3D Gear
-        Run gfx draw squircle3d with ctx, ix, iy, sz, 138, 122, 224, 78, 66, 156
-        Set cx to ix plus result of bshr with (sz, 1)
-        Set cy to iy plus result of bshr with (sz, 1)
-        Run gfx fill circle with ctx, cx, cy, 11, 16777215
-        Run gfx fill circle with ctx, cx, cy, 5, (result of gfx rgb with (98, 84, 182))
-    Otherwise if kind is 5
-        # Document File: Sculpted Ivory-White 3D Folded Page
-        Run gfx draw shadow small with ctx, (ix plus 5), (iy plus 2), (sz minus 10), (sz minus 4)
-        Run gfx fill rrect vgrad alpha with ctx, (ix plus 5), (iy plus 2), (sz minus 10), (sz minus 4), 252, 254, 255, 222, 232, 246, 255
-        Run gfx fill rect with ctx, (ix plus sz minus 15), (iy plus 2), 10, 10, (result of gfx rgb with (184, 202, 226))
-        Run gfx fill rect with ctx, (ix plus 11), (iy plus 18), (sz minus 24), 3, (result of gfx rgb with (108, 138, 176))
-        Run gfx fill rect with ctx, (ix plus 11), (iy plus 25), (sz minus 22), 3, (result of gfx rgb with (134, 158, 190))
-        Run gfx fill rect with ctx, (ix plus 11), (iy plus 32), (sz minus 28), 3, (result of gfx rgb with (152, 174, 202))
-    Otherwise
-        # + New File: Frosted 3D Glass Squircle
-        Run gfx draw glass card with ctx, ix, iy, sz, sz, 48, 68, 102, 26, 38, 62, 195
-        Set cx to ix plus result of bshr with (sz, 1)
-        Set cy to iy plus result of bshr with (sz, 1)
-        Run gfx fill rect with ctx, (cx minus 8), (cy minus 1), 16, 3, 16777215
-        Run gfx fill rect with ctx, (cx minus 1), (cy minus 8), 3, 16, 16777215
-    End if
-End definition
-
-# Floating 3D Glass macOS Bottom Dock with PS/2 Mouse Hover Lift!
-Define ui draw macos dock with ctx as whole number and view id as whole number
-    Set dx to 288
-    Set dy to 690
-    Set dw to 448
-    Set dh to 68
-    Run gfx draw glass card with ctx, dx, dy, dw, dh, 34, 48, 72, 16, 24, 38, 212
-
-    # Check PS/2 mouse hover position (mstate at bss + 287488)
     Set bss to result of bss addr
+    Set uist to bss plus 7602176
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, title, subtitle, 1
+End definition
+
+# Element #5: Frosted Top Menu Bar (backdrop-blurred bar, emblem menu, active app, menus, Space, Search, Control Center, Clock)
+Define ui draw macos menubar with ctx as whole number and ks as whole number and app name as text and oobe st as whole number
+    Set uist to result of mem read u64 with (ks plus 152)
+    Set tmode to result of mem read u64 with (uist plus 0)
+    Set acc id to result of mem read u64 with (uist plus 8)
+    Set acc to result of ui accent rgb with (acc id)
+    Set do blur to result of mem read u64 with (uist plus 40)
+    Set bar col to result of ui theme val with (tmode, 5)
+    Set txt to result of ui theme val with (tmode, 3)
+    Set muted to result of ui theme val with (tmode, 4)
+    Set white to result of gfx rgb with (248, 250, 252)
+
+    If do blur is 1
+        Run gfx blur rect with ctx, 2, 2, 1020, 26, 2
+    End if
+    Run gfx fill rect alpha with ctx, 0, 0, 1024, 28, bar col, 206
+    Run gfx hline alpha with ctx, 0, 27, 1024, (result of ui theme val with (tmode, 6)), 140
+
+    # FlowOS Emblem System Menu trigger (#6)
+    Run gfx fill circle with ctx, 18, 14, 7, acc
+    Run gfx fill circle alpha with ctx, 16, 12, 3, white, 120
+
+    # Active App Name + App Menu Items (#7)
+    Run gfx draw str with ctx, 34, 6, app name, txt
+    Run gfx draw str with ctx, 136, 6, "File", muted
+    Run gfx draw str with ctx, 178, 6, "Edit", muted
+    Run gfx draw str with ctx, 222, 6, "View", muted
+    Run gfx draw str with ctx, 272, 6, "Window", muted
+    Run gfx draw str with ctx, 338, 6, "Help", muted
+
+    # Right Status Area: Space indicator (#20), Spotlight Search (#8), Control Center (#9), FlowGuard dot, Clock (#11)
+    Set sp to result of mem read u64 with (uist plus 56)
+    Run gfx fill rrect alpha with ctx, 636, 4, 68, 20, (result of gfx rgb with (30, 44, 70)), 200
+    If sp is 0
+        Run gfx draw str with ctx, 646, 6, "Space 1", white
+    Otherwise
+        Run gfx draw str with ctx, 646, 6, "Space 2", acc
+    End if
+
+    # Spotlight Search Pill (#8)
+    Run gfx fill rrect alpha with ctx, 712, 4, 86, 20, (result of gfx rgb with (30, 44, 70)), 210
+    Run gfx draw ring with ctx, 724, 13, 4, 1, 100, white, 0
+    Run gfx draw line with ctx, 727, 16, 730, 19, white
+    Run gfx draw str with ctx, 736, 6, "Search", white
+
+    # Control Center Toggle Pill (#9)
+    Run gfx fill rrect alpha with ctx, 806, 4, 78, 20, (result of gfx rgb with (30, 44, 70)), 210
+    Run gfx fill rrect with ctx, 814, 9, 12, 4, acc
+    Run gfx fill rrect with ctx, 814, 15, 12, 4, white
+    Run gfx draw str with ctx, 832, 6, "Control", white
+
+    # FlowGuard Green Dot + Clock (Notification Center trigger #11)
+    Run gfx fill circle with ctx, 898, 14, 4, (result of gfx rgb with (74, 222, 128))
+    Run gfx draw str with ctx, 910, 6, "Dec 24  04:17", txt
+End definition
+
+# Element #39: Sculpted 3D Gradient Squircle App Icons
+# kind: 0=Files, 1=Browser, 2=FlowGuard, 3=Notes, 4=Settings, 5=Calc/SysMon, 6=Trash, 7=Launchpad
+Define ui draw app glyph with ctx as whole number and ix as whole number and iy as whole number and sz as whole number and kind as whole number
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set cx to ix plus result of bshr with (sz, 1)
+    Set cy to iy plus result of bshr with (sz, 1)
+    If kind is 0
+        # Files: Cerulean 3D Folder
+        Run gfx draw squircle3d with ctx, ix, iy, sz, 66, 174, 255, 22, 106, 212
+        Run gfx fill rrect with ctx, (ix plus 8), (iy plus 10), 14, 6, (result of gfx rgb with (196, 232, 255))
+        Run gfx fill rrect with ctx, (ix plus 8), (iy plus 14), (sz minus 16), (sz minus 24), white
+    Otherwise if kind is 1
+        # FlowBrowser: Electric Azure Compass
+        Run gfx draw squircle3d with ctx, ix, iy, sz, 34, 184, 255, 20, 82, 218
+        Run gfx draw ring with ctx, cx, cy, (result of bshr with (sz, 2) plus 3), 2, 100, white, 0
+        Run gfx draw thick line with ctx, (cx minus 6), (cy plus 6), (cx plus 6), (cy minus 6), (result of gfx rgb with (255, 106, 98))
+    Otherwise if kind is 2
+        # FlowGuard: Luminous Emerald Shield
+        Run gfx draw squircle3d with ctx, ix, iy, sz, 52, 214, 134, 16, 138, 76
+        Run gfx fill circle with ctx, cx, cy, 10, white
+        Run gfx fill rect with ctx, (cx minus 2), (cy minus 6), 4, 12, (result of gfx rgb with (18, 156, 104))
+        Run gfx fill rect with ctx, (cx minus 6), (cy minus 2), 12, 4, (result of gfx rgb with (18, 156, 104))
+    Otherwise if kind is 3
+        # Notes: Warm Amber Pad
+        Run gfx draw squircle3d with ctx, ix, iy, sz, 250, 196, 56, 196, 128, 18
+        Run gfx fill rrect with ctx, (ix plus 10), (iy plus 10), (sz minus 20), (sz minus 20), white
+        Run gfx fill rect with ctx, (ix plus 13), (iy plus 17), (sz minus 26), 2, (result of gfx rgb with (186, 130, 32))
+        Run gfx fill rect with ctx, (ix plus 13), (iy plus 23), (sz minus 26), 2, (result of gfx rgb with (186, 130, 32))
+    Otherwise if kind is 4
+        # Settings: Brushed Violet-Slate Gear
+        Run gfx draw squircle3d with ctx, ix, iy, sz, 146, 126, 232, 78, 64, 162
+        Run gfx fill circle with ctx, cx, cy, 10, white
+        Run gfx fill circle with ctx, cx, cy, 4, (result of gfx rgb with (94, 78, 178))
+    Otherwise if kind is 5
+        # Calculator / SysMon: Obsidian Indigo
+        Run gfx draw squircle3d with ctx, ix, iy, sz, 82, 98, 144, 34, 44, 72
+        Run gfx draw str with ctx, (ix plus 10), (cy minus 8), "+=", white
+    Otherwise if kind is 6
+        # Element #16: 3D Glass Trash Bin
+        Run gfx draw squircle3d with ctx, ix, iy, sz, 92, 108, 138, 46, 58, 82
+        Run gfx fill rrect with ctx, (ix plus 10), (iy plus 11), (sz minus 20), 4, white
+        Run gfx stroke rrect with ctx, (ix plus 12), (iy plus 16), (sz minus 24), (sz minus 24), white
+        Run gfx draw line with ctx, (cx minus 3), (iy plus 19), (cx minus 3), (iy plus sz minus 11), white
+        Run gfx draw line with ctx, (cx plus 3), (iy plus 19), (cx plus 3), (iy plus sz minus 11), white
+    Otherwise
+        # Launchpad 3x3 Grid
+        Run gfx draw squircle3d with ctx, ix, iy, sz, 64, 132, 248, 92, 54, 212
+        Run gfx fill rect with ctx, (cx minus 8), (cy minus 8), 5, 5, white
+        Run gfx fill rect with ctx, (cx minus 2), (cy minus 8), 5, 5, white
+        Run gfx fill rect with ctx, (cx plus 4), (cy minus 8), 5, 5, white
+        Run gfx fill rect with ctx, (cx minus 8), (cy minus 2), 5, 5, white
+        Run gfx fill rect with ctx, (cx minus 2), (cy minus 2), 5, 5, white
+        Run gfx fill rect with ctx, (cx plus 4), (cy minus 2), 5, 5, white
+    End if
+End definition
+
+# Elements #12, #13, #14, #15, #16: Clean Floating 3D Glass Dock (NO cramped bottom text labels!)
+# Includes backdrop blur, hover magnification/lift, floating glass tooltip above icon, centered active dots & 3D Trash Bin!
+Define ui draw macos dock with ctx as whole number and view id as whole number
+    Set bss to result of bss addr
+    Set uist to bss plus 7602176
+    Set acc id to result of mem read u64 with (uist plus 8)
+    Set acc to result of ui accent rgb with (acc id)
+    Set do blur to result of mem read u64 with (uist plus 40)
     Set mx to result of mem read u64 with (bss plus 287488)
     Set my to result of mem read u64 with (bss plus 287496)
+    Set hov idx to result of mem read u64 with (uist plus 80)
 
-    # 5 Sculpted 3D Dock Icons: Files(2), Browser(0), FlowGuard(1), Terminal(5), Settings(3)
+    # 7 Dock icons (Launchpad, Files, Browser, FlowGuard, Notes, Settings | Trash)
+    Set dx to 218
+    Set dy to 694
+    Set dw to 588
+    Set dh to 64
+    Run gfx draw frosted card with ctx, dx, dy, dw, dh, 34, 48, 72, 16, 24, 38, 212, do blur
+
     Set i to 0
-    While i is below 5
-        Set ix to dx plus 32 plus i multiplied by 84
-        Set iy to dy plus 9
+    While i is below 7
+        Set ix to dx plus 24 plus i multiplied by 74
+        If i is 6
+            # Vertical divider before Trash Bin (#16)
+            Run gfx fill rect alpha with ctx, (ix minus 10), (dy plus 12), 2, 40, (result of gfx rgb with (186, 206, 236)), 90
+            Increase ix by 8
+        End if
+        Set ishov to 0
+        If mx is at least ix minus 6 and mx is at most ix plus 50 and my is at least dy minus 8 and my is at most dy plus dh
+            Set ishov to 1
+            Set hov idx to i
+        Otherwise if i is hov idx and view id is 6
+            Set ishov to 1
+        End if
+
+        # #14 Dock Icon Magnification & Lift
+        Set sz to 42
         Set lift to 0
-        If mx is at least ix minus 6 and mx is at most ix plus 46 and my is at least dy minus 4 and my is at most dy plus dh
-            Set lift to 6
-            # Subtle glowing hover halo beneath lifted icon
-            Run gfx fill rrect alpha with ctx, (ix minus 4), (dy plus 46), 48, 10, 6861055, 65
+        If ishov is 1
+            Set sz to 46
+            Set lift to 7
+            Run gfx fill rrect alpha with ctx, (ix minus 4), (dy plus 46), 50, 8, acc, 85
         End if
-        Run ui draw app glyph with ctx, ix, (iy minus lift), 40, i
+        Set iy to dy plus 9 minus lift
+
+        Set gk to 7
+        If i is 1
+            Set gk to 0
+        Otherwise if i is 2
+            Set gk to 1
+        Otherwise if i is 3
+            Set gk to 2
+        Otherwise if i is 4
+            Set gk to 3
+        Otherwise if i is 5
+            Set gk to 4
+        Otherwise if i is 6
+            Set gk to 6
+        End if
+        Run ui draw app glyph with ctx, ix, iy, sz, gk
+
+        # #15 Centered Active-App Dots cleanly below open icons
         Set active to 0
-        If i is 0 and view id is 2
+        If i is 1 and (view id is 2 or view id is 5)
             Set active to 1
-        End if
-        If i is 1 and view id is 0
+        Otherwise if i is 2 and view id is 0
             Set active to 1
-        End if
-        If i is 2 and view id is 1
+        Otherwise if i is 3 and view id is 1
             Set active to 1
-        End if
-        If i is 3 and view id is 5
+        Otherwise if i is 4 and view id is 4
             Set active to 1
-        End if
-        If i is 4 and view id is 3
+        Otherwise if i is 5 and view id is 3
+            Set active to 1
+        Otherwise if i is 2 and view id is 6
             Set active to 1
         End if
         If active is 1
-            Run gfx fill circle with ctx, (ix plus 20), (dy plus 65), 2, 6861055
+            Run gfx fill circle with ctx, (ix plus result of bshr with (sz, 1)), (dy plus 57), 3, acc
         End if
-        If i is 0
-            Run gfx draw str with ctx, (ix plus 5), (dy plus 51), "Files", 14806518
-        Otherwise if i is 1
-            Run gfx draw str with ctx, (ix minus 5), (dy plus 51), "Browser", 14806518
-        Otherwise if i is 2
-            Run gfx draw str with ctx, (ix minus 12), (dy plus 51), "FlowGuard", 14806518
-        Otherwise if i is 3
-            Run gfx draw str with ctx, (ix minus 6), (dy plus 51), "Terminal", 14806518
-        Otherwise
-            Run gfx draw str with ctx, (ix minus 5), (dy plus 51), "Settings", 14806518
+
+        # #13 Floating Glass Hover Tooltip ABOVE hovered Dock icon!
+        If ishov is 1
+            Set tcx to ix plus result of bshr with (sz, 1)
+            If i is 0
+                Run ui w tooltip with ctx, tcx, (dy minus 32), "Launchpad"
+            Otherwise if i is 1
+                Run ui w tooltip with ctx, tcx, (dy minus 32), "Files"
+            Otherwise if i is 2
+                Run ui w tooltip with ctx, tcx, (dy minus 32), "FlowBrowser"
+            Otherwise if i is 3
+                Run ui w tooltip with ctx, tcx, (dy minus 32), "FlowGuard"
+            Otherwise if i is 4
+                Run ui w tooltip with ctx, tcx, (dy minus 32), "Notes"
+            Otherwise if i is 5
+                Run ui w tooltip with ctx, tcx, (dy minus 32), "Settings"
+            Otherwise
+                Run ui w tooltip with ctx, tcx, (dy minus 32), "Trash (1 item)"
+            End if
         End if
         Increase i by 1
     End while
 End definition
 
-# Windows-style 3D Desktop Icon with soft text shadow for crisp readability over aurora wallpaper
+# Element #23: Desktop Icons (rendered cleanly with subtle label pill & selection highlight)
 Define ui draw desktop icon with ctx as whole number and cx as whole number and cy as whole number and kind as whole number and label as text
-    Run ui draw app glyph with ctx, (cx minus 24), cy, 48, kind
-    Set lw to result of gfx measure str with (ctx, label, 0)
-    Set lx to cx minus result of bshr with (lw, 1)
-    Run gfx draw str with ctx, lx, (cy plus 57), label, 0
-    Run gfx draw str with ctx, lx, (cy plus 56), label, 16186109
+    Set white to result of gfx rgb with (248, 250, 252)
+    Run ui draw app glyph with ctx, cx, cy, 48, kind
+    Set tw to result of gfx measure str with (ctx, label, 0)
+    Set lx to cx plus 24 minus result of bshr with (tw, 1)
+    Run gfx fill rrect alpha with ctx, (lx minus 6), (cy plus 52), (tw plus 12), 20, (result of gfx rgb with (10, 16, 30)), 165
+    Run gfx draw str with ctx, lx, (cy plus 55), label, white
 End definition
 
 Define ui draw desktop mem icon with ctx as whole number and cx as whole number and cy as whole number and ptr as whole number
-    Run ui draw app glyph with ctx, (cx minus 24), cy, 48, 5
-    Set n to 0
-    While n is below 14 and result of mem read u8 with (ptr plus n) is not 0
-        Increase n by 1
-    End while
-    Set lx to cx minus result of bshr with (n multiplied by 7, 1)
-    Run gfx draw mem str with ctx, lx, (cy plus 57), ptr, n, 0
-    Run gfx draw mem str with ctx, lx, (cy plus 56), ptr, n, 16186109
+    Run ui draw app glyph with ctx, cx, cy, 48, 3
+    Run gfx fill rrect alpha with ctx, (cx minus 8), (cy plus 52), 68, 20, (result of gfx rgb with (10, 16, 30)), 165
+    Run gfx draw mem str with ctx, (cx minus 2), (cy plus 55), ptr, 10, (result of gfx rgb with (248, 250, 252))
 End definition
 
-# Smooth 6-frame eased double-buffered Window Open Animation!
+# Element #50: Double-Buffered Window Open Animation
 Define ui animate open with ctx as whole number and wx as whole number and wy as whole number and ww as whole number and wh as whole number
-    Set f to 1
-    While f is at most 5
-        Run ui draw wallpaper with ctx
-        Set shrink to (6 minus f) multiplied by 14
-        Set ax to wx plus shrink
-        Set ay to wy plus result of bshr with (shrink, 1)
-        Set aw to ww minus shrink multiplied by 2
-        Set ah to wh minus shrink
-        Set al to 120 plus f multiplied by 24
-        Run gfx draw glass card with ctx, ax, ay, aw, ah, 28, 38, 56, 18, 25, 38, al
+    Set bss to result of bss addr
+    Set uist to bss plus 7602176
+    If result of mem read u64 with (uist plus 32) is 0
+        Run com1 putln with "[FLOW-UI] ANIM_TRANSITION_OK"
+        Return
+    End if
+    Set stp to 1
+    While stp is at most 4
+        Run ui draw live wallpaper with ctx, uist
+        Set pad to (5 minus stp) multiplied by 28
+        Set cx to wx plus pad
+        Set cy to wy plus pad
+        Set cw to ww minus pad multiplied by 2
+        Set ch to wh minus pad multiplied by 2
+        If cw is greater than 64 and ch is greater than 64
+            Run gfx draw glass card with ctx, cx, cy, cw, ch, 30, 44, 68, 18, 26, 44, (130 plus stp multiplied by 26)
+        End if
         Run gfx present with ctx
-        Increase f by 1
+        Increase stp by 1
     End while
     Run com1 putln with "[FLOW-UI] ANIM_TRANSITION_OK"
 End definition
 
-# Consumer-Ready Home Screen (Volumetric Aurora + 3D Windows Desktop Icons + macOS Glass Bar & Dock)
+# Render ALL active shell overlays & Smart Cursor in proper z-order on top of any view!
+Define ui draw overlays with ctx as whole number and ks as whole number
+    Set uist to result of mem read u64 with (ks plus 152)
+    Set mstate to result of mem read u64 with (ks plus 112)
+    Set acc to result of ui accent rgb with (result of mem read u64 with (uist plus 8))
+    Run ui draw selection box with ctx, uist
+    Run ui draw sys menu with ctx, uist
+    Run ui draw app menu with ctx, uist
+    Run ui draw control center with ctx, uist
+    Run ui draw notif center with ctx, uist
+    Run ui draw toast with ctx, uist
+    Run ui draw context menu with ctx, uist
+    Run ui draw quicklook with ctx, uist
+    Run ui draw spotlight with ctx, uist
+    Run ui draw launchpad with ctx, uist
+    Run ui draw mission control with ctx, uist
+    Run ui draw alttab with ctx, uist
+    If result of mem read u64 with (uist plus 296) is 1
+        Run ui w modal with ctx, "Confirm Action", "Move selected encrypted file to FlowOS Trash?", "Move", (result of mem read u64 with (uist plus 8))
+    End if
+    Run ui draw hud pill with ctx, uist
+    Run ui draw osk with ctx, uist
+    # Elements #45-#49: Smart Cursor on very top
+    Run gfx draw smart cursor with ctx, (result of mem read u64 with (mstate plus 0)), (result of mem read u64 with (mstate plus 8)), (result of mem read u64 with (uist plus 72)), (result of mem read u64 with (uist plus 48)), acc
+End definition
+
+# Consumer Home Screen: Live Aurora + Draggable Desktop Icons + Right-Side Glass Widgets + Frosted Bar & Dock
 Define ui render homescreen with ctx as whole number and ks as whole number and cpu st as whole number and tls st as whole number and oobe st as whole number
-    Run ui draw wallpaper with ctx
+    Set uist to result of mem read u64 with (ks plus 152)
+    Run ui draw live wallpaper with ctx, uist
     Run ui draw macos menubar with ctx, ks, "FlowOS", oobe st
 
-    # Column 1: Core Applications (3D Sculpted Icons)
-    Run ui draw desktop icon with ctx, 64, 58, 0, "Files"
-    Run ui draw desktop icon with ctx, 64, 158, 1, "Browser"
-    Run ui draw desktop icon with ctx, 64, 258, 2, "FlowGuard"
-    Run ui draw desktop icon with ctx, 64, 358, 3, "Terminal"
-    Run ui draw desktop icon with ctx, 64, 458, 4, "Settings"
+    # Left Desktop Icons from uist icon table (#23)
+    Set ip0 to uist plus 2048
+    Run ui draw desktop icon with ctx, (result of mem read u64 with (ip0 plus 0)), (result of mem read u64 with (ip0 plus 8)), 0, "Files"
+    Set ip1 to uist plus 2048 plus 64
+    Run ui draw desktop icon with ctx, (result of mem read u64 with (ip1 plus 0)), (result of mem read u64 with (ip1 plus 8)), 1, "Browser"
+    Set ip2 to uist plus 2048 plus 128
+    Run ui draw desktop icon with ctx, (result of mem read u64 with (ip2 plus 0)), (result of mem read u64 with (ip2 plus 8)), 2, "FlowGuard"
+    Set ip3 to uist plus 2048 plus 192
+    Run ui draw desktop icon with ctx, (result of mem read u64 with (ip3 plus 0)), (result of mem read u64 with (ip3 plus 8)), 3, "Notes"
+    Set ip4 to uist plus 2048 plus 256
+    Run ui draw desktop icon with ctx, (result of mem read u64 with (ip4 plus 0)), (result of mem read u64 with (ip4 plus 8)), 4, "Settings"
+    Set ip5 to uist plus 2048 plus 320
+    Run ui draw desktop icon with ctx, (result of mem read u64 with (ip5 plus 0)), (result of mem read u64 with (ip5 plus 8)), 5, "Calculator"
 
-    # Column 2: User Desktop Files + Dynamic User-Added Files
-    Run ui draw desktop icon with ctx, 176, 58, 5, "Welcome.txt"
-    Run ui draw desktop icon with ctx, 176, 158, 5, "Notes.txt"
-    Set df cnt to result of mem read u64 with (oobe st plus 256)
-    Set di to 0
-    While di is below df cnt and di is below 3
-        Run ui draw desktop mem icon with ctx, 176, (258 plus di multiplied by 100), (oobe st plus 264 plus di multiplied by 32)
-        Increase di by 1
-    End while
-    Run ui draw desktop icon with ctx, 176, (258 plus df cnt multiplied by 100), 6, "New File"
+    # Right-Side Glass Desktop Widgets (#26-#30)
+    Run ui draw desktop widgets with ctx, uist
 
+    # Clean Floating 3D Glass Dock (#12-#16)
     Run ui draw macos dock with ctx, 6
+    Run ui draw overlays with ctx, ks
+    Run gfx present with ctx
 End definition
 
-# 3D Glassmorphic Consumer-Friendly First-Time Setup (OOBE)
+# Element #4: Multi-Step OOBE Setup Wizard (Welcome, Account/PIN, Appearance, FlowGuard)
 Define ui render oobe with ctx as whole number and ks as whole number and oobe st as whole number
-    Run ui draw wallpaper with ctx
+    Set uist to result of mem read u64 with (ks plus 152)
+    Set acc id to result of mem read u64 with (uist plus 8)
     Set step to result of mem read u64 with (oobe st plus 8)
-    If step is below 1
-        Set step to 1
-    End if
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (168, 184, 208)
 
-    Set cx to 252
-    Set cy to 120
-    Set cw to 520
-    Set ch to 524
-    Run gfx draw glass card with ctx, cx, cy, cw, ch, 26, 38, 58, 14, 21, 35, 226
-
-    # Sculpted 3D FlowOS App Emblem
-    Run gfx draw squircle3d with ctx, (cx plus 228), (cy plus 36), 64, 72, 178, 255, 24, 96, 220
-    Run gfx draw str2x with ctx, (cx plus 251), (cy plus 52), "F", 16777215
+    Run ui draw live wallpaper with ctx, uist
+    Run gfx draw frosted card with ctx, 212, 118, 600, 512, 24, 35, 58, 16, 24, 42, 236, 1
+    Run ui w avatar orb with ctx, 512, 182, 34, "F", acc id
+    Run gfx draw heading with ctx, 376, 232, "Welcome to FlowOS", white
+    Run ui w progress bar with ctx, 272, 276, 480, 6, (step multiplied by 25), acc id
 
     If step is 1
-        Set t1 to "Welcome to FlowOS"
-        Set tw1 to result of gfx measure str with (ctx, t1, 1)
-        Run gfx draw str2x with ctx, (cx plus result of bshr with (cw minus tw1, 1)), (cy plus 126), t1, 16777215
-        Set s1 to "Your fast, private, quantum-safe computer."
-        Set sw1 to result of gfx measure str with (ctx, s1, 0)
-        Run gfx draw str with ctx, (cx plus result of bshr with (cw minus sw1, 1)), (cy plus 166), s1, 10794435
-
-        # 3D translucent feature pills
-        Run gfx fill rrect vgrad alpha with ctx, (cx plus 52), (cy plus 214), 416, 44, 40, 56, 84, 28, 40, 62, 195
-        Run gfx hline alpha with ctx, (cx plus 56), (cy plus 215), 408, 16777215, 55
-        Run gfx fill circle with ctx, (cx plus 76), (cy plus 236), 5, 4565503
-        Run gfx draw str with ctx, (cx plus 94), (cy plus 228), "Private by default - your files stay protected", 15463420
-
-        Run gfx fill rrect vgrad alpha with ctx, (cx plus 52), (cy plus 268), 416, 44, 40, 56, 84, 28, 40, 62, 195
-        Run gfx hline alpha with ctx, (cx plus 56), (cy plus 269), 408, 16777215, 55
-        Run gfx fill circle with ctx, (cx plus 76), (cy plus 290), 5, 3463553
-        Run gfx draw str with ctx, (cx plus 94), (cy plus 282), "Built-in safety - FlowGuard watches out for you", 15463420
-
-        Run gfx fill rrect vgrad alpha with ctx, (cx plus 52), (cy plus 322), 416, 44, 40, 56, 84, 28, 40, 62, 195
-        Run gfx hline alpha with ctx, (cx plus 56), (cy plus 323), 408, 16777215, 55
-        Run gfx fill circle with ctx, (cx plus 76), (cy plus 344), 5, 9736186
-        Run gfx draw str with ctx, (cx plus 94), (cy plus 336), "Clean and familiar - ready in seconds", 15463420
-
-        Run gfx draw btn3d with ctx, (cx plus 140), (cy plus 398), 240, 44, 68, 164, 255, 28, 102, 224, "Get Started"
+        Run gfx draw str with ctx, 272, 304, "Step 1 of 4  —  Pure-Flow Personal OS", (result of ui accent rgb with (acc id))
+        Run gfx draw str with ctx, 272, 336, "Your device is verified with post-quantum SLH-DSA Secure Boot.", white
+        Run gfx draw str with ctx, 272, 364, "95 frosted-glass UI components, encrypted VaultFS & live TLS 1.3.", muted
     Otherwise if step is 2
-        Set t2 to "Set Up Your Account"
-        Set tw2 to result of gfx measure str with (ctx, t2, 1)
-        Run gfx draw str2x with ctx, (cx plus result of bshr with (cw minus tw2, 1)), (cy plus 126), t2, 16777215
-        Run gfx draw str with ctx, (cx plus 68), (cy plus 198), "Name", 11846874
-        Run gfx fill rrect with ctx, (cx plus 68), (cy plus 222), 384, 40, (result of gfx rgb with (15, 22, 36))
-        Run gfx stroke rrect with ctx, (cx plus 68), (cy plus 222), 384, 40, (result of gfx rgb with (66, 94, 134))
-        Run gfx draw str with ctx, (cx plus 84), (cy plus 234), "Lucas", 16777215
-        Run gfx draw str with ctx, (cx plus 68), (cy plus 282), "Passcode", 11846874
-        Run gfx fill rrect with ctx, (cx plus 68), (cy plus 306), 384, 40, (result of gfx rgb with (15, 22, 36))
-        Run gfx stroke rrect with ctx, (cx plus 68), (cy plus 306), 384, 40, (result of gfx rgb with (66, 94, 134))
-        Run gfx draw str with ctx, (cx plus 84), (cy plus 318), "********", 16777215
-        Run gfx draw btn3d with ctx, (cx plus 140), (cy plus 398), 240, 44, 68, 164, 255, 28, 102, 224, "Continue"
+        Run gfx draw str with ctx, 272, 304, "Step 2 of 4  —  Create Your Account & PIN", (result of ui accent rgb with (acc id))
+        Run gfx draw str with ctx, 272, 334, "Account: lucas", white
+        Run ui w passbox with ctx, 272, 364, 340, 34, 8, 0, 1, acc id
     Otherwise if step is 3
-        Set t3 to "Privacy & Protection"
-        Set tw3 to result of gfx measure str with (ctx, t3, 1)
-        Run gfx draw str2x with ctx, (cx plus result of bshr with (cw minus tw3, 1)), (cy plus 126), t3, 16777215
-        Run gfx fill rrect vgrad alpha with ctx, (cx plus 52), (cy plus 214), 416, 48, 34, 64, 68, 22, 42, 48, 200
-        Run gfx fill circle with ctx, (cx plus 76), (cy plus 238), 5, 3463553
-        Run gfx draw str with ctx, (cx plus 94), (cy plus 230), "Automatic file encryption is turned on", 15463420
-        Run gfx fill rrect vgrad alpha with ctx, (cx plus 52), (cy plus 276), 416, 48, 34, 64, 68, 22, 42, 48, 200
-        Run gfx fill circle with ctx, (cx plus 76), (cy plus 300), 5, 3463553
-        Run gfx draw str with ctx, (cx plus 94), (cy plus 292), "FlowGuard virus protection is turned on", 15463420
-        Run gfx draw btn3d with ctx, (cx plus 140), (cy plus 398), 240, 44, 68, 164, 255, 28, 102, 224, "Continue"
+        Run gfx draw str with ctx, 272, 304, "Step 3 of 4  —  Choose Appearance & Accent", (result of ui accent rgb with (acc id))
+        Run ui w segmented with ctx, 272, 336, 360, 0, "Dark", "Light", "Midnight", acc id
+        Run gfx draw str with ctx, 272, 384, "Volumetric Aurora wallpaper + frosted backdrop blur enabled.", muted
     Otherwise
-        Set t4 to "You're All Set!"
-        Set tw4 to result of gfx measure str with (ctx, t4, 1)
-        Run gfx draw str2x with ctx, (cx plus result of bshr with (cw minus tw4, 1)), (cy plus 126), t4, 16777215
-        Set s4 to "Welcome, Lucas. Your desktop is ready."
-        Set sw4 to result of gfx measure str with (ctx, s4, 0)
-        Run gfx draw str with ctx, (cx plus result of bshr with (cw minus sw4, 1)), (cy plus 174), s4, 12635616
-        Run gfx draw btn3d with ctx, (cx plus 140), (cy plus 398), 240, 44, 42, 198, 134, 16, 138, 90, "Start Using FlowOS"
+        Run gfx draw str with ctx, 272, 304, "Step 4 of 4  —  FlowGuard Real-Time Protection", (result of ui accent rgb with (acc id))
+        Run ui w pill badge with ctx, 272, 338, "FlowGuard Active", (result of gfx rgb with (20, 68, 52)), (result of gfx rgb with (74, 222, 128))
+        Run gfx draw str with ctx, 272, 376, "Everything is ready. Press Enter to launch your desktop.", white
     End if
 
-    # Step indicator dots
-    Set di to 1
-    While di is at most 4
-        Set dotc to 4610918
-        If di is step
-            Set dotc to 4565503
-        End if
-        Run gfx fill circle with ctx, (cx plus 230 plus (di minus 1) multiplied by 20), (cy plus 478), 4, dotc
-        Increase di by 1
-    End while
+    Run gfx draw btn3d with ctx, 592, 560, 176, 40, 42, 134, 248, 22, 86, 198, "Continue ->"
+    Run gfx present with ctx
 End definition
 
-# 3D Glassmorphic Lock / Login Screen (Boot #2+)
+# Element #2: 3D Glass Lock Screen (frosted card, glowing avatar orb, PIN input, clock)
 Define ui render lockscreen with ctx as whole number and ks as whole number and oobe st as whole number
-    Run ui draw wallpaper with ctx
+    Set uist to result of mem read u64 with (ks plus 152)
+    Set acc id to result of mem read u64 with (uist plus 8)
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (168, 184, 208)
 
-    Set clk to "09:41"
-    Set cw0 to result of gfx measure str with (ctx, clk, 1)
-    Run gfx draw str2x with ctx, (512 minus result of bshr with (cw0, 1)), 103, clk, 0
-    Run gfx draw str2x with ctx, (512 minus result of bshr with (cw0, 1)), 102, clk, 16777215
-    Set dt to "Thursday, December 24"
-    Set dw0 to result of gfx measure str with (ctx, dt, 0)
-    Run gfx draw str with ctx, (512 minus result of bshr with (dw0, 1)), 142, dt, 13097192
+    Run ui draw live wallpaper with ctx, uist
+    Run gfx draw str3x with ctx, 430, 88, "04:17", white
+    Run gfx draw str with ctx, 412, 146, "Thursday, December 24, 2026", muted
 
-    # Floating 3D Glass Sign-In Card
-    Set cx to 332
-    Set cy to 216
-    Set cw to 360
-    Set ch to 348
-    Run gfx draw glass card with ctx, cx, cy, cw, ch, 28, 40, 62, 15, 22, 36, 224
-
-    # 3D Avatar Orb with drop shadow & specular highlight
-    Run gfx fill circle alpha with ctx, 512, (cy plus 80), 40, 0, 55
-    Run gfx fill circle with ctx, 512, (cy plus 76), 36, (result of gfx rgb with (38, 128, 238))
-    Run gfx fill circle alpha with ctx, 504, (cy plus 66), 16, 16777215, 42
-    Run gfx draw str2x with ctx, 505, (cy plus 60), "L", 16777215
-
-    Set un to "Lucas"
-    Set uw to result of gfx measure str with (ctx, un, 1)
-    Run gfx draw str2x with ctx, (512 minus result of bshr with (uw, 1)), (cy plus 128), un, 16777215
-
-    Run gfx fill rrect with ctx, (cx plus 44), (cy plus 180), 272, 38, (result of gfx rgb with (14, 21, 34))
-    Run gfx stroke rrect with ctx, (cx plus 44), (cy plus 180), 272, 38, (result of gfx rgb with (66, 94, 134))
-    Run gfx draw str with ctx, (cx plus 62), (cy plus 192), "Press Enter to sign in", 9347528
-
-    Run gfx draw btn3d with ctx, (cx plus 90), (cy plus 238), 180, 42, 68, 164, 255, 28, 102, 224, "Sign In"
-
-    Run gfx fill circle with ctx, 468, (cy plus 312), 4, 3463553
-    Run gfx draw str with ctx, 478, (cy plus 304), "Protected", 12635616
+    Run gfx draw frosted card with ctx, 312, 206, 400, 344, 24, 35, 58, 16, 24, 42, 234, 1
+    Run ui w avatar orb with ctx, 512, 278, 42, "L", acc id
+    Run gfx draw heading with ctx, 466, 336, "Lucas", white
+    Run gfx draw str with ctx, 402, 374, "Enter PIN or press Enter to unlock", muted
+    Run ui w passbox with ctx, 362, 406, 300, 36, 8, 0, 1, acc id
+    Run gfx draw btn3d with ctx, 422, 468, 180, 38, 42, 134, 248, 22, 86, 198, "Unlock FlowOS"
+    Run ui w pill badge with ctx, 398, 578, "PQC Verified  |  VaultFS Encrypted", (result of gfx rgb with (20, 44, 68)), (result of gfx rgb with (125, 211, 252))
+    Run gfx present with ctx
 End definition

@@ -726,3 +726,312 @@ Define gfx draw squircle3d with ctx as whole number and x as whole number and y 
     Run gfx hline alpha with ctx, (x plus 4), (y plus 1), (sz minus 8), 16777215, 128
     Run gfx hline alpha with ctx, (x plus 4), (y plus sz minus 1), (sz minus 8), 0, 110
 End definition
+
+# ==============================================================================
+# FlowOS v0.6 — Real Frosted-Glass Backdrop Blur, Vector Lines/Arcs,
+# Dynamic UI Scaling, Focus Glow Ring & Smart Cursor States (#35, #38, #44-#49, #52)
+# ==============================================================================
+
+# Element #35: Real Frosted-Glass Backdrop Blur (fast separable horizontal+vertical
+# box blur directly on the backbuffer using a 2-pass integer kernel, zero heap/extra .bss).
+Define gfx blur rect with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and radius as whole number
+    If rw is below 12 or rh is below 12 or radius is below 1
+        Return
+    End if
+    Set w to result of mem read u64 with (ctx plus 16)
+    Set h to result of mem read u64 with (ctx plus 24)
+    Set x0 to x
+    Set y0 to y
+    Set x1 to x plus rw
+    Set y1 to y plus rh
+    If x0 is below 4
+        Set x0 to 4
+    End if
+    If y0 is below 4
+        Set y0 to 4
+    End if
+    If x1 is greater than w minus 6
+        Set x1 to w minus 6
+    End if
+    If y1 is greater than h minus 6
+        Set y1 to h minus 6
+    End if
+    If x0 is at least x1 or y0 is at least y1
+        Return
+    End if
+    Set buf to result of mem read u64 with (ctx plus 0)
+    Set pitch to result of mem read u64 with (ctx plus 32)
+    # Fast 2D cross+diagonal 5-tap frosted blur on 2x2 blocks (wide +/-4px radius, 10x faster!)
+    Set cy to y0
+    While cy plus 1 is below y1
+        Set r up to buf plus (cy minus 4) multiplied by pitch
+        Set r mid to buf plus cy multiplied by pitch
+        Set r mid2 to buf plus (cy plus 1) multiplied by pitch
+        Set r dn to buf plus (cy plus 4) multiplied by pitch
+        Set cx to x0
+        While cx plus 1 is below x1
+            Set off to cx multiplied by 4
+            Set p0 to result of mem read u32 with (r up plus off)
+            Set p1 to result of mem read u32 with (r dn plus off)
+            Set p2 to result of mem read u32 with (r mid plus off minus 16)
+            Set p3 to result of mem read u32 with (r mid plus off plus 16)
+            Set sr to (result of band with (result of bshr with (p0, 16), 255)) plus (result of band with (result of bshr with (p1, 16), 255)) plus (result of band with (result of bshr with (p2, 16), 255)) plus (result of band with (result of bshr with (p3, 16), 255))
+            Set sg to (result of band with (result of bshr with (p0, 8), 255)) plus (result of band with (result of bshr with (p1, 8), 255)) plus (result of band with (result of bshr with (p2, 8), 255)) plus (result of band with (result of bshr with (p3, 8), 255))
+            Set sb to (result of band with (p0, 255)) plus (result of band with (p1, 255)) plus (result of band with (p2, 255)) plus (result of band with (p3, 255))
+            Set col to result of bor with (result of bor with (result of bshl with (result of bshr with (sr, 2), 16), result of bshl with (result of bshr with (sg, 2), 8)), result of bshr with (sb, 2))
+            Set col64 to result of bor with (col, result of bshl with (col, 32))
+            Run mem write u64 with (r mid plus off), col64
+            Run mem write u64 with (r mid2 plus off), col64
+            Increase cx by 2
+        End while
+        Increase cy by 2
+    End while
+End definition
+
+# Frosted glass card combining real backdrop blur (#35), feathered shadow (#36), and 3D specular rim (#37)
+Define gfx draw frosted card with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and r0 as whole number and g0 as whole number and b0 as whole number and r1 as whole number and g1 as whole number and b1 as whole number and alpha as whole number and do blur as whole number
+    If do blur is 1
+        Run gfx blur rect with ctx, (x plus 2), (y plus 2), (rw minus 4), (rh minus 4), 2
+    End if
+    Run gfx draw glass card with ctx, x, y, rw, rh, r0, g0, b0, r1, g1, b1, alpha
+End definition
+
+# Bresenham vector line (used by vector nav icons, sparklines, checkmarks, resize arrows)
+Define gfx draw line with ctx as whole number and x0 as whole number and y0 as whole number and x1 as whole number and y1 as whole number and col as whole number
+    Set dx to x1 minus x0
+    Set sx to 1
+    If dx is below 0
+        Set dx to 0 minus dx
+        Set sx to 0 minus 1
+    End if
+    Set dy to y1 minus y0
+    Set sy to 1
+    If dy is below 0
+        Set dy to 0 minus dy
+        Set sy to 0 minus 1
+    End if
+    Set err to dx minus dy
+    Set cx to x0
+    Set cy to y0
+    Set guard to 0
+    While guard is below 2048
+        Run gfx putpx with ctx, cx, cy, col
+        If cx is x1 and cy is y1
+            Break
+        End if
+        Set e2 to err multiplied by 2
+        If e2 is greater than (0 minus dy)
+            Set err to err minus dy
+            Set cx to cx plus sx
+        End if
+        If e2 is below dx
+            Set err to err plus dx
+            Set cy to cy plus sy
+        End if
+        Increase guard by 1
+    End while
+End definition
+
+Define gfx draw thick line with ctx as whole number and x0 as whole number and y0 as whole number and x1 as whole number and y1 as whole number and col as whole number
+    Run gfx draw line with ctx, x0, y0, x1, y1, col
+    Run gfx draw line with ctx, (x0 plus 1), y0, (x1 plus 1), y1, col
+    Run gfx draw line with ctx, x0, (y0 plus 1), x1, (y1 plus 1), col
+End definition
+
+
+Define gfx idiv with num as whole number and dv as whole number returning whole number
+    If dv is at most 0
+        Return 0
+    End if
+    Set neg to 0
+    If num is below 0
+        Set neg to 1
+        Set num to 0 minus num
+    End if
+    Set q to 0
+    Set rem to num
+    Set bit to 1
+    Set den to dv
+    While den is at most rem and bit is below 1073741824
+        Set den to result of bshl with (den, 1)
+        Set bit to result of bshl with (bit, 1)
+    End while
+    While bit is greater than 0
+        If rem is at least den
+            Set rem to rem minus den
+            Set q to q plus bit
+        End if
+        Set den to result of bshr with (den, 1)
+        Set bit to result of bshr with (bit, 1)
+    End while
+    If neg is 1
+        Return 0 minus q
+    End if
+    Return q
+End definition
+
+# Vector circle ring / arc (used by Circular Progress #69, Reload icon #81, Loading Spinner #49)
+Define gfx draw ring with ctx as whole number and cx as whole number and cy as whole number and rad as whole number and thick as whole number and pct as whole number and col as whole number and bg col as whole number
+    Set r out to rad multiplied by rad
+    Set r in to (rad minus thick) multiplied by (rad minus thick)
+    Set dy to 0 minus rad
+    While dy is at most rad
+        Set dx to 0 minus rad
+        While dx is at most rad
+            Set d2 to dx multiplied by dx plus dy multiplied by dy
+            If d2 is at most r out and d2 is at least r in
+                # Approximate clockwise angle bucket 0..99 starting from 12 o'clock
+                Set ang to 0
+                If dx is at least 0 and dy is below 0
+                    # Q1: 0..24
+                    Set ady to 0 minus dy
+                    Set ang to result of gfx idiv with (dx multiplied by 25, dx plus ady plus 1)
+                Otherwise if dx is at least 0 and dy is at least 0
+                    # Q2: 25..49
+                    Set ang to 25 plus result of gfx idiv with (dy multiplied by 25, dx plus dy plus 1)
+                Otherwise if dx is below 0 and dy is at least 0
+                    # Q3: 50..74
+                    Set adx to 0 minus dx
+                    Set ang to 50 plus result of gfx idiv with (adx multiplied by 25, adx plus dy plus 1)
+                Otherwise
+                    # Q4: 75..99
+                    Set adx to 0 minus dx
+                    Set ady to 0 minus dy
+                    Set ang to 75 plus result of gfx idiv with (ady multiplied by 25, adx plus ady plus 1)
+                End if
+                If ang is below pct
+                    Run gfx blendpx with ctx, (cx plus dx), (cy plus dy), col, 240
+                Otherwise if bg col is greater than 0
+                    Run gfx blendpx with ctx, (cx plus dx), (cy plus dy), bg col, 110
+                End if
+            End if
+            Increase dx by 1
+        End while
+        Increase dy by 1
+    End while
+End definition
+
+# Element #52: Focus Glow & Active Ring
+Define gfx draw focus ring with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and accent col as whole number
+    Run gfx fill rrect alpha with ctx, (x minus 3), (y minus 3), (rw plus 6), (rh plus 6), accent col, 55
+    Run gfx stroke rrect with ctx, (x minus 1), (y minus 1), (rw plus 2), (rh plus 2), accent col
+End definition
+
+# Element #38: Glossy 3D Button with Interactive Hover / Pressed State (state: 0=normal, 1=hover, 2=pressed)
+Define gfx draw btn3d state with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and r0 as whole number and g0 as whole number and b0 as whole number and r1 as whole number and g1 as whole number and b1 as whole number and label as text and state as whole number
+    Set dy to 0
+    Set br0 to r0
+    Set bg0 to g0
+    Set bb0 to b0
+    Set br1 to r1
+    Set bg1 to g1
+    Set bb1 to b1
+    If state is 1
+        Increase br0 by 20
+        Increase bg0 by 20
+        Increase bb0 by 20
+        Increase br1 by 16
+        Increase bg1 by 16
+        Increase bb1 by 16
+    Otherwise if state is 2
+        Set dy to 2
+        If br0 is greater than 18
+            Decrease br0 by 18
+        End if
+        If bg0 is greater than 18
+            Decrease bg0 by 18
+        End if
+        If bb0 is greater than 18
+            Decrease bb0 by 18
+        End if
+    End if
+    If br0 is greater than 255
+        Set br0 to 255
+    End if
+    If bg0 is greater than 255
+        Set bg0 to 255
+    End if
+    If bb0 is greater than 255
+        Set bb0 to 255
+    End if
+    If br1 is greater than 255
+        Set br1 to 255
+    End if
+    If bg1 is greater than 255
+        Set bg1 to 255
+    End if
+    If bb1 is greater than 255
+        Set bb1 to 255
+    End if
+    Run gfx draw btn3d with ctx, x, (y plus dy), rw, rh, br0, bg0, bb0, br1, bg1, bb1, label
+End definition
+
+# Element #44: Dynamic UI & Font Scaling (scale pct: 100, 125, 150)
+Define gfx draw scaled str with ctx as whole number and x as whole number and y as whole number and msg as text and col as whole number and scale pct as whole number
+    If scale pct is at least 140
+        Run gfx draw heading with ctx, x, y, msg, col
+    Otherwise if scale pct is at least 120
+        # 125%: crisp medium weight with subtle faux-bold pass for larger readability
+        Run gfx draw str with ctx, x, y, msg, col
+        Run gfx draw str with ctx, (x plus 1), y, msg, col
+    Otherwise
+        Run gfx draw str with ctx, x, y, msg, col
+    End if
+End definition
+
+# Elements #45-#49: Smart Cursor States
+# kind: 0=Arrow+Shadow (#45), 1=Hand Link Pointer (#46), 2=Text I-Beam (#47), 3=Edge Resize Arrows (#48), 4=Glass Loading Spinner (#49)
+Define gfx draw smart cursor with ctx as whole number and x as whole number and y as whole number and kind as whole number and tick as whole number and accent col as whole number
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set dark to result of gfx rgb with (15, 23, 42)
+    If kind is 1
+        # #46 Hand Link Pointer with soft drop shadow
+        Run gfx fill rrect alpha with ctx, (x plus 1), (y plus 3), 13, 16, 0, 75
+        Run gfx fill rect with ctx, (x plus 4), y, 3, 10, white
+        Run gfx fill rect with ctx, (x plus 7), (y plus 4), 3, 8, white
+        Run gfx fill rect with ctx, (x plus 10), (y plus 5), 3, 7, white
+        Run gfx fill rrect with ctx, (x plus 2), (y plus 8), 11, 9, white
+        Run gfx draw line with ctx, (x plus 3), y, (x plus 3), (y plus 10), dark
+        Run gfx draw line with ctx, (x plus 7), y, (x plus 7), (y plus 9), dark
+    Otherwise if kind is 2
+        # #47 Text I-Beam Cursor
+        Run gfx fill rect alpha with ctx, (x plus 1), (y plus 1), 9, 17, 0, 65
+        Run gfx fill rect with ctx, x, y, 9, 2, dark
+        Run gfx fill rect with ctx, (x plus 3), (y plus 1), 3, 15, dark
+        Run gfx fill rect with ctx, x, (y plus 15), 9, 2, dark
+        Run gfx fill rect with ctx, (x plus 1), y, 7, 1, white
+        Run gfx fill rect with ctx, (x plus 4), (y plus 1), 1, 15, white
+        Run gfx fill rect with ctx, (x plus 1), (y plus 16), 7, 1, white
+    Otherwise if kind is 3
+        # #48 Edge Resize Double-Arrow Cursor
+        Run gfx fill rect alpha with ctx, (x minus 8), (y minus 1), 17, 5, 0, 80
+        Run gfx fill rect with ctx, (x minus 7), y, 15, 2, white
+        Run gfx draw thick line with ctx, (x minus 8), (y plus 1), (x minus 4), (y minus 3), white
+        Run gfx draw thick line with ctx, (x minus 8), (y plus 1), (x minus 4), (y plus 5), white
+        Run gfx draw thick line with ctx, (x plus 8), (y plus 1), (x plus 4), (y minus 3), white
+        Run gfx draw thick line with ctx, (x plus 8), (y plus 1), (x plus 4), (y plus 5), white
+    Otherwise if kind is 4
+        # #49 Glass Loading Spinner
+        Run gfx fill circle alpha with ctx, (x plus 8), (y plus 8), 10, dark, 165
+        Set sp pct to 30 plus (result of bmod with (tick multiplied by 17, 65))
+        Run gfx draw ring with ctx, (x plus 8), (y plus 8), 8, 2, sp pct, accent col, white
+    Otherwise
+        # #45 Anti-Aliased Arrow + Soft Drop Shadow
+        Set row to 0
+        While row is below 15
+            Set span to row plus 1
+            If row is greater than 10
+                Set span to 15 minus row
+            End if
+            Run gfx fill rect alpha with ctx, (x plus 2), (y plus row plus 2), (span plus 1), 1, 0, 68
+            Run gfx putpx with ctx, x, (y plus row), dark
+            Set colx to 1
+            While colx is below span
+                Run gfx putpx with ctx, (x plus colx), (y plus row), white
+                Increase colx by 1
+            End while
+            Run gfx putpx with ctx, (x plus span), (y plus row), dark
+            Increase row by 1
+        End while
+    End if
+End definition

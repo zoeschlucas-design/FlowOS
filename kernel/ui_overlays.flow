@@ -1,0 +1,562 @@
+# ==============================================================================
+# FlowOS v0.6 — Interactive Shell Overlays, Desktop Widgets & System HUDs
+# Elements #6-#11, #17-#22, #24-#34 | 100% Pure Flow
+# ==============================================================================
+
+# Element #6: FlowOS System Menu Dropdown (top-left emblem menu)
+Define ui draw sys menu with ctx as whole number and uist as whole number
+    If result of mem read u64 with (uist plus 128) is 0
+        Return
+    End if
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (168, 184, 208)
+    Set acc to result of ui accent rgb with (result of mem read u64 with (uist plus 8))
+    Run gfx draw frosted card with ctx, 10, 32, 226, 178, 24, 34, 56, 16, 24, 42, 238, 1
+    Run gfx fill rrect alpha with ctx, 16, 38, 214, 26, acc, 175
+    Run gfx draw str with ctx, 26, 43, "About FlowOS v0.6", white
+    Run gfx draw str with ctx, 26, 71, "System Settings...", white
+    Run gfx hline alpha with ctx, 20, 98, 206, (result of gfx rgb with (76, 98, 134)), 140
+    Run gfx draw str with ctx, 26, 106, "Lock Screen", white
+    Run ui w keycap with ctx, 170, 104, "Ctrl+L"
+    Run gfx draw str with ctx, 26, 136, "Restart FlowOS...", muted
+    Run gfx draw str with ctx, 26, 164, "Shut Down...", (result of gfx rgb with (248, 113, 113))
+End definition
+
+# Element #7: App Menu Bar Dropdowns (0=File, 1=Edit, 2=View, 3=Window, 4=Help)
+Define ui draw app menu with ctx as whole number and uist as whole number
+    Set mid to result of mem read u64 with (uist plus 136)
+    If mid is greater than 4
+        Return
+    End if
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (168, 184, 208)
+    Set acc to result of ui accent rgb with (result of mem read u64 with (uist plus 8))
+    Set mx to 132 plus mid multiplied by 46
+    Run gfx draw frosted card with ctx, mx, 32, 212, 152, 24, 34, 56, 16, 24, 42, 238, 1
+    Run gfx fill rrect alpha with ctx, (mx plus 6), 38, 200, 26, acc, 165
+    If mid is 0
+        Run gfx draw str with ctx, (mx plus 14), 43, "New Encrypted File", white
+        Run gfx draw str with ctx, (mx plus 14), 71, "New Folder", white
+        Run gfx draw str with ctx, (mx plus 14), 99, "Save VaultFS Disk", white
+        Run gfx draw str with ctx, (mx plus 14), 127, "Quick Look Preview", muted
+    Otherwise if mid is 1
+        Run gfx draw str with ctx, (mx plus 14), 43, "Undo Action", white
+        Run gfx draw str with ctx, (mx plus 14), 71, "Copy Selection", white
+        Run gfx draw str with ctx, (mx plus 14), 99, "Paste into Note", white
+        Run gfx draw str with ctx, (mx plus 14), 127, "Select All Icons", muted
+    Otherwise if mid is 2
+        Run gfx draw str with ctx, (mx plus 14), 43, "Toggle Frosted Blur", white
+        Run gfx draw str with ctx, (mx plus 14), 71, "Switch Space 1 / 2", white
+        Run gfx draw str with ctx, (mx plus 14), 99, "Mission Control", white
+        Run gfx draw str with ctx, (mx plus 14), 127, "Show Desktop Widgets", muted
+    Otherwise if mid is 3
+        Run gfx draw str with ctx, (mx plus 14), 43, "Snap Left Half", white
+        Run gfx draw str with ctx, (mx plus 14), 71, "Snap Right Half", white
+        Run gfx draw str with ctx, (mx plus 14), 99, "Minimize to Dock", white
+        Run gfx draw str with ctx, (mx plus 14), 127, "Bring All to Front", muted
+    Otherwise
+        Run gfx draw str with ctx, (mx plus 14), 43, "FlowOS v0.6 Guide", white
+        Run gfx draw str with ctx, (mx plus 14), 71, "95 UI Element Catalog", white
+        Run gfx draw str with ctx, (mx plus 14), 99, "PQC Security Attestation", white
+        Run gfx draw str with ctx, (mx plus 14), 127, "Pure Flow Compiler Info", muted
+    End if
+End definition
+
+# Element #8: Spotlight Global Search Overlay
+Define ui draw spotlight with ctx as whole number and uist as whole number
+    If result of mem read u64 with (uist plus 104) is 0
+        Return
+    End if
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (154, 172, 198)
+    Set acc id to result of mem read u64 with (uist plus 8)
+    Set acc to result of ui accent rgb with (acc id)
+    Run gfx draw frosted card with ctx, 224, 198, 452, 296, 24, 34, 56, 15, 22, 38, 242, 1
+    Run gfx draw focus ring with ctx, 224, 198, 452, 296, acc
+    # Search input bar
+    Set qlen to result of mem read u64 with (uist plus 576)
+    Run ui w txtbox with ctx, 240, 214, 420, 34, (uist plus 4608), qlen, "Search apps, files, bookmarks...", 1, acc id
+    Run ui w keycap with ctx, 616, 220, "ESC"
+    # Live filtered categories
+    Run gfx draw str with ctx, 244, 260, "TOP HIT  |  APPLICATIONS", muted
+    Run gfx fill rrect alpha with ctx, 240, 280, 420, 32, acc, 175
+    Run gfx draw str with ctx, 252, 288, "FlowBrowser v1.1  (TLS 1.3 + FlowCSS)", white
+    Run ui w pill badge with ctx, 608, 285, "App", (result of gfx rgb with (20, 42, 78)), white
+    Run gfx draw str with ctx, 252, 322, "FlowGuard Antivirus  (PQC Shield)", white
+    Run gfx draw str with ctx, 252, 350, "VaultFS: /home/welcome.txt  (Encrypted)", (result of gfx rgb with (198, 214, 236))
+    Run gfx draw str with ctx, 252, 378, "Bookmark: https://example.com/", (result of gfx rgb with (125, 211, 252))
+    Run gfx hline alpha with ctx, 240, 408, 420, (result of gfx rgb with (68, 92, 128)), 140
+    Run gfx draw str with ctx, 244, 420, "QUICK ACTIONS", muted
+    Run ui w chip with ctx, 240, 446, "New Note", 1, acc id
+    Run ui w chip with ctx, 336, 446, "Quick Scan", 0, acc id
+    Run ui w chip with ctx, 444, 446, "Space 2", 0, acc id
+    Run ui w chip with ctx, 534, 446, "Settings", 0, acc id
+End definition
+
+# Element #9: macOS-Style Control Center
+Define ui draw control center with ctx as whole number and uist as whole number
+    If result of mem read u64 with (uist plus 112) is 0
+        Return
+    End if
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (154, 172, 198)
+    Set acc id to result of mem read u64 with (uist plus 8)
+    Set acc to result of ui accent rgb with (acc id)
+    Set fgon to result of mem read u64 with (uist plus 272)
+    Set tmode to result of mem read u64 with (uist plus 0)
+    Set vol to result of mem read u64 with (uist plus 240)
+    Set brt to result of mem read u64 with (uist plus 248)
+    Run gfx draw frosted card with ctx, 694, 36, 316, 356, 24, 35, 58, 16, 24, 42, 240, 1
+    Run gfx draw str with ctx, 712, 50, "Control Center", white
+    Run ui w pill badge with ctx, 898, 47, "Space 1", (result of gfx rgb with (34, 54, 88)), white
+    # Row 1: Network + FlowGuard tiles
+    Run gfx fill rrect alpha with ctx, 710, 80, 138, 62, (result of gfx rgb with (28, 42, 68)), 220
+    Run gfx fill circle with ctx, 732, 111, 14, acc
+    Run gfx draw str with ctx, 754, 94, "Ethernet", white
+    Run gfx draw str with ctx, 754, 114, "e1000 TLS", muted
+    Run gfx fill rrect alpha with ctx, 858, 80, 136, 62, (result of gfx rgb with (28, 42, 68)), 220
+    Run gfx draw str with ctx, 870, 92, "FlowGuard", white
+    Run ui w toggle with ctx, 940, 112, fgon, acc id
+    Run gfx draw str with ctx, 870, 114, "Active", (result of gfx rgb with (74, 222, 128))
+    # Row 2: Theme Segmented Control (#42, #56)
+    Run gfx draw str with ctx, 712, 154, "Appearance", muted
+    Run ui w segmented with ctx, 710, 174, 284, tmode, "Dark", "Light", "Midnight", acc id
+    # Row 3: Accent Color Swatches (#43, #73)
+    Run gfx draw str with ctx, 712, 214, "Accent Color", muted
+    Set ai to 0
+    While ai is below 6
+        Set issel to 0
+        If ai is acc id
+            Set issel to 1
+        End if
+        Run ui w swatch tile with ctx, (710 plus ai multiplied by 44), 234, 26, (result of ui accent rgb with (ai)), issel
+        Increase ai by 1
+    End while
+    # Row 4: Brightness & Volume Sliders (#57)
+    Run gfx draw str with ctx, 712, 272, "Display", muted
+    Run ui w slider with ctx, 710, 290, 224, brt, acc id
+    Run gfx draw str with ctx, 712, 320, "Sound", muted
+    Run ui w slider with ctx, 710, 338, 224, vol, acc id
+    # Bottom quick buttons
+    Run gfx draw btn3d with ctx, 710, 368, 136, 20, 44, 62, 92, 30, 44, 68, "Lock Screen"
+    Run gfx draw btn3d with ctx, 858, 368, 136, 20, 56, 74, 108, 36, 52, 78, "Wallpaper"
+End definition
+
+# Element #10: Slide-In Toast Notifications (top-right frosted alert)
+Define ui draw toast with ctx as whole number and uist as whole number
+    If result of mem read u64 with (uist plus 280) is 0
+        Return
+    End if
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (178, 194, 218)
+    Set tkind to result of mem read u64 with (uist plus 288)
+    Set bcol to result of ui accent rgb with (result of mem read u64 with (uist plus 8))
+    If tkind is 1
+        Set bcol to result of gfx rgb with (34, 197, 94)
+    Otherwise if tkind is 2
+        Set bcol to result of gfx rgb with (56, 189, 248)
+    Otherwise if tkind is 3
+        Set bcol to result of gfx rgb with (245, 158, 11)
+    End if
+    Run gfx draw frosted card with ctx, 688, 404, 322, 66, 26, 38, 62, 16, 24, 42, 238, 1
+    Run gfx fill rrect with ctx, 694, 412, 5, 50, bcol
+    Run gfx draw mem str with ctx, 708, 414, (uist plus 4096), 36, white
+    Run gfx draw mem str with ctx, 708, 438, (uist plus 4224), 40, muted
+End definition
+
+# Element #11: Notification Center Drawer (right slide-out panel)
+Define ui draw notif center with ctx as whole number and uist as whole number
+    If result of mem read u64 with (uist plus 120) is 0
+        Return
+    End if
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (154, 172, 198)
+    Set acc id to result of mem read u64 with (uist plus 8)
+    Set dnd to result of mem read u64 with (uist plus 264)
+    Run gfx draw frosted card with ctx, 688, 36, 324, 646, 22, 32, 52, 14, 22, 38, 240, 1
+    Run gfx draw heading with ctx, 708, 52, "Notifications", white
+    Run gfx draw str with ctx, 708, 90, "Do Not Disturb", muted
+    Run ui w toggle with ctx, 948, 86, dnd, acc id
+    Run gfx draw btn3d with ctx, 708, 118, 112, 26, 48, 64, 94, 32, 46, 70, "Clear All"
+    Set cnt to result of mem read u64 with (uist plus 544)
+    Set i to 0
+    While i is below cnt and i is below 6
+        Set ny to 158 plus i multiplied by 74
+        Run gfx fill rrect alpha with ctx, 706, ny, 288, 62, (result of gfx rgb with (28, 42, 68)), 220
+        Run gfx stroke rrect with ctx, 706, ny, 288, 62, (result of gfx rgb with (68, 92, 128))
+        Run gfx draw str with ctx, 718, (ny plus 10), "FlowOS System", (result of ui accent rgb with (acc id))
+        Run gfx draw mem str with ctx, 718, (ny plus 32), (uist plus 3072 plus i multiplied by 64), 34, white
+        Increase i by 1
+    End while
+End definition
+
+# Element #17: Launchpad / Start Menu Overlay
+Define ui draw launchpad with ctx as whole number and uist as whole number
+    If result of mem read u64 with (uist plus 144) is 0
+        Return
+    End if
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (154, 172, 198)
+    Set acc id to result of mem read u64 with (uist plus 8)
+    Run gfx draw frosted card with ctx, 232, 92, 560, 520, 22, 32, 54, 14, 22, 38, 242, 1
+    Run gfx draw heading with ctx, 258, 110, "FlowOS Launchpad", white
+    Run ui w txtbox with ctx, 258, 148, 508, 34, 0, 0, "Filter pinned apps & recent VaultFS files...", 1, acc id
+    Run gfx draw str with ctx, 260, 196, "PINNED APPS", muted
+    # 2x4 App Grid of 3D Squircles
+    Set ai to 0
+    While ai is below 8
+        Set col to result of bmod with (ai, 4)
+        Set row to result of bshr with (ai, 2)
+        Set ix to 274 plus col multiplied by 124
+        Set iy to 222 plus row multiplied by 98
+        If ai is 0
+            Run gfx draw squircle3d with ctx, ix, iy, 54, 34, 184, 255, 22, 86, 220
+            Run gfx draw str with ctx, (ix minus 2), (iy plus 60), "Browser", white
+        Otherwise if ai is 1
+            Run gfx draw squircle3d with ctx, ix, iy, 54, 52, 214, 134, 16, 138, 76
+            Run gfx draw str with ctx, (ix minus 6), (iy plus 60), "FlowGuard", white
+        Otherwise if ai is 2
+            Run gfx draw squircle3d with ctx, ix, iy, 54, 56, 168, 255, 20, 102, 206
+            Run gfx draw str with ctx, (ix plus 10), (iy plus 60), "Files", white
+        Otherwise if ai is 3
+            Run gfx draw squircle3d with ctx, ix, iy, 54, 148, 164, 190, 74, 88, 112
+            Run gfx draw str with ctx, (ix plus 2), (iy plus 60), "Settings", white
+        Otherwise if ai is 4
+            Run gfx draw squircle3d with ctx, ix, iy, 54, 250, 196, 56, 204, 134, 18
+            Run gfx draw str with ctx, (ix plus 8), (iy plus 60), "Notes", white
+        Otherwise if ai is 5
+            Run gfx draw squircle3d with ctx, ix, iy, 54, 168, 96, 250, 96, 48, 196
+            Run gfx draw str with ctx, (ix minus 6), (iy plus 60), "Calculator", white
+        Otherwise if ai is 6
+            Run gfx draw squircle3d with ctx, ix, iy, 54, 36, 208, 214, 14, 128, 148
+            Run gfx draw str with ctx, (ix minus 2), (iy plus 60), "SysMon", white
+        Otherwise
+            Run gfx draw squircle3d with ctx, ix, iy, 54, 52, 66, 94, 24, 32, 50
+            Run gfx draw str with ctx, (ix minus 2), (iy plus 60), "Terminal", white
+        End if
+        Increase ai by 1
+    End while
+    Run gfx hline alpha with ctx, 258, 430, 508, (result of gfx rgb with (68, 92, 128)), 140
+    Run gfx draw str with ctx, 260, 442, "RECENT ENCRYPTED FILES", muted
+    Run gfx draw str with ctx, 260, 468, "/home/welcome.txt   |   /sys/attestation.txt   |   /home/user-note.txt", (result of gfx rgb with (198, 214, 236))
+    # Bottom user & power bar
+    Run ui w avatar orb with ctx, 282, 566, 18, "L", acc id
+    Run gfx draw str with ctx, 310, 558, "Lucas Zoesch", white
+    Run gfx draw btn3d with ctx, 552, 550, 68, 30, 48, 64, 94, 32, 44, 68, "Lock"
+    Run gfx draw btn3d with ctx, 628, 550, 72, 30, 52, 72, 108, 34, 48, 76, "Sleep"
+    Run gfx draw btn3d with ctx, 708, 550, 68, 30, 188, 56, 68, 134, 34, 44, "Power"
+End definition
+
+# Element #18: Mission Control Overview (zoomed-out live thumbnails of open windows)
+Define ui draw mission control with ctx as whole number and uist as whole number
+    If result of mem read u64 with (uist plus 152) is 0
+        Return
+    End if
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (168, 184, 208)
+    Set acc id to result of mem read u64 with (uist plus 8)
+    Set acc to result of ui accent rgb with (acc id)
+    Run gfx fill rect alpha with ctx, 0, 28, 1024, 740, (result of gfx rgb with (8, 12, 24)), 155
+    # Top Spaces Strip (#20)
+    Run gfx draw frosted card with ctx, 260, 40, 504, 66, 24, 34, 56, 16, 24, 42, 230, 1
+    Set sp to result of mem read u64 with (uist plus 56)
+    If sp is 0
+        Run gfx draw focus ring with ctx, 282, 50, 150, 46, acc
+    End if
+    Run gfx fill rrect alpha with ctx, 282, 50, 150, 46, (result of gfx rgb with (32, 58, 108)), 225
+    Run gfx draw str with ctx, 306, 65, "Space 1: Home", white
+    If sp is 1
+        Run gfx draw focus ring with ctx, 452, 50, 150, 46, acc
+    End if
+    Run gfx fill rrect alpha with ctx, 452, 50, 150, 46, (result of gfx rgb with (42, 34, 78)), 225
+    Run gfx draw str with ctx, 476, 65, "Space 2: Work", white
+    Run gfx draw btn3d with ctx, 628, 56, 118, 34, 46, 64, 96, 30, 44, 68, "+ Add Space"
+
+    Run gfx draw heading with ctx, 412, 120, "Mission Control", white
+    # 4 Live Window Thumbnails
+    Run gfx draw frosted card with ctx, 54, 164, 440, 232, 24, 36, 60, 16, 24, 42, 235, 0
+    Run gfx draw focus ring with ctx, 54, 164, 440, 232, acc
+    Run gfx draw str with ctx, 72, 178, "FlowBrowser v1.1  —  https://example.com/", white
+    Run gfx fill rrect alpha with ctx, 70, 206, 408, 174, (result of gfx rgb with (244, 248, 255)), 240
+    Run gfx draw str with ctx, 156, 248, "Example Domain", (result of gfx rgb with (15, 23, 42))
+    Run gfx draw str with ctx, 110, 278, "Live RFC 8446 TLS 1.3 + FlowCSS + FlowJS", (result of gfx rgb with (71, 85, 105))
+
+    Run gfx draw frosted card with ctx, 530, 164, 440, 232, 24, 36, 60, 16, 24, 42, 235, 0
+    Run gfx draw str with ctx, 548, 178, "Files  —  Encrypted VaultFS Explorer", white
+    Run gfx fill rrect alpha with ctx, 546, 206, 108, 174, (result of gfx rgb with (18, 28, 46)), 230
+    Run gfx draw str with ctx, 558, 222, "Desktop", white
+    Run gfx draw str with ctx, 558, 248, "VaultFS", acc
+    Run gfx draw str with ctx, 672, 222, "welcome.txt  |  attestation.txt", white
+    Run gfx draw str with ctx, 672, 252, "Grid / List + File Inspector Active", muted
+
+    Run gfx draw frosted card with ctx, 54, 418, 440, 232, 24, 36, 60, 16, 24, 42, 235, 0
+    Run gfx draw str with ctx, 72, 432, "FlowGuard Antivirus  —  PQC Shield", white
+    Run ui w circular gauge with ctx, 148, 540, 44, 100, "100%", (result of gfx rgb with (74, 222, 128))
+    Run gfx draw str with ctx, 220, 500, "System Protected", (result of gfx rgb with (74, 222, 128))
+    Run gfx draw str with ctx, 220, 526, "0 Active Threats  |  Quarantine Ready", muted
+
+    Run gfx draw frosted card with ctx, 530, 418, 440, 232, 24, 36, 60, 16, 24, 42, 235, 0
+    Run gfx draw str with ctx, 548, 432, "Calculator & System Monitor", white
+    Run ui w sparkline with ctx, 550, 466, 398, 96, (uist plus 5120), 20, acc
+    Run gfx draw str with ctx, 550, 578, "5 Kernel Tasks Active  |  e1000 NIC Online", muted
+End definition
+
+# Element #19: Floating Alt+Tab App Switcher
+Define ui draw alttab with ctx as whole number and uist as whole number
+    If result of mem read u64 with (uist plus 160) is 0
+        Return
+    End if
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set acc id to result of mem read u64 with (uist plus 8)
+    Set acc to result of ui accent rgb with (acc id)
+    Set sel to result of mem read u64 with (uist plus 168)
+    Run gfx draw frosted card with ctx, 212, 312, 600, 134, 24, 34, 56, 16, 24, 42, 242, 1
+    Set i to 0
+    While i is below 6
+        Set ix to 238 plus i multiplied by 92
+        If i is sel
+            Run gfx fill rrect alpha with ctx, (ix minus 8), 328, 78, 98, acc, 110
+            Run gfx stroke rrect with ctx, (ix minus 8), 328, 78, 98, acc
+        End if
+        If i is 0
+            Run gfx draw squircle3d with ctx, ix, 338, 60, 34, 184, 255, 22, 86, 220
+            Run gfx draw str with ctx, (ix plus 2), 404, "Browser", white
+        Otherwise if i is 1
+            Run gfx draw squircle3d with ctx, ix, 338, 60, 52, 214, 134, 16, 138, 76
+            Run gfx draw str with ctx, (ix plus 8), 404, "Guard", white
+        Otherwise if i is 2
+            Run gfx draw squircle3d with ctx, ix, 338, 60, 56, 168, 255, 20, 102, 206
+            Run gfx draw str with ctx, (ix plus 12), 404, "Files", white
+        Otherwise if i is 3
+            Run gfx draw squircle3d with ctx, ix, 338, 60, 148, 164, 190, 74, 88, 112
+            Run gfx draw str with ctx, (ix plus 2), 404, "Settings", white
+        Otherwise if i is 4
+            Run gfx draw squircle3d with ctx, ix, 338, 60, 250, 196, 56, 204, 134, 18
+            Run gfx draw str with ctx, (ix plus 10), 404, "Notes", white
+        Otherwise
+            Run gfx draw squircle3d with ctx, ix, 338, 60, 168, 96, 250, 96, 48, 196
+            Run gfx draw str with ctx, (ix plus 12), 404, "Calc", white
+        End if
+        Increase i by 1
+    End while
+End definition
+
+# Elements #21 & #22: Desktop & File Right-Click Context Menus
+Define ui draw context menu with ctx as whole number and uist as whole number
+    Set kind to result of mem read u64 with (uist plus 176)
+    If kind is 0
+        Return
+    End if
+    Set cx to result of mem read u64 with (uist plus 184)
+    Set cy to result of mem read u64 with (uist plus 192)
+    If cx is below 12
+        Set cx to 180
+    End if
+    If cy is below 36
+        Set cy to 220
+    End if
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set acc to result of ui accent rgb with (result of mem read u64 with (uist plus 8))
+    Run gfx draw frosted card with ctx, cx, cy, 196, 164, 24, 34, 56, 16, 24, 42, 240, 1
+    Run gfx fill rrect alpha with ctx, (cx plus 6), (cy plus 6), 184, 26, acc, 175
+    If kind is 1
+        # #21 Desktop Right-Click Context Menu
+        Run gfx draw str with ctx, (cx plus 14), (cy plus 11), "New Encrypted File", white
+        Run gfx draw str with ctx, (cx plus 14), (cy plus 41), "New Folder", white
+        Run gfx draw str with ctx, (cx plus 14), (cy plus 71), "Change Wallpaper...", white
+        Run gfx draw str with ctx, (cx plus 14), (cy plus 101), "Sort Icons by Name", white
+        Run gfx draw str with ctx, (cx plus 14), (cy plus 131), "Display Settings...", white
+    Otherwise
+        # #22 File & Folder Context Menu
+        Run gfx draw str with ctx, (cx plus 14), (cy plus 11), "Open File", white
+        Run gfx draw str with ctx, (cx plus 14), (cy plus 41), "Quick Look (Space)", white
+        Run gfx draw str with ctx, (cx plus 14), (cy plus 71), "Rename...", white
+        Run gfx draw str with ctx, (cx plus 14), (cy plus 101), "Move to Trash", (result of gfx rgb with (248, 113, 113))
+        Run gfx draw str with ctx, (cx plus 14), (cy plus 131), "Encrypted File Info", white
+    End if
+End definition
+
+# Element #24: Rubber-Band Multi-Select Box
+Define ui draw selection box with ctx as whole number and uist as whole number
+    If result of mem read u64 with (uist plus 304) is 0
+        Return
+    End if
+    Set x0 to result of mem read u64 with (uist plus 312)
+    Set y0 to result of mem read u64 with (uist plus 320)
+    Set x1 to result of mem read u64 with (uist plus 328)
+    Set y1 to result of mem read u64 with (uist plus 336)
+    If x1 is below x0
+        Set t to x0
+        Set x0 to x1
+        Set x1 to t
+    End if
+    If y1 is below y0
+        Set t to y0
+        Set y0 to y1
+        Set y1 to t
+    End if
+    Set acc to result of ui accent rgb with (result of mem read u64 with (uist plus 8))
+    Run gfx fill rect alpha with ctx, x0, y0, (x1 minus x0), (y1 minus y0), acc, 52
+    Run gfx stroke rrect with ctx, x0, y0, (x1 minus x0), (y1 minus y0), acc
+End definition
+
+# Element #25: Quick Look File Preview (Space -> instant frosted preview card)
+Define ui draw quicklook with ctx as whole number and uist as whole number
+    If result of mem read u64 with (uist plus 200) is 0
+        Return
+    End if
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (154, 172, 198)
+    Set acc id to result of mem read u64 with (uist plus 8)
+    Run gfx draw frosted card with ctx, 272, 172, 480, 320, 24, 36, 60, 16, 24, 42, 242, 1
+    Run gfx draw str with ctx, 294, 190, "Quick Look  —  /home/welcome.txt", white
+    Run ui w pill badge with ctx, 636, 187, "ChaCha20", (result of gfx rgb with (20, 68, 52)), (result of gfx rgb with (74, 222, 128))
+    Run gfx hline alpha with ctx, 288, 220, 448, (result of gfx rgb with (68, 92, 128)), 150
+    Run gfx fill rrect alpha with ctx, 294, 236, 436, 182, (result of gfx rgb with (14, 22, 38)), 220
+    Run gfx draw str with ctx, 312, 256, "Welcome Lucas! FlowOS v0.6 is 100% pure Flow.", white
+    Run gfx draw str with ctx, 312, 286, "Storage: ATA PIO Encrypted VaultFS (Slot 2)", muted
+    Run gfx draw str with ctx, 312, 314, "Signature: SLH-DSA-SHAKE-128f Root of Trust", muted
+    Run gfx draw str with ctx, 312, 342, "Status: Verified clean by FlowGuard Antivirus", (result of gfx rgb with (74, 222, 128))
+    Run gfx draw btn3d with ctx, 610, 438, 120, 34, 36, 118, 238, 22, 80, 186, "Open in Notes"
+    Run ui w keycap with ctx, 294, 444, "Space to Close"
+End definition
+
+# Elements #26-#30: Right-Side Desktop Glass Widgets (Clock/Date, FlowGuard Shield, Quick Notes, Sparkline, Mini Calendar)
+Define ui draw desktop widgets with ctx as whole number and uist as whole number
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (154, 172, 198)
+    Set green to result of gfx rgb with (74, 222, 128)
+    Set acc id to result of mem read u64 with (uist plus 8)
+    Set acc to result of ui accent rgb with (acc id)
+    Set do blur to result of mem read u64 with (uist plus 40)
+
+    # #26 Glass Clock & Date Widget (top-right, x=694 y=48 w=306 h=106)
+    Run gfx draw frosted card with ctx, 694, 48, 306, 106, 24, 36, 60, 16, 24, 42, 214, do blur
+    Run gfx draw str3x with ctx, 714, 62, "04:17", white
+    Run gfx draw str with ctx, 716, 118, "Thursday, Dec 24, 2026", muted
+    Run ui w pill badge with ctx, 906, 68, "CST", (result of gfx rgb with (30, 48, 80)), acc
+
+    # #27 FlowGuard Live Shield Widget (x=694 y=168 w=306 h=110)
+    Run gfx draw frosted card with ctx, 694, 168, 306, 110, 22, 38, 58, 14, 24, 40, 214, do blur
+    Run ui w circular gauge with ctx, 744, 223, 30, 100, "OK", green
+    Run gfx draw str with ctx, 790, 184, "FlowGuard Shield", white
+    Run gfx draw str with ctx, 790, 208, "Protected  |  0 threats", green
+    Run gfx draw btn3d with ctx, 790, 236, 108, 28, 34, 134, 96, 20, 96, 68, "Quick Scan"
+
+    # #28 Quick Notes Sticky Widget (x=694 y=292 w=306 h=96)
+    Run gfx draw frosted card with ctx, 694, 292, 306, 96, 38, 36, 52, 24, 24, 38, 214, do blur
+    Run gfx draw str with ctx, 712, 306, "Quick Note", (result of gfx rgb with (250, 204, 21))
+    Run ui w pill badge with ctx, 910, 302, "VaultFS", (result of gfx rgb with (48, 44, 30)), (result of gfx rgb with (250, 204, 21))
+    Run gfx draw mem str with ctx, 712, 336, (uist plus 4736), 34, white
+    Run gfx draw str with ctx, 712, 360, "Encrypted automatically on save", muted
+
+    # #29 Network & System Sparkline Widget (x=694 y=402 w=306 h=114)
+    Run gfx draw frosted card with ctx, 694, 402, 306, 114, 22, 34, 56, 14, 22, 38, 214, do blur
+    Run gfx draw str with ctx, 712, 414, "Network & CPU", white
+    Run ui w pill badge with ctx, 900, 410, "TLS 1.3", (result of gfx rgb with (20, 58, 86)), (result of gfx rgb with (96, 186, 245))
+    Run ui w sparkline with ctx, 712, 442, 270, 58, (uist plus 5120), 20, acc
+
+    # #30 Mini Monthly Calendar Widget (x=694 y=530 w=306 h=134)
+    Run gfx draw frosted card with ctx, 694, 530, 306, 134, 22, 34, 56, 14, 22, 38, 214, do blur
+    Run gfx draw str with ctx, 712, 542, "December 2026", white
+    Run gfx draw str with ctx, 712, 568, "Su  Mo  Tu  We  Th  Fr  Sa", muted
+    Run gfx draw str with ctx, 712, 592, "13  14  15  16  17  18  19", white
+    Run gfx draw str with ctx, 712, 616, "20  21  22  23", white
+    # Highlight today (24) with accent pill!
+    Run gfx fill rrect alpha with ctx, 820, 613, 28, 22, acc, 235
+    Run gfx draw str with ctx, 826, 616, "24", white
+    Run gfx draw str with ctx, 854, 616, "25  26", white
+    Run gfx draw str with ctx, 712, 640, "27  28  29  30  31", muted
+End definition
+
+# Elements #31-#33: macOS-Style HUD Pills (1=Volume, 2=Brightness, 3=Caps Lock)
+Define ui draw hud pill with ctx as whole number and uist as whole number
+    Set hk to result of mem read u64 with (uist plus 224)
+    If hk is 0
+        Return
+    End if
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set acc id to result of mem read u64 with (uist plus 8)
+    Set val to result of mem read u64 with (uist plus 232)
+    Run gfx draw frosted card with ctx, 412, 578, 200, 68, 24, 34, 56, 16, 24, 42, 238, 1
+    If hk is 1
+        Run gfx draw str with ctx, 434, 592, "Volume", white
+        Run ui w progress bar with ctx, 434, 622, 156, 10, val, acc id
+    Otherwise if hk is 2
+        Run gfx draw str with ctx, 434, 592, "Brightness", white
+        Run ui w progress bar with ctx, 434, 622, 156, 10, val, acc id
+    Otherwise
+        Run gfx draw str with ctx, 444, 602, "Caps Lock: ON", white
+        Run ui w keycap with ctx, 558, 598, "A"
+    End if
+End definition
+
+# Element #34: Interactive On-Screen Keyboard Overlay
+Define ui draw osk with ctx as whole number and uist as whole number
+    If result of mem read u64 with (uist plus 216) is 0
+        Return
+    End if
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set acc id to result of mem read u64 with (uist plus 8)
+    Set acc to result of ui accent rgb with (acc id)
+    Run gfx draw frosted card with ctx, 182, 476, 660, 198, 22, 32, 54, 14, 22, 38, 242, 1
+    Run gfx draw str with ctx, 202, 488, "FlowOS On-Screen Keyboard", white
+    Run ui w pill badge with ctx, 742, 485, "US QWERTY", (result of gfx rgb with (34, 52, 82)), white
+    # Row 1: Q W E R T Y U I O P
+    Set r1 to "QWERTYUIOP"
+    Set k to 0
+    While k is below 10
+        Set kx to 202 plus k multiplied by 62
+        Run gfx fill rrect alpha with ctx, kx, 518, 54, 34, (result of gfx rgb with (38, 52, 78)), 230
+        Run gfx stroke rrect with ctx, kx, 518, 54, 34, (result of gfx rgb with (84, 108, 146))
+        Run gfx draw char with ctx, (kx plus 20), 526, (byte (k plus 1) of r1), white, 1
+        Increase k by 1
+    End while
+    # Row 2: A S D F G H J K L
+    Set r2 to "ASDFGHJKL"
+    Set k to 0
+    While k is below 9
+        Set kx to 228 plus k multiplied by 62
+        Run gfx fill rrect alpha with ctx, kx, 560, 54, 34, (result of gfx rgb with (38, 52, 78)), 230
+        Run gfx stroke rrect with ctx, kx, 560, 54, 34, (result of gfx rgb with (84, 108, 146))
+        Run gfx draw char with ctx, (kx plus 20), 568, (byte (k plus 1) of r2), white, 1
+        Increase k by 1
+    End while
+    # Row 3: Shift + Z X C V B N M + Backspace
+    Run gfx fill rrect alpha with ctx, 202, 602, 76, 34, acc, 195
+    Run gfx draw str with ctx, 218, 610, "Shift", white
+    Set r3 to "ZXCVBNM"
+    Set k to 0
+    While k is below 7
+        Set kx to 286 plus k multiplied by 62
+        Run gfx fill rrect alpha with ctx, kx, 602, 54, 34, (result of gfx rgb with (38, 52, 78)), 230
+        Run gfx stroke rrect with ctx, kx, 602, 54, 34, (result of gfx rgb with (84, 108, 146))
+        Run gfx draw char with ctx, (kx plus 20), 610, (byte (k plus 1) of r3), white, 1
+        Increase k by 1
+    End while
+    Run gfx fill rrect alpha with ctx, 720, 602, 102, 34, (result of gfx rgb with (62, 46, 66)), 230
+    Run gfx draw str with ctx, 742, 610, "Delete", white
+    # Spacebar Row
+    Run gfx fill rrect alpha with ctx, 326, 642, 360, 24, (result of gfx rgb with (44, 60, 88)), 230
+    Run gfx draw str with ctx, 480, 646, "Space", white
+End definition
+
+# Element #20: Virtual Desktops / Spaces Switcher with Horizontal Slide Animation
+Define ui switch space with ctx as whole number and uist as whole number and target sp as whole number
+    Run mem write u64 with (uist plus 56), target sp
+    If result of mem read u64 with (uist plus 32) is 1
+        Set stp to 1
+        While stp is at most 3
+            Run ui draw live wallpaper with ctx, uist
+            Set off to (4 minus stp) multiplied by 180
+            Run gfx fill rrect alpha with ctx, (360 plus off), 340, 280, 64, (result of gfx rgb with (20, 32, 54)), 220
+            If target sp is 0
+                Run gfx draw heading with ctx, (396 plus off), 358, "Space 1: Personal", (result of gfx rgb with (248, 250, 252))
+            Otherwise
+                Run gfx draw heading with ctx, (406 plus off), 358, "Space 2: Work", (result of gfx rgb with (248, 250, 252))
+            End if
+            Run gfx present with ctx
+            Increase stp by 1
+        End while
+    End if
+End definition

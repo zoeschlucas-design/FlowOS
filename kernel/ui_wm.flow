@@ -1,0 +1,267 @@
+# ==============================================================================
+# FlowOS v0.6 — Overlapping Z-Order Window Manager, Snapping & Animations
+# Elements #3, #50, #51, #75, #76, #77, #78, #79, #80 | 100% Pure Flow
+# ==============================================================================
+
+# Window table at uist + 1024 (6 windows x 64 bytes):
+#   +0 id, +8 visible, +16 minimized, +24 x, +32 y, +40 w, +48 h, +56 z_order
+Define ui wm slot with uist as whole number and wid as whole number returning whole number
+    Return uist plus 1024 plus wid multiplied by 64
+End definition
+
+Define ui wm init with uist as whole number
+    # 0: FlowBrowser, 1: FlowGuard, 2: Files, 3: Settings, 4: Notes, 5: Calc & SysMon
+    Set w0 to result of ui wm slot with (uist, 0)
+    Run mem write u64 with (w0 plus 0), 0
+    Run mem write u64 with (w0 plus 8), 1
+    Run mem write u64 with (w0 plus 16), 0
+    Run mem write u64 with (w0 plus 24), 30
+    Run mem write u64 with (w0 plus 32), 36
+    Run mem write u64 with (w0 plus 40), 964
+    Run mem write u64 with (w0 plus 48), 640
+    Run mem write u64 with (w0 plus 56), 1
+
+    Set w1 to result of ui wm slot with (uist, 1)
+    Run mem write u64 with (w1 plus 0), 1
+    Run mem write u64 with (w1 plus 8), 1
+    Run mem write u64 with (w1 plus 16), 0
+    Run mem write u64 with (w1 plus 24), 52
+    Run mem write u64 with (w1 plus 32), 54
+    Run mem write u64 with (w1 plus 40), 580
+    Run mem write u64 with (w1 plus 48), 440
+    Run mem write u64 with (w1 plus 56), 2
+
+    Set w2 to result of ui wm slot with (uist, 2)
+    Run mem write u64 with (w2 plus 0), 2
+    Run mem write u64 with (w2 plus 8), 1
+    Run mem write u64 with (w2 plus 16), 0
+    Run mem write u64 with (w2 plus 24), 36
+    Run mem write u64 with (w2 plus 32), 48
+    Run mem write u64 with (w2 plus 40), 610
+    Run mem write u64 with (w2 plus 48), 460
+    Run mem write u64 with (w2 plus 56), 3
+
+    Set w3 to result of ui wm slot with (uist, 3)
+    Run mem write u64 with (w3 plus 0), 3
+    Run mem write u64 with (w3 plus 8), 1
+    Run mem write u64 with (w3 plus 16), 0
+    Run mem write u64 with (w3 plus 24), 84
+    Run mem write u64 with (w3 plus 32), 48
+    Run mem write u64 with (w3 plus 40), 856
+    Run mem write u64 with (w3 plus 48), 608
+    Run mem write u64 with (w3 plus 56), 4
+
+    Set w4 to result of ui wm slot with (uist, 4)
+    Run mem write u64 with (w4 plus 0), 4
+    Run mem write u64 with (w4 plus 8), 1
+    Run mem write u64 with (w4 plus 16), 0
+    Run mem write u64 with (w4 plus 24), 120
+    Run mem write u64 with (w4 plus 32), 68
+    Run mem write u64 with (w4 plus 40), 640
+    Run mem write u64 with (w4 plus 48), 470
+    Run mem write u64 with (w4 plus 56), 5
+
+    Set w5 to result of ui wm slot with (uist, 5)
+    Run mem write u64 with (w5 plus 0), 5
+    Run mem write u64 with (w5 plus 8), 1
+    Run mem write u64 with (w5 plus 16), 0
+    Run mem write u64 with (w5 plus 24), 664
+    Run mem write u64 with (w5 plus 32), 54
+    Run mem write u64 with (w5 plus 40), 336
+    Run mem write u64 with (w5 plus 48), 456
+    Run mem write u64 with (w5 plus 56), 6
+
+    Run mem write u64 with (uist plus 552), 5
+End definition
+
+# Element #75: Overlapping Z-Order bring-to-front
+Define ui wm bring front with uist as whole number and wid as whole number
+    Set maxz to 1
+    Set i to 0
+    While i is below 6
+        Set wp to result of ui wm slot with (uist, i)
+        Set z to result of mem read u64 with (wp plus 56)
+        If z is greater than maxz
+            Set maxz to z
+        End if
+        Increase i by 1
+    End while
+    Set target to result of ui wm slot with (uist, wid)
+    Run mem write u64 with (target plus 8), 1
+    Run mem write u64 with (target plus 16), 0
+    Run mem write u64 with (target plus 56), (maxz plus 1)
+    Run mem write u64 with (uist plus 552), wid
+End definition
+
+# Element #77: Window Drag-to-Move
+Define ui wm move with uist as whole number and wid as whole number and nx as whole number and ny as whole number
+    If nx is below 8
+        Set nx to 8
+    End if
+    If ny is below 32
+        Set ny to 32
+    End if
+    If nx is greater than 720
+        Set nx to 720
+    End if
+    If ny is greater than 520
+        Set ny to 520
+    End if
+    Set wp to result of ui wm slot with (uist, wid)
+    Run mem write u64 with (wp plus 24), nx
+    Run mem write u64 with (wp plus 32), ny
+End definition
+
+# Element #78: Window Edge & Corner Resize
+Define ui wm resize with uist as whole number and wid as whole number and nw as whole number and nh as whole number
+    If nw is below 280
+        Set nw to 280
+    End if
+    If nh is below 200
+        Set nh to 200
+    End if
+    If nw is greater than 996
+        Set nw to 996
+    End if
+    If nh is greater than 648
+        Set nh to 648
+    End if
+    Set wp to result of ui wm slot with (uist, wid)
+    Run mem write u64 with (wp plus 40), nw
+    Run mem write u64 with (wp plus 48), nh
+End definition
+
+# Element #79: Windows-Style Half-Screen Snapping (mode: 1=Left Half, 2=Right Half, 3=Maximized)
+Define ui wm snap with uist as whole number and wid as whole number and mode as whole number
+    Set wp to result of ui wm slot with (uist, wid)
+    If mode is 1
+        Run mem write u64 with (wp plus 24), 12
+        Run mem write u64 with (wp plus 32), 36
+        Run mem write u64 with (wp plus 40), 494
+        Run mem write u64 with (wp plus 48), 642
+    Otherwise if mode is 2
+        Run mem write u64 with (wp plus 24), 518
+        Run mem write u64 with (wp plus 32), 36
+        Run mem write u64 with (wp plus 40), 494
+        Run mem write u64 with (wp plus 48), 642
+    Otherwise if mode is 3
+        Run mem write u64 with (wp plus 24), 16
+        Run mem write u64 with (wp plus 32), 36
+        Run mem write u64 with (wp plus 40), 992
+        Run mem write u64 with (wp plus 48), 642
+    End if
+End definition
+
+Define ui wm draw snap preview with ctx as whole number and uist as whole number
+    Set sp to result of mem read u64 with (uist plus 368)
+    If sp is 0
+        Return
+    End if
+    Set acc to result of ui accent rgb with (result of mem read u64 with (uist plus 8))
+    Set sx to 14
+    Set sw to 490
+    If sp is 2
+        Set sx to 520
+    Otherwise if sp is 3
+        Set sw to 996
+    End if
+    Run gfx fill rrect alpha with ctx, sx, 38, sw, 638, acc, 42
+    Run gfx stroke rrect with ctx, sx, 38, sw, 638, acc
+End definition
+
+# Element #80: Traffic-Light Window Controls with Hover Glyphs (x, -, +)
+Define ui wm draw traffic lights with ctx as whole number and wx as whole number and wy as whole number and hovered as whole number and active as whole number
+    Set dark to result of gfx rgb with (38, 18, 18)
+    If active is 0
+        Set dim to result of gfx rgb with (82, 96, 120)
+        Run gfx fill circle with ctx, (wx plus 18), (wy plus 18), 6, dim
+        Run gfx fill circle with ctx, (wx plus 36), (wy plus 18), 6, dim
+        Run gfx fill circle with ctx, (wx plus 54), (wy plus 18), 6, dim
+        Return
+    End if
+    Run gfx fill circle with ctx, (wx plus 18), (wy plus 18), 6, (result of gfx rgb with (255, 95, 86))
+    Run gfx fill circle with ctx, (wx plus 36), (wy plus 18), 6, (result of gfx rgb with (255, 189, 46))
+    Run gfx fill circle with ctx, (wx plus 54), (wy plus 18), 6, (result of gfx rgb with (39, 201, 63))
+    If hovered is 1
+        # Close x glyph
+        Run gfx draw line with ctx, (wx plus 15), (wy plus 15), (wx plus 21), (wy plus 21), dark
+        Run gfx draw line with ctx, (wx plus 21), (wy plus 15), (wx plus 15), (wy plus 21), dark
+        # Minimize - glyph
+        Run gfx fill rect with ctx, (wx plus 33), (wy plus 18), 7, 1, dark
+        # Maximize + glyph
+        Run gfx fill rect with ctx, (wx plus 51), (wy plus 18), 7, 1, dark
+        Run gfx fill rect with ctx, (wx plus 54), (wy plus 15), 1, 7, dark
+    End if
+End definition
+
+# Elements #75 & #76: Window Frame with Active vs. Inactive Dimming, Blur, Specular Rim & Focus Ring
+Define ui wm draw frame with ctx as whole number and uist as whole number and wx as whole number and wy as whole number and ww as whole number and wh as whole number and title as text and subtitle as text and active as whole number
+    Set tmode to result of mem read u64 with (uist plus 0)
+    Set acc id to result of mem read u64 with (uist plus 8)
+    Set acc to result of ui accent rgb with (acc id)
+    Set do blur to result of mem read u64 with (uist plus 40)
+    Set cr to result of ui theme val with (tmode, 0)
+    Set cg to result of ui theme val with (tmode, 1)
+    Set cb to result of ui theme val with (tmode, 2)
+    Set txt to result of ui theme val with (tmode, 3)
+    Set muted to result of ui theme val with (tmode, 4)
+    Set cal to result of ui theme val with (tmode, 7)
+
+    If active is 1
+        Run gfx draw focus ring with ctx, wx, wy, ww, wh, acc
+    Otherwise
+        # Element #76: Inactive window subtle dimming
+        Set cal to cal minus 22
+    End if
+    Run gfx draw frosted card with ctx, wx, wy, ww, wh, (cr plus 8), (cg plus 10), (cb plus 14), cr, cg, cb, cal, do blur
+    # Title bar header
+    Run gfx fill rrect vgrad alpha with ctx, (wx plus 1), (wy plus 1), (ww minus 2), 36, (cr plus 18), (cg plus 24), (cb plus 36), (cr plus 6), (cg plus 10), (cb plus 18), 232
+    Run gfx hline alpha with ctx, (wx plus 2), (wy plus 37), (ww minus 4), (result of ui theme val with (tmode, 6)), 180
+    Run ui wm draw traffic lights with ctx, wx, wy, active, active
+    Set tcol to txt
+    If active is 0
+        Set tcol to muted
+    End if
+    Run gfx draw str with ctx, (wx plus 76), (wy plus 10), title, tcol
+    Set sw to result of gfx measure str with (ctx, subtitle, 0)
+    Run gfx draw str with ctx, (wx plus ww minus sw minus 16), (wy plus 10), subtitle, muted
+    # Bottom-right resize grip indicator (#78)
+    Run gfx draw line with ctx, (wx plus ww minus 12), (wy plus wh minus 4), (wx plus ww minus 4), (wy plus wh minus 12), muted
+    Run gfx draw line with ctx, (wx plus ww minus 8), (wy plus wh minus 4), (wx plus ww minus 4), (wy plus wh minus 8), muted
+End definition
+
+# Element #51: Smooth Minimize-to-Dock Animation
+Define ui animate minimize with ctx as whole number and uist as whole number and wx as whole number and wy as whole number and ww as whole number and wh as whole number
+    If result of mem read u64 with (uist plus 32) is 0
+        Return
+    End if
+    Set acc to result of ui accent rgb with (result of mem read u64 with (uist plus 8))
+    Set stp to 1
+    While stp is at most 4
+        Run ui draw live wallpaper with ctx, uist
+        Set cx to wx plus result of gfx idiv with ((512 minus wx) multiplied by stp, 5)
+        Set cy to wy plus result of gfx idiv with ((724 minus wy) multiplied by stp, 5)
+        Set cw to ww minus result of gfx idiv with (ww multiplied by stp, 6)
+        Set ch to wh minus result of gfx idiv with (wh multiplied by stp, 6)
+        Run gfx draw glass card with ctx, cx, cy, cw, ch, 34, 48, 76, 20, 30, 50, (210 minus stp multiplied by 30)
+        Run gfx stroke rrect with ctx, cx, cy, cw, ch, acc
+        Run gfx present with ctx
+        Increase stp by 1
+    End while
+End definition
+
+# Element #3: Lock-to-Desktop Unlock Zoom Transition
+Define ui animate unlock zoom with ctx as whole number and uist as whole number
+    If result of mem read u64 with (uist plus 32) is 0
+        Return
+    End if
+    Set stp to 1
+    While stp is at most 4
+        Run ui draw live wallpaper with ctx, uist
+        Set pad to stp multiplied by 36
+        Set al to 150 minus stp multiplied by 34
+        Run gfx fill rrect alpha with ctx, (280 minus pad), (160 minus result of bshr with (pad, 1)), (464 plus pad multiplied by 2), (410 plus pad), (result of gfx rgb with (18, 28, 48)), al
+        Run gfx present with ctx
+        Increase stp by 1
+    End while
+End definition

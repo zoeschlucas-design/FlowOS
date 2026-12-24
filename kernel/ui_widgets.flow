@@ -1,0 +1,400 @@
+# ==============================================================================
+# FlowOS v0.6 — Reusable Pure-Flow Glass Widget Toolkit (Elements #53 - #74)
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# ==============================================================================
+
+# Element #53: Animated Toggle Switch
+Define ui w toggle with ctx as whole number and x as whole number and y as whole number and ison as whole number and acc id as whole number
+    Set acc to result of ui accent rgb with (acc id)
+    Set white to result of gfx rgb with (248, 250, 252)
+    If ison is 1
+        Run gfx fill rrect alpha with ctx, x, y, 42, 22, acc, 235
+        Run gfx hline alpha with ctx, (x plus 4), (y plus 1), 34, white, 75
+        Run gfx fill circle alpha with ctx, (x plus 31), (y plus 11), 8, 0, 50
+        Run gfx fill circle with ctx, (x plus 31), (y plus 11), 8, white
+    Otherwise
+        Run gfx fill rrect alpha with ctx, x, y, 42, 22, (result of gfx rgb with (60, 74, 98)), 220
+        Run gfx stroke rrect with ctx, x, y, 42, 22, (result of gfx rgb with (94, 112, 142))
+        Run gfx fill circle with ctx, (x plus 11), (y plus 11), 8, (result of gfx rgb with (203, 213, 225))
+    End if
+End definition
+
+# Element #54: 3D Glass Checkbox
+Define ui w checkbox with ctx as whole number and x as whole number and y as whole number and checked as whole number and label as text and acc id as whole number and txt col as whole number
+    Set acc to result of ui accent rgb with (acc id)
+    Set white to result of gfx rgb with (248, 250, 252)
+    If checked is 1
+        Run gfx fill rrect alpha with ctx, x, y, 18, 18, acc, 240
+        Run gfx hline alpha with ctx, (x plus 3), (y plus 1), 12, white, 85
+        Run gfx draw thick line with ctx, (x plus 4), (y plus 9), (x plus 7), (y plus 13), white
+        Run gfx draw thick line with ctx, (x plus 7), (y plus 13), (x plus 14), (y plus 5), white
+    Otherwise
+        Run gfx fill rrect alpha with ctx, x, y, 18, 18, (result of gfx rgb with (30, 42, 66)), 215
+        Run gfx stroke rrect with ctx, x, y, 18, 18, (result of gfx rgb with (96, 118, 152))
+    End if
+    Run gfx draw str with ctx, (x plus 26), (y plus 1), label, txt col
+End definition
+
+# Element #55: Radio Button Group (3 options horizontal or stacked)
+Define ui w radio with ctx as whole number and x as whole number and y as whole number and selected as whole number and label as text and acc id as whole number and txt col as whole number
+    Set acc to result of ui accent rgb with (acc id)
+    Run gfx fill circle alpha with ctx, (x plus 9), (y plus 9), 8, (result of gfx rgb with (30, 42, 66)), 220
+    If selected is 1
+        Run gfx fill circle with ctx, (x plus 9), (y plus 9), 8, acc
+        Run gfx fill circle with ctx, (x plus 9), (y plus 9), 4, (result of gfx rgb with (248, 250, 252))
+    Otherwise
+        Run gfx draw ring with ctx, (x plus 9), (y plus 9), 8, 2, 100, (result of gfx rgb with (110, 130, 165)), 0
+    End if
+    Run gfx draw str with ctx, (x plus 24), (y plus 1), label, txt col
+End definition
+
+# Element #56: Segmented Control Bar (3 segments)
+Define ui w segmented with ctx as whole number and x as whole number and y as whole number and rw as whole number and sel as whole number and l0 as text and l1 as text and l2 as text and acc id as whole number
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (168, 184, 208)
+    Set acc to result of ui accent rgb with (acc id)
+    Run gfx fill rrect alpha with ctx, x, y, rw, 30, (result of gfx rgb with (16, 24, 40)), 210
+    Run gfx stroke rrect with ctx, x, y, rw, 30, (result of gfx rgb with (68, 92, 128))
+    Set sw to result of gfx idiv with (rw minus 8, 3)
+    Set sx to x plus 4 plus sel multiplied by sw
+    Run gfx fill rrect alpha with ctx, sx, (y plus 3), sw, 24, acc, 225
+    Run gfx hline alpha with ctx, (sx plus 4), (y plus 4), (sw minus 8), white, 70
+    Set c0 to muted
+    Set c1 to muted
+    Set c2 to muted
+    If sel is 0
+        Set c0 to white
+    Otherwise if sel is 1
+        Set c1 to white
+    Otherwise
+        Set c2 to white
+    End if
+    Run gfx draw str with ctx, (x plus 14), (y plus 7), l0, c0
+    Run gfx draw str with ctx, (x plus 14 plus sw), (y plus 7), l1, c1
+    Run gfx draw str with ctx, (x plus 14 plus sw multiplied by 2), (y plus 7), l2, c2
+End definition
+
+# Element #57: Range Slider with Value Pill
+Define ui w slider with ctx as whole number and x as whole number and y as whole number and rw as whole number and pct as whole number and acc id as whole number
+    Set acc to result of ui accent rgb with (acc id)
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set fillw to result of gfx idiv with (rw multiplied by pct, 100)
+    If fillw is below 6
+        Set fillw to 6
+    End if
+    Run gfx fill rrect alpha with ctx, x, (y plus 7), rw, 6, (result of gfx rgb with (48, 62, 88)), 210
+    Run gfx fill rrect alpha with ctx, x, (y plus 7), fillw, 6, acc, 245
+    Set kx to x plus fillw
+    Run gfx fill circle alpha with ctx, kx, (y plus 11), 9, 0, 75
+    Run gfx fill circle with ctx, kx, (y plus 10), 8, white
+    Run gfx fill circle with ctx, kx, (y plus 10), 4, acc
+    # Floating numeric value pill to right
+    Run gfx fill rrect alpha with ctx, (x plus rw plus 10), (y plus 1), 40, 20, (result of gfx rgb with (24, 36, 58)), 220
+    Set nx to result of gfx draw dec with (ctx, x plus rw plus 16, y plus 3, pct, white)
+    Run gfx draw str with ctx, nx, (y plus 3), "%", (result of gfx rgb with (148, 163, 184))
+End definition
+
+# Element #58: Glass Text Input Field (placeholder, focus glow, blinking caret)
+Define ui w txtbox with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and buf as whole number and blen as whole number and placeholder as text and focused as whole number and acc id as whole number
+    Set acc to result of ui accent rgb with (acc id)
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (134, 152, 178)
+    If focused is 1
+        Run gfx draw focus ring with ctx, x, y, rw, rh, acc
+    End if
+    Run gfx fill rrect alpha with ctx, x, y, rw, rh, (result of gfx rgb with (14, 22, 38)), 225
+    Run gfx stroke rrect with ctx, x, y, rw, rh, (result of gfx rgb with (72, 98, 136))
+    If blen is greater than 0 and buf is greater than 0
+        Run gfx draw mem str with ctx, (x plus 12), (y plus 8), buf, blen, white
+        If focused is 1
+            Set tw to result of gfx measure mem str with (ctx, buf, blen, 0)
+            Run gfx fill rect with ctx, (x plus 14 plus tw), (y plus 7), 2, (rh minus 14), acc
+        End if
+    Otherwise
+        Run gfx draw str with ctx, (x plus 12), (y plus 8), placeholder, muted
+        If focused is 1
+            Run gfx fill rect with ctx, (x plus 12), (y plus 7), 2, (rh minus 14), acc
+        End if
+    End if
+End definition
+
+# Element #59: Password / PIN Masked Input with Show/Hide Toggle
+Define ui w passbox with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and nchars as whole number and reveal as whole number and focused as whole number and acc id as whole number
+    Set acc to result of ui accent rgb with (acc id)
+    Set white to result of gfx rgb with (248, 250, 252)
+    If focused is 1
+        Run gfx draw focus ring with ctx, x, y, rw, rh, acc
+    End if
+    Run gfx fill rrect alpha with ctx, x, y, rw, rh, (result of gfx rgb with (14, 22, 38)), 230
+    Run gfx stroke rrect with ctx, x, y, rw, rh, (result of gfx rgb with (76, 104, 144))
+    If reveal is 1
+        Run gfx draw str with ctx, (x plus 14), (y plus 8), "flow2026", white
+    Otherwise
+        Set ci to 0
+        While ci is below nchars and ci is below 12
+            Run gfx fill circle with ctx, (x plus 18 plus ci multiplied by 14), (y plus result of bshr with (rh, 1)), 4, white
+            Increase ci by 1
+        End while
+    End if
+    # Show/hide eye pill
+    Run gfx fill rrect alpha with ctx, (x plus rw minus 54), (y plus 5), 46, (rh minus 10), (result of gfx rgb with (38, 54, 82)), 220
+    If reveal is 1
+        Run gfx draw str with ctx, (x plus rw minus 48), (y plus 7), "Hide", white
+    Otherwise
+        Run gfx draw str with ctx, (x plus rw minus 48), (y plus 7), "Show", white
+    End if
+End definition
+
+# Element #60: Dropdown Select Menu
+Define ui w dropdown with ctx as whole number and x as whole number and y as whole number and rw as whole number and label as text and openflag as whole number and acc id as whole number
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set acc to result of ui accent rgb with (acc id)
+    Run gfx fill rrect alpha with ctx, x, y, rw, 30, (result of gfx rgb with (24, 36, 58)), 225
+    Run gfx stroke rrect with ctx, x, y, rw, 30, (result of gfx rgb with (84, 110, 148))
+    Run gfx draw str with ctx, (x plus 12), (y plus 7), label, white
+    # Crisp vector chevron
+    Run gfx draw thick line with ctx, (x plus rw minus 20), (y plus 12), (x plus rw minus 15), (y plus 17), white
+    Run gfx draw thick line with ctx, (x plus rw minus 15), (y plus 17), (x plus rw minus 10), (y plus 12), white
+    If openflag is 1
+        Run gfx draw glass card with ctx, x, (y plus 34), rw, 84, 24, 34, 54, 16, 24, 40, 238
+        Run gfx fill rrect alpha with ctx, (x plus 4), (y plus 38), (rw minus 8), 24, acc, 165
+        Run gfx draw str with ctx, (x plus 12), (y plus 42), "Standard (100%)", white
+        Run gfx draw str with ctx, (x plus 12), (y plus 68), "Comfortable (125%)", (result of gfx rgb with (203, 213, 225))
+        Run gfx draw str with ctx, (x plus 12), (y plus 92), "Large (150%)", (result of gfx rgb with (203, 213, 225))
+    End if
+End definition
+
+# Element #61: Raised Tab Strip (with x close + new tab button)
+Define ui w tab strip with ctx as whole number and x as whole number and y as whole number and active idx as whole number and t0 as text and t1 as text and acc id as whole number
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (154, 172, 198)
+    Set acc to result of ui accent rgb with (acc id)
+    # Tab 0
+    If active idx is 0
+        Run gfx fill rrect alpha with ctx, x, y, 196, 28, (result of gfx rgb with (40, 58, 90)), 235
+        Run gfx hline alpha with ctx, (x plus 6), (y plus 1), 184, acc, 220
+        Run gfx draw str with ctx, (x plus 12), (y plus 6), t0, white
+    Otherwise
+        Run gfx fill rrect alpha with ctx, x, y, 196, 28, (result of gfx rgb with (22, 32, 52)), 180
+        Run gfx draw str with ctx, (x plus 12), (y plus 6), t0, muted
+    End if
+    Run gfx draw line with ctx, (x plus 176), (y plus 10), (x plus 183), (y plus 17), muted
+    Run gfx draw line with ctx, (x plus 183), (y plus 10), (x plus 176), (y plus 17), muted
+    # Tab 1
+    Set tx1 to x plus 202
+    If active idx is 1
+        Run gfx fill rrect alpha with ctx, tx1, y, 176, 28, (result of gfx rgb with (40, 58, 90)), 235
+        Run gfx hline alpha with ctx, (tx1 plus 6), (y plus 1), 164, acc, 220
+        Run gfx draw str with ctx, (tx1 plus 12), (y plus 6), t1, white
+    Otherwise
+        Run gfx fill rrect alpha with ctx, tx1, y, 176, 28, (result of gfx rgb with (22, 32, 52)), 180
+        Run gfx draw str with ctx, (tx1 plus 12), (y plus 6), t1, muted
+    End if
+    Run gfx draw line with ctx, (tx1 plus 156), (y plus 10), (tx1 plus 163), (y plus 17), muted
+    Run gfx draw line with ctx, (tx1 plus 163), (y plus 10), (tx1 plus 156), (y plus 17), muted
+    # "+" New Tab Pill
+    Set px to tx1 plus 182
+    Run gfx fill rrect alpha with ctx, px, (y plus 2), 24, 24, (result of gfx rgb with (34, 48, 74)), 200
+    Run gfx fill rect with ctx, (px plus 11), (y plus 8), 2, 12, white
+    Run gfx fill rect with ctx, (px plus 6), (y plus 13), 12, 2, white
+End definition
+
+# Element #62: Breadcrumb Path Bar
+Define ui w breadcrumb with ctx as whole number and x as whole number and y as whole number and s0 as text and s1 as text and s2 as text and acc id as whole number
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (148, 163, 184)
+    Set acc to result of ui accent rgb with (acc id)
+    Run gfx fill rrect alpha with ctx, x, y, 340, 26, (result of gfx rgb with (18, 28, 46)), 205
+    Run gfx draw str with ctx, (x plus 10), (y plus 5), s0, muted
+    Set w0 to result of gfx measure str with (ctx, s0, 0)
+    Run gfx draw str with ctx, (x plus 18 plus w0), (y plus 5), "/", muted
+    Run gfx draw str with ctx, (x plus 30 plus w0), (y plus 5), s1, muted
+    Set w1 to result of gfx measure str with (ctx, s1, 0)
+    Run gfx draw str with ctx, (x plus 38 plus w0 plus w1), (y plus 5), "/", muted
+    Run gfx draw str with ctx, (x plus 50 plus w0 plus w1), (y plus 5), s2, acc
+End definition
+
+# Element #63: Collapsible Accordion Section
+Define ui w accordion with ctx as whole number and x as whole number and y as whole number and rw as whole number and title as text and body as text and expanded as whole number
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (168, 184, 208)
+    Set h to 32
+    If expanded is 1
+        Set h to 68
+    End if
+    Run gfx fill rrect alpha with ctx, x, y, rw, h, (result of gfx rgb with (24, 35, 56)), 215
+    Run gfx stroke rrect with ctx, x, y, rw, h, (result of gfx rgb with (68, 92, 128))
+    Run gfx draw str with ctx, (x plus 12), (y plus 8), title, white
+    If expanded is 1
+        Run gfx draw thick line with ctx, (x plus rw minus 20), (y plus 13), (x plus rw minus 15), (y plus 18), white
+        Run gfx draw thick line with ctx, (x plus rw minus 15), (y plus 18), (x plus rw minus 10), (y plus 13), white
+        Run gfx hline alpha with ctx, (x plus 10), (y plus 32), (rw minus 20), (result of gfx rgb with (72, 96, 132)), 140
+        Run gfx draw str with ctx, (x plus 12), (y plus 40), body, muted
+    Otherwise
+        Run gfx draw thick line with ctx, (x plus rw minus 18), (y plus 11), (x plus rw minus 13), (y plus 16), muted
+        Run gfx draw thick line with ctx, (x plus rw minus 13), (y plus 16), (x plus rw minus 18), (y plus 21), muted
+    End if
+End definition
+
+# Element #64: Modal Confirmation Dialog
+Define ui w modal with ctx as whole number and title as text and body as text and ok label as text and acc id as whole number
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set muted to result of gfx rgb with (178, 194, 218)
+    Set ar to result of ui accent r with (acc id)
+    Set ag to result of ui accent g with (acc id)
+    Set ab to result of ui accent b with (acc id)
+    Run gfx fill rect alpha with ctx, 0, 0, 1024, 768, 0, 130
+    Run gfx draw frosted card with ctx, 312, 264, 400, 196, 26, 38, 62, 18, 26, 44, 238, 1
+    Run gfx draw heading with ctx, 336, 286, title, white
+    Run gfx draw str with ctx, 336, 326, body, muted
+    Run gfx draw btn3d with ctx, 496, 404, 92, 34, 52, 66, 92, 36, 48, 70, "Cancel"
+    Run gfx draw btn3d with ctx, 600, 404, 92, 34, ar, ag, ab, (result of bshr with (ar, 1)), (result of bshr with (ag, 1)), (result of bshr with (ab, 1)), ok label
+End definition
+
+# Element #65: Contextual Hover Tooltip
+Define ui w tooltip with ctx as whole number and cx as whole number and y as whole number and label as text
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set tw to result of gfx measure str with (ctx, label, 0)
+    Set pw to tw plus 20
+    Set px to cx minus result of bshr with (pw, 1)
+    If px is below 8
+        Set px to 8
+    End if
+    If px plus pw is greater than 1016
+        Set px to 1016 minus pw
+    End if
+    Run gfx draw shadow small with ctx, px, y, pw, 24
+    Run gfx fill rrect alpha with ctx, px, y, pw, 24, (result of gfx rgb with (18, 26, 44)), 238
+    Run gfx stroke rrect with ctx, px, y, pw, 24, (result of gfx rgb with (96, 128, 174))
+    Run gfx hline alpha with ctx, (px plus 5), (y plus 1), (pw minus 10), white, 75
+    Run gfx draw str with ctx, (px plus 10), (y plus 4), label, white
+End definition
+
+# Element #66: Pill Status Badges
+Define ui w pill badge with ctx as whole number and x as whole number and y as whole number and label as text and bg col as whole number and txt col as whole number
+    Set tw to result of gfx measure str with (ctx, label, 0)
+    Set pw to tw plus 20
+    Run gfx fill rrect alpha with ctx, x, y, pw, 22, bg col, 210
+    Run gfx hline alpha with ctx, (x plus 4), (y plus 1), (pw minus 8), (result of gfx rgb with (255, 255, 255)), 65
+    Run gfx draw str with ctx, (x plus 10), (y plus 3), label, txt col
+End definition
+
+# Element #67: Filter & Tag Chips
+Define ui w chip with ctx as whole number and x as whole number and y as whole number and label as text and active as whole number and acc id as whole number
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set acc to result of ui accent rgb with (acc id)
+    Set tw to result of gfx measure str with (ctx, label, 0)
+    Set pw to tw plus 22
+    If active is 1
+        Run gfx fill rrect alpha with ctx, x, y, pw, 24, acc, 220
+        Run gfx draw str with ctx, (x plus 11), (y plus 4), label, white
+    Otherwise
+        Run gfx fill rrect alpha with ctx, x, y, pw, 24, (result of gfx rgb with (28, 40, 64)), 200
+        Run gfx stroke rrect with ctx, x, y, pw, 24, (result of gfx rgb with (76, 98, 134))
+        Run gfx draw str with ctx, (x plus 11), (y plus 4), label, (result of gfx rgb with (196, 210, 232))
+    End if
+End definition
+
+# Element #68: Linear Progress Bar
+Define ui w progress bar with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and pct as whole number and acc id as whole number
+    Set ar to result of ui accent r with (acc id)
+    Set ag to result of ui accent g with (acc id)
+    Set ab to result of ui accent b with (acc id)
+    Set fw to result of gfx idiv with (rw multiplied by pct, 100)
+    If fw is below 4 and pct is greater than 0
+        Set fw to 4
+    End if
+    If rh is below 12
+        Run gfx fill rect alpha with ctx, x, y, rw, rh, (result of gfx rgb with (28, 40, 64)), 215
+        If fw is greater than 0
+            Run gfx fill rect alpha with ctx, x, y, fw, rh, (result of ui accent rgb with (acc id)), 245
+        End if
+    Otherwise
+        Run gfx fill rrect alpha with ctx, x, y, rw, rh, (result of gfx rgb with (28, 40, 64)), 215
+        If fw is greater than 0
+            Run gfx fill rrect vgrad alpha with ctx, x, y, fw, rh, ar, ag, ab, (result of bshr with (ar, 1) plus 24), (result of bshr with (ag, 1) plus 24), (result of bshr with (ab, 1) plus 24), 245
+            Run gfx hline alpha with ctx, (x plus 2), (y plus 1), (fw minus 4), (result of gfx rgb with (255, 255, 255)), 95
+        End if
+    End if
+End definition
+
+# Element #69: Circular Progress & Shield Ring
+Define ui w circular gauge with ctx as whole number and cx as whole number and cy as whole number and rad as whole number and pct as whole number and label as text and col as whole number
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set bg to result of gfx rgb with (48, 66, 96)
+    Run gfx draw ring with ctx, cx, cy, rad, 5, pct, col, bg
+    Set tw to result of gfx measure str with (ctx, label, 0)
+    Run gfx draw str with ctx, (cx minus result of bshr with (tw, 1)), (cy minus 7), label, white
+End definition
+
+# Element #70: Sparkline Mini Chart
+Define ui w sparkline with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and samples ptr as whole number and cnt as whole number and col as whole number
+    Run gfx fill rrect alpha with ctx, x, y, rw, rh, (result of gfx rgb with (12, 20, 34)), 195
+    Run gfx stroke rrect with ctx, x, y, rw, rh, (result of gfx rgb with (52, 72, 104))
+    If cnt is below 2
+        Return
+    End if
+    Set step to result of gfx idiv with (rw minus 12, cnt minus 1)
+    If step is below 2
+        Set step to 2
+    End if
+    Set i to 0
+    While i is below cnt minus 1
+        Set v0 to result of mem read u64 with (samples ptr plus i multiplied by 8)
+        Set v1 to result of mem read u64 with (samples ptr plus (i plus 1) multiplied by 8)
+        If v0 is greater than 100
+            Set v0 to 100
+        End if
+        If v1 is greater than 100
+            Set v1 to 100
+        End if
+        Set px0 to x plus 6 plus i multiplied by step
+        Set py0 to y plus rh minus 6 minus result of gfx idiv with (v0 multiplied by (rh minus 12), 100)
+        Set px1 to x plus 6 plus (i plus 1) multiplied by step
+        Set py1 to y plus rh minus 6 minus result of gfx idiv with (v1 multiplied by (rh minus 12), 100)
+        Run gfx fill rect alpha with ctx, px0, py0, step, (y plus rh minus 4 minus py0), col, 38
+        Run gfx draw thick line with ctx, px0, py0, px1, py1, col
+        Increase i by 1
+    End while
+End definition
+
+# Element #71: User Avatar Orb
+Define ui w avatar orb with ctx as whole number and cx as whole number and cy as whole number and rad as whole number and initial as text and acc id as whole number
+    Set acc to result of ui accent rgb with (acc id)
+    Set white to result of gfx rgb with (248, 250, 252)
+    Run gfx fill circle alpha with ctx, cx, cy, (rad plus 6), acc, 42
+    Run gfx fill circle alpha with ctx, cx, (cy plus 2), rad, 0, 75
+    Run gfx fill circle with ctx, cx, cy, rad, acc
+    Run gfx fill circle alpha with ctx, (cx minus result of bshr with (rad, 2)), (cy minus result of bshr with (rad, 2)), (result of bshr with (rad, 1)), white, 48
+    Run gfx draw ring with ctx, cx, cy, rad, 2, 100, (result of gfx rgb with (210, 232, 255)), 0
+    Run gfx draw heading with ctx, (cx minus 7), (cy minus 11), initial, white
+End definition
+
+# Element #72: Shortcut Keycap Badges
+Define ui w keycap with ctx as whole number and x as whole number and y as whole number and key txt as text
+    Set white to result of gfx rgb with (238, 244, 252)
+    Set tw to result of gfx measure str with (ctx, key txt, 0)
+    Set pw to tw plus 14
+    Run gfx fill rrect alpha with ctx, x, (y plus 2), pw, 22, 0, 90
+    Run gfx fill rrect alpha with ctx, x, y, pw, 21, (result of gfx rgb with (42, 56, 82)), 235
+    Run gfx stroke rrect with ctx, x, y, pw, 21, (result of gfx rgb with (110, 134, 170))
+    Run gfx hline alpha with ctx, (x plus 3), (y plus 1), (pw minus 6), white, 90
+    Run gfx draw str with ctx, (x plus 7), (y plus 3), key txt, white
+End definition
+
+# Element #73: Color Swatch & Wallpaper Picker Tiles
+Define ui w swatch tile with ctx as whole number and x as whole number and y as whole number and sz as whole number and col as whole number and selected as whole number
+    Set white to result of gfx rgb with (248, 250, 252)
+    If selected is 1
+        Run gfx draw focus ring with ctx, x, y, sz, sz, white
+    End if
+    Run gfx draw shadow small with ctx, x, y, sz, sz
+    Run gfx fill rrect with ctx, x, y, sz, sz, col
+    Run gfx hline alpha with ctx, (x plus 4), (y plus 1), (sz minus 8), white, 110
+End definition
+
+# Element #74: Smooth Thin Overlay Scrollbars
+Define ui w scrollbar with ctx as whole number and x as whole number and y as whole number and track h as whole number and thumb off as whole number and thumb h as whole number
+    Run gfx fill rrect alpha with ctx, x, y, 6, track h, (result of gfx rgb with (24, 34, 54)), 110
+    Run gfx fill rrect alpha with ctx, x, (y plus thumb off), 6, thumb h, (result of gfx rgb with (176, 198, 228)), 175
+End definition
