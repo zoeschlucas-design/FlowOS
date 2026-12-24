@@ -378,8 +378,33 @@ Define efi main with image handle as whole number and system table as whole numb
         Increase pi by 1
     End while
 
-    # 7. Populate FlowBootInfo v2
-    Run pqc memzero with boot info, 256
+    # 7. Populate FlowBootInfo v2 (1024 B: +0..159 attestation/GOP, +160 ACPI RSDP, +168..959 UEFI Memory Map)
+    Run pqc memzero with boot info, 1024
+    # Locate ACPI 2.0 (preferred) or ACPI 1.0 RSDP from EFI_SYSTEM_TABLE->ConfigurationTable
+    Set rsdp ptr to 0
+    Set num cfg to result of mem read u64 with (system table plus 104)
+    Set cfg tbl to result of mem read u64 with (system table plus 112)
+    If cfg tbl is not 0 and num cfg is below 256
+        Set ci to 0
+        While ci is below num cfg
+            Set ce to cfg tbl plus ci multiplied by 24
+            Set g0 to result of mem read u32 with (ce plus 0)
+            Set g1 to result of mem read u32 with (ce plus 4)
+            Set g2 to result of mem read u32 with (ce plus 8)
+            Set g3 to result of mem read u32 with (ce plus 12)
+            # EFI_ACPI_20_TABLE_GUID: 8868e871-e4f1-11d3-bc22-0080c73c8881
+            If g0 is 2288576625 and g1 is 299099377 and g2 is 2147492540 and g3 is 2173189319
+                Set rsdp ptr to result of mem read u64 with (ce plus 16)
+                Break
+            End if
+            # ACPI_TABLE_GUID (1.0 fallback): eb9d2d30-2d88-11d3-9a16-0090273fc14d
+            If rsdp ptr is 0 and g0 is 3952946480 and g1 is 299052424 and g2 is 2415924890 and g3 is 1304510247
+                Set rsdp ptr to result of mem read u64 with (ce plus 16)
+            End if
+            Increase ci by 1
+        End while
+    End if
+    Run mem write u64 with (boot info plus 160), rsdp ptr
     # Magic "FLOWBOOT" = 0x464C4F57424F4F54 = 5065502579647335252
     Run mem write u64 with (boot info plus 0), 5065502579647335252
     Run mem write u64 with (boot info plus 8), 2
@@ -420,6 +445,43 @@ Define efi main with image handle as whole number and system table as whole numb
         Run mem write u64 with mm sz slot, 65536
         Set gm2 to result of call ptr5 with (gmm fn, mm sz slot, mmap buf, mm key slot, mm dsz slot, mm dver slot)
         If gm2 is 0
+            # Capture exact final UEFI Memory Map summary into boot_info+168..959 before ExitBootServices
+            Set fmsz to result of mem read u64 with (mm sz slot)
+            Set fdsz to result of mem read u64 with (mm dsz slot)
+            Set foff to 0
+            Set reg cnt to 0
+            Set tot upg to 0
+            Set max pa to 0
+            If fdsz is at least 40
+                While foff plus fdsz is at most fmsz
+                    Set fmty to result of mem read u32 with (mmap buf plus foff)
+                    Set fpa to result of mem read u64 with (mmap buf plus foff plus 8)
+                    Set fnpg to result of mem read u64 with (mmap buf plus foff plus 24)
+                    If fmty is 7 or fmty is 1 or fmty is 2 or fmty is 3 or fmty is 4
+                        Increase tot upg by fnpg
+                        Set fend to fpa plus fnpg multiplied by 4096
+                        If fend is greater than max pa
+                            Set max pa to fend
+                        End if
+                    End if
+                    # Record EfiConventionalMemory (type 7) regions for kernel PMM (up to 48 entries)
+                    If fmty is 7 and fnpg is greater than 0 and reg cnt is below 48
+                        Set rent to boot info plus 192 plus reg cnt multiplied by 16
+                        Run mem write u64 with (rent plus 0), fpa
+                        Run mem write u64 with (rent plus 8), fnpg
+                        Increase reg cnt by 1
+                    End if
+                    Increase foff by fdsz
+                End while
+            End if
+            Run mem write u64 with (boot info plus 168), reg cnt
+            Run mem write u64 with (boot info plus 176), tot upg
+            Run mem write u64 with (boot info plus 184), max pa
+            Set final mb to result of bshr with (tot upg, 8)
+            If final mb is at least 64
+                Run mem write u64 with (boot info plus 48), final mb
+            End if
+
             Set mkey to result of mem read u64 with (mm key slot)
             Set est to result of call ptr2 with (ebs fn, image handle, mkey)
             If est is 0

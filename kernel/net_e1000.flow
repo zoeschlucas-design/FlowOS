@@ -185,6 +185,13 @@ End definition
 Define e1000 send with net base as whole number and pkt as whole number and len as whole number
     Set ctl to net base plus 384
     Set bar0 to result of mem read u64 with (ctl plus 0)
+    If bar0 is 0
+        Set pnet to (result of bss addr) plus 7585792
+        If result of mem read u64 with (pnet plus 0) is 1
+            Set igb s to result of igb tx frame with (pnet, pkt, len)
+        End if
+        Return
+    End if
     Set tx cur to result of mem read u64 with (ctl plus 24)
     Set tx buf to net base plus 512
     If pkt is not tx buf
@@ -215,6 +222,13 @@ End definition
 Define e1000 poll rx with net base as whole number and dst ptr as whole number returning whole number
     Set ctl to net base plus 384
     Set bar0 to result of mem read u64 with (ctl plus 0)
+    If bar0 is 0
+        Set pnet to (result of bss addr) plus 7585792
+        If result of mem read u64 with (pnet plus 0) is 1
+            Return result of igb rx frame with (pnet, dst ptr, 2000)
+        End if
+        Return 0
+    End if
     Set rx cur to result of mem read u64 with (ctl plus 16)
     Set rdesc to net base plus 3072 plus rx cur multiplied by 16
     Set st to result of mem read u8 with (rdesc plus 12)

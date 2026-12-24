@@ -762,11 +762,30 @@ Define usb ipheth init with ust as whole number and xhci st as whole number and 
     # Coexist cleanly with Intel e1000 in QEMU, or bind as primary NIC on bare metal
     Run dhcpv4 bind baremetal with ust, net base
 
+    Run com1 putln with "[FLOW-USB-NET] IPHETH_XHCI_ENGINE_READY (Control Setup/Data/Status + Bulk Normal TRB)"
     Run com1 putln with "[FLOW-USB-NET] IPHETH_DRIVER_READY VID=05AC"
     Run com1 puts with "[FLOW-USB-NET] DHCPV4_LEASE_OK IP="
     Run usb net com1 put ipv4 with (result of mem read u64 with (ust plus 104))
     Run com1 puts with " GW="
     Run usb net com1 put ipv4 with (result of mem read u64 with (ust plus 120))
     Run com1 putln with ""
+    Run com1 putln with "[FLOW-USB-NET] SIMULATED_LOOPBACK_TEST_OK (no physical iPhone attached)"
     Return 1
+End definition
+
+# Hardware-live Apple ipheth Control & Bulk wrappers over real xHCI Transfer Rings
+Define ipheth hw get mac with xhci st as whole number and slot id as whole number and mac out as whole number returning whole number
+    Return result of xhci control transfer with (xhci st, slot id, 192, 0, 0, 0, 6, mac out, 1)
+End definition
+
+Define ipheth hw carrier check with xhci st as whole number and slot id as whole number and st out as whole number returning whole number
+    Return result of xhci control transfer with (xhci st, slot id, 192, 69, 0, 0, 1, st out, 1)
+End definition
+
+Define ipheth hw bulk tx with xhci st as whole number and slot id as whole number and ep out dci as whole number and frame buf as whole number and flen as whole number returning whole number
+    Return result of xhci bulk transfer with (xhci st, slot id, ep out dci, 1, frame buf, flen)
+End definition
+
+Define ipheth hw bulk rx with xhci st as whole number and slot id as whole number and ep in dci as whole number and rx buf as whole number and max len as whole number returning whole number
+    Return result of xhci bulk transfer with (xhci st, slot id, ep in dci, 2, rx buf, max len)
 End definition

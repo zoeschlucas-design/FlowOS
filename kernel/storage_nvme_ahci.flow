@@ -303,18 +303,199 @@ Define nvme init with nst as whole number returning whole number
     Return 1
 End definition
 
-Define ahci probe with nst as whole number returning whole number
-    # Scan PCI for AHCI SATA Controller: Class 0x01, Subclass 0x06, ProgIF 0x01
-    Set found to 0
-    Set fbus to 0
-    Set fdev to 0
-    Set ffn to 0
+# ============================================================================
+# Bare-Metal AHCI 1.3.1 SATA DMA Driver (Lenovo ThinkSystem SE350 960GB M.2 SATA)
+# Supports: IDENTIFY DEVICE (0xEC), READ DMA EXT (0x25), WRITE DMA EXT (0x35)
+# nst offsets:
+#   +80  : ahci_ok (1 if controller found)
+#   +88  : abar (BAR5 MMIO base)
+#   +96  : pi (Ports Implemented)
+#   +104 : active_ports
+#   +112 : ahci_sata_ready (1 if SATA drive initialized & IDENTIFY OK)
+#   +120 : ahci_port (active SATA port index 0..31)
+#   +128 : ahci_clb (1 KiB Command List physical base)
+#   +136 : ahci_fb (256 B Received FIS physical base)
+#   +144 : ahci_ctba (Command Table physical base)
+#   +152 : ahci_dma_buf (4 KiB DMA sector buffer)
+#   +160 : ahci_sectors (total LBA48 sector capacity)
+#   +168 : ahci_model (48 B ASCII model string, NUL-terminated)
+# ============================================================================
+
+Define ahci ch off with pbase as whole number
+    Set cmd to result of mem read u32 with (pbase plus 24)
+    # Clear ST (bit 0) and FRE (bit 4)
+    Set cmd to result of band with (cmd, 4294967278)
+    Run mem write u32 with (pbase plus 24), cmd
+    Set tries to 0
+    While tries is below 200000
+        Set c2 to result of mem read u32 with (pbase plus 24)
+        # Wait for FR (bit 14 = 16384) and CR (bit 15 = 32768) both clear
+        If result of band with (c2, 49152) is 0
+            Return
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+End definition
+
+Define ahci ch on with pbase as whole number
+    Set tries to 0
+    While tries is below 200000
+        If result of band with (result of mem read u32 with (pbase plus 24), 32768) is 0
+            Break
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+    Set cmd to result of mem read u32 with (pbase plus 24)
+    # Set FRE (bit 4 = 16), then ST (bit 0 = 1)
+    Set cmd to result of bor with (cmd, 16)
+    Run mem write u32 with (pbase plus 24), cmd
+    Set cmd to result of bor with (cmd, 1)
+    Run mem write u32 with (pbase plus 24), cmd
+End definition
+
+# Execute an AHCI H2D Register FIS command on slot 0 (512 bytes)
+# ata_cmd: 0xEC (236) IDENTIFY, 0x25 (37) READ DMA EXT, 0x35 (53) WRITE DMA EXT
+Define ahci exec cmd with nst as whole number and ata cmd as whole number and do write as whole number and lba as whole number and sec cnt as whole number returning whole number
+    Set abar to result of mem read u64 with (nst plus 88)
+    Set ch to result of mem read u64 with (nst plus 120)
+    Set clb to result of mem read u64 with (nst plus 128)
+    Set ctba to result of mem read u64 with (nst plus 144)
+    Set dma buf to result of mem read u64 with (nst plus 152)
+    If abar is 0 or clb is 0 or ctba is 0 or dma buf is 0
+        Return 0
+    End if
+    Set pbase to abar plus 256 plus ch multiplied by 128
+
+    # Clear pending port interrupt status (PxIS at +0x10)
+    Run mem write u32 with (pbase plus 16), 4294967295
+
+    # Wait for drive not BSY (bit 7) and not DRQ (bit 3) in PxTFD (+0x20)
+    Set w to 0
+    While w is below 200000
+        If result of band with (result of mem read u32 with (pbase plus 32), 136) is 0
+            Break
+        End if
+        Run cpu pause
+        Increase w by 1
+    End while
+    If w is at least 200000
+        Return 0
+    End if
+
+    # Build Command Header 0 at clb (32 bytes)
+    # DW0: CFL=5 (20 B H2D FIS) | (is_write << 6) | (PRDTL=1 << 16)
+    Set dw0 to 65541
+    If do write is 1
+        Set dw0 to result of bor with (dw0, 64)
+    End if
+    Run mem write u32 with (clb plus 0), dw0
+    Run mem write u32 with (clb plus 4), 0
+    Run mem write u32 with (clb plus 8), (result of band with (ctba, 4294967295))
+    Run mem write u32 with (clb plus 12), (result of band with (result of bshr with (ctba, 32), 4294967295))
+    Run mem write u32 with (clb plus 16), 0
+    Run mem write u32 with (clb plus 20), 0
+    Run mem write u32 with (clb plus 24), 0
+    Run mem write u32 with (clb plus 28), 0
+
+    # Build Command Table at ctba: CFIS (20 B) + PRDT[0] at +0x80 (128)
+    Run pqc memzero with ctba, 256
+    # FIS_TYPE_REG_H2D = 0x27 (39), C=1 -> 0x80 (128)
+    Run mem write u8 with (ctba plus 0), 39
+    Run mem write u8 with (ctba plus 1), 128
+    Run mem write u8 with (ctba plus 2), ata cmd
+    Run mem write u8 with (ctba plus 3), 0
+    Run mem write u8 with (ctba plus 4), (result of band with (lba, 255))
+    Run mem write u8 with (ctba plus 5), (result of band with (result of bshr with (lba, 8), 255))
+    Run mem write u8 with (ctba plus 6), (result of band with (result of bshr with (lba, 16), 255))
+    # Device register: 0x40 (LBA mode) for READ/WRITE DMA EXT, 0x00 for IDENTIFY
+    If ata cmd is 236
+        Run mem write u8 with (ctba plus 7), 0
+    Otherwise
+        Run mem write u8 with (ctba plus 7), 64
+    End if
+    Run mem write u8 with (ctba plus 8), (result of band with (result of bshr with (lba, 24), 255))
+    Run mem write u8 with (ctba plus 9), (result of band with (result of bshr with (lba, 32), 255))
+    Run mem write u8 with (ctba plus 10), (result of band with (result of bshr with (lba, 40), 255))
+    Run mem write u8 with (ctba plus 11), 0
+    Run mem write u8 with (ctba plus 12), (result of band with (sec cnt, 255))
+    Run mem write u8 with (ctba plus 13), (result of band with (result of bshr with (sec cnt, 8), 255))
+
+    # PRDT[0] at ctba + 128: 512 bytes (DBC = 511 | IOC bit 31)
+    Run mem write u32 with (ctba plus 128), (result of band with (dma buf, 4294967295))
+    Run mem write u32 with (ctba plus 132), (result of band with (result of bshr with (dma buf, 32), 4294967295))
+    Run mem write u32 with (ctba plus 136), 0
+    Run mem write u32 with (ctba plus 140), 2147484159
+
+    # Issue slot 0 via PxCI (pbase + 0x38 = 56)
+    Run mem write u32 with (pbase plus 56), 1
+
+    # Poll until PxCI bit 0 clears or TFES (bit 30 = 1073741824) in PxIS
+    Set tries to 0
+    While tries is below 500000
+        Set ci to result of mem read u32 with (pbase plus 56)
+        If result of band with (ci, 1) is 0
+            Break
+        End if
+        Set pis to result of mem read u32 with (pbase plus 16)
+        If result of band with (pis, 1073741824) is not 0
+            Return 0
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+    If tries is at least 500000
+        Return 0
+    End if
+    Set tfd to result of mem read u32 with (pbase plus 32)
+    If result of band with (tfd, 1) is not 0
+        Return 0
+    End if
+    Return 1
+End definition
+
+Define ahci read sector with nst as whole number and lba as whole number and dst512 as whole number returning whole number
+    If result of mem read u64 with (nst plus 112) is not 1
+        Return 0
+    End if
+    Set dma buf to result of mem read u64 with (nst plus 152)
+    Run pqc memzero with dma buf, 512
+    If result of ahci exec cmd with (nst, 37, 0, lba, 1) is not 1
+        Return 0
+    End if
+    Run pqc memcpy with dst512, dma buf, 512
+    Return 1
+End definition
+
+Define ahci write sector with nst as whole number and lba as whole number and src512 as whole number returning whole number
+    If result of mem read u64 with (nst plus 112) is not 1
+        Return 0
+    End if
+    Set dma buf to result of mem read u64 with (nst plus 152)
+    Run pqc memcpy with dma buf, src512, 512
+    Return result of ahci exec cmd with (nst, 53, 1, lba, 1)
+End definition
+
+Define ahci probe with nst as whole number and pmm st as whole number returning whole number
+    # Allocate 16 KiB contiguous DMA workspace (4 pages, < 4 GiB) from UEFI PMM once if available
+    Set dma mem to 0
+    If pmm st is not 0
+        Set dma mem to result of pmm alloc contiguous with (pmm st, 4)
+    End if
+
+    Set probed any to 0
+    Set probe pi to 0
+    Set probe act to 0
+    Set sata done to 0
+
+    # Scan PCI for ALL AHCI SATA controllers (Class 0x01, Subclass 0x06, ProgIF 0x01)
     Set bus to 0
-    While bus is below 4 and found is 0
+    While bus is below 8 and sata done is 0
         Set dev to 0
-        While dev is below 32 and found is 0
+        While dev is below 32 and sata done is 0
             Set fn to 0
-            While fn is below 8 and found is 0
+            While fn is below 8 and sata done is 0
                 Set id to result of pci read32 with (bus, dev, fn, 0)
                 If id is not 4294967295 and id is not 0
                     Set cc to result of pci read32 with (bus, dev, fn, 8)
@@ -322,10 +503,118 @@ Define ahci probe with nst as whole number returning whole number
                     Set sub to result of band with (result of bshr with (cc, 16), 255)
                     Set pif to result of band with (result of bshr with (cc, 8), 255)
                     If cls is 1 and sub is 6 and pif is 1
-                        Set found to 1
-                        Set fbus to bus
-                        Set fdev to dev
-                        Set ffn to fn
+                        Set pcmd to result of pci read32 with (bus, dev, fn, 4)
+                        Run pci write32 with bus, dev, fn, 4, (result of bor with (pcmd, 6))
+                        Set abar to result of band with (result of pci read32 with (bus, dev, fn, 36), 4294967280)
+                        If abar is not 0
+                            Set ghc to result of mem read u32 with (abar plus 4)
+                            Run mem write u32 with (abar plus 4), (result of bor with (ghc, 2147483648))
+                            Set pi to result of mem read u32 with (abar plus 12)
+                            Set act to 0
+                            Set p to 0
+                            While p is below 32
+                                If result of band with (result of bshr with (pi, p), 1) is 1
+                                    Set pbase to abar plus 256 plus p multiplied by 128
+                                    Set ssts to result of mem read u32 with (pbase plus 40)
+                                    If result of band with (ssts, 15) is 3
+                                        Increase act by 1
+                                    End if
+                                End if
+                                Increase p by 1
+                            End while
+                            If probed any is 0
+                                Set probed any to 1
+                                Set probe pi to pi
+                                Set probe act to act
+                                Run mem write u64 with (nst plus 80), 1
+                                Run mem write u64 with (nst plus 88), abar
+                                Run mem write u64 with (nst plus 96), pi
+                                Run mem write u64 with (nst plus 104), act
+                            End if
+
+                            # Inspect active SATA ports (DET=3, SIG=0x00000101) for a writable non-GPT data drive
+                            If dma mem is not 0
+                                Set p2 to 0
+                                While p2 is below 32 and sata done is 0
+                                    If result of band with (result of bshr with (pi, p2), 1) is 1
+                                        Set pb2 to abar plus 256 plus p2 multiplied by 128
+                                        Set ss2 to result of mem read u32 with (pb2 plus 40)
+                                        Set sg2 to result of mem read u32 with (pb2 plus 36)
+                                        If result of band with (ss2, 15) is 3 and sg2 is 257
+                                            Set clb to dma mem
+                                            Set fb to dma mem plus 4096
+                                            Set ctba to dma mem plus 8192
+                                            Set dma buf to dma mem plus 12288
+                                            Run mem write u64 with (nst plus 88), abar
+                                            Run mem write u64 with (nst plus 96), pi
+                                            Run mem write u64 with (nst plus 104), act
+                                            Run mem write u64 with (nst plus 120), p2
+                                            Run mem write u64 with (nst plus 128), clb
+                                            Run mem write u64 with (nst plus 136), fb
+                                            Run mem write u64 with (nst plus 144), ctba
+                                            Run mem write u64 with (nst plus 152), dma buf
+
+                                            Run ahci ch off with pb2
+                                            Run mem write u32 with (pb2 plus 0), (result of band with (clb, 4294967295))
+                                            Run mem write u32 with (pb2 plus 4), (result of band with (result of bshr with (clb, 32), 4294967295))
+                                            Run mem write u32 with (pb2 plus 8), (result of band with (fb, 4294967295))
+                                            Run mem write u32 with (pb2 plus 12), (result of band with (result of bshr with (fb, 32), 4294967295))
+                                            Run mem write u32 with (pb2 plus 48), 4294967295
+                                            Run mem write u32 with (pb2 plus 16), 4294967295
+                                            Run ahci ch on with pb2
+
+                                            If result of ahci exec cmd with (nst, 236, 0, 0, 0) is 1
+                                                # Temporarily mark ready to read LBA 1 and check for GPT ("EFI PART")
+                                                Run mem write u64 with (nst plus 112), 1
+                                                Set rbuf to dma mem plus 15360
+                                                Set has gpt to 0
+                                                If result of ahci read sector with (nst, 1, rbuf) is 1
+                                                    If result of mem read u64 with (rbuf) is 6075990659671082565
+                                                        Set has gpt to 1
+                                                    End if
+                                                End if
+                                                If has gpt is 1
+                                                    # Protect GPT boot/OS disk; keep scanning for a clean data SATA SSD!
+                                                    Run mem write u64 with (nst plus 112), 0
+                                                Otherwise
+                                                    # Re-run IDENTIFY into dma_buf to extract model & sectors
+                                                    Set id2 to result of ahci exec cmd with (nst, 236, 0, 0, 0)
+                                                    Set mptr to nst plus 168
+                                                    Run pqc memzero with mptr, 48
+                                                    Set mi to 0
+                                                    While mi is below 20
+                                                        Set hi to result of mem read u8 with (dma buf plus 54 plus mi multiplied by 2)
+                                                        Set lo to result of mem read u8 with (dma buf plus 55 plus mi multiplied by 2)
+                                                        Run mem write u8 with (mptr plus mi multiplied by 2), lo
+                                                        Run mem write u8 with (mptr plus mi multiplied by 2 plus 1), hi
+                                                        Increase mi by 1
+                                                    End while
+                                                    Set mlen to 40
+                                                    While mlen is greater than 0
+                                                        Set ch to result of mem read u8 with (mptr plus mlen minus 1)
+                                                        If ch is 32 or ch is 0
+                                                            Run mem write u8 with (mptr plus mlen minus 1), 0
+                                                            Decrease mlen by 1
+                                                        Otherwise
+                                                            Break
+                                                        End if
+                                                    End while
+                                                    Set sectors to result of mem read u64 with (dma buf plus 200)
+                                                    If sectors is 0
+                                                        Set sectors to result of mem read u32 with (dma buf plus 120)
+                                                    End if
+                                                    Run mem write u64 with (nst plus 160), sectors
+                                                    Set probe pi to pi
+                                                    Set probe act to act
+                                                    Set sata done to 1
+                                                End if
+                                            End if
+                                        End if
+                                    End if
+                                    Increase p2 by 1
+                                End while
+                            End if
+                        End if
                     End if
                 End if
                 Increase fn by 1
@@ -335,48 +624,49 @@ Define ahci probe with nst as whole number returning whole number
         Increase bus by 1
     End while
 
-    If found is 0
+    If probed any is 0
         Return 0
     End if
 
-    # Enable PCI Memory Space + Bus Master
-    Set pcmd to result of pci read32 with (fbus, fdev, ffn, 4)
-    Run pci write32 with fbus, fdev, ffn, 4, (result of bor with (pcmd, 6))
+    Run com1 puts with "[FLOW-AHCI] AHCI_PROBE_OK PI="
+    Run com1 put hex64 with probe pi
+    Run com1 puts with " ACTIVE_PORTS="
+    Run com1 put dec with probe act
+    Run com1 putln with ""
 
-    # Read ABAR (BAR5 at PCI offset 0x24 = 36)
-    Set abar to result of band with (result of pci read32 with (fbus, fdev, ffn, 36), 4294967280)
-    If abar is 0
-        Return 0
-    End if
+    If sata done is 1
+        Set mptr to nst plus 168
+        Set sectors to result of mem read u64 with (nst plus 160)
+        Run com1 puts with "[FLOW-AHCI] SATA_IDENTIFY_OK MODEL="
+        Set ci to 0
+        While ci is below 40
+            Set ch to result of mem read u8 with (mptr plus ci)
+            If ch is 0
+                Break
+            End if
+            Run com1 putc with ch
+            Increase ci by 1
+        End while
+        Run com1 puts with " SECTORS="
+        Run com1 put dec with sectors
+        Run com1 putln with ""
 
-    # Enable AHCI mode (GHC bit 31 = 2147483648)
-    Set ghc to result of mem read u32 with (abar plus 4)
-    Run mem write u32 with (abar plus 4), (result of bor with (ghc, 2147483648))
-    Set pi to result of mem read u32 with (abar plus 12)
-    Set vs to result of mem read u32 with (abar plus 16)
-
-    Set act to 0
-    Set p to 0
-    While p is below 32
-        If result of band with (result of bshr with (pi, p), 1) is 1
-            # PxSSTS at abar + 0x100 + p * 0x80 + 0x28
-            Set ssts to result of mem read u32 with (abar plus 256 plus p multiplied by 128 plus 40)
-            Set det to result of band with (ssts, 15)
-            If det is 3
-                Increase act by 1
+        # Live READ/WRITE DMA EXT verification on LBA 128
+        Set wbuf to dma mem plus 14336
+        Set rbuf to dma mem plus 15360
+        Set bi to 0
+        While bi is below 512
+            Run mem write u8 with (wbuf plus bi), (result of band with ((bi multiplied by 7 plus 83), 255))
+            Run mem write u8 with (rbuf plus bi), 0
+            Increase bi by 1
+        End while
+        If result of ahci write sector with (nst, 128, wbuf) is 1
+            If result of ahci read sector with (nst, 128, rbuf) is 1
+                If result of pqc ct eq with (wbuf, rbuf, 512) is 1
+                    Run com1 putln with "[FLOW-AHCI] SATA_RW_VERIFIED LBA=128 BYTES=512"
+                End if
             End if
         End if
-        Increase p by 1
-    End while
-
-    Run mem write u64 with (nst plus 80), 1
-    Run mem write u64 with (nst plus 88), abar
-    Run mem write u64 with (nst plus 96), pi
-    Run mem write u64 with (nst plus 104), act
-    Run com1 puts with "[FLOW-AHCI] AHCI_PROBE_OK PI="
-    Run com1 put hex64 with pi
-    Run com1 puts with " ACTIVE_PORTS="
-    Run com1 put dec with act
-    Run com1 putln with ""
+    End if
     Return 1
 End definition

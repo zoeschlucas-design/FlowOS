@@ -319,6 +319,7 @@ Define xhci init with xst as whole number returning whole number
         Increase p by 1
     End while
 
+    Run xhci init transfer rings with xst
     Run mem write u64 with (xst plus 88), conn cnt
     Run mem write u64 with (xst plus 96), en slots
     If conn cnt is greater than 0 and en slots is greater than 0
@@ -353,6 +354,158 @@ Define xhci poll hid with xst as whole number returning whole number
         Run mem write u64 with (xst plus 80), ecyc
         Set erdp to evt ring plus eidx multiplied by 16
         Run xhci write64 with (rt base plus 56), (result of bor with (erdp, 8))
+        Return 1
+    End if
+    Return 0
+End definition
+
+# ============================================================================
+# Real xHCI Control & Bulk Transfer Ring Engine (Setup/Data/Status + Normal TRBs)
+# Uses xhci_st + 53248..56319 (3 x 1 KiB 64-TRB Transfer Rings: EP0, Bulk OUT, Bulk IN)
+# Ring cursor state at xhci_st + 136..183:
+#   +136 : ep0_idx,  +144 : ep0_cyc  (ring at xst + 53248)
+#   +152 : bout_idx, +160 : bout_cyc (ring at xst + 54272)
+#   +168 : bin_idx,  +176 : bin_cyc  (ring at xst + 55296)
+# ============================================================================
+
+Define xhci init transfer rings with xst as whole number
+    Run pqc memzero with (xst plus 53248), 3072
+    Set r to 0
+    While r is below 3
+        Set rbase to xst plus 53248 plus r multiplied by 1024
+        # Install Link TRB at index 63 pointing back to rbase (TRB Type 6 << 10 = 6144 | TC bit 1 = 2)
+        Set ltrb to rbase plus 63 multiplied by 16
+        Run xhci write64 with (ltrb plus 0), rbase
+        Run mem write u32 with (ltrb plus 8), 0
+        Run mem write u32 with (ltrb plus 12), 6146
+        Run mem write u64 with (xst plus 136 plus r multiplied by 16), 0
+        Run mem write u64 with (xst plus 144 plus r multiplied by 16), 1
+        Increase r by 1
+    End while
+End definition
+
+Define xhci trb push with xst as whole number and ring id as whole number and d0 as whole number and d1 as whole number and d2 as whole number and d3 as whole number
+    Set rbase to xst plus 53248 plus ring id multiplied by 1024
+    Set idx off to 136 plus ring id multiplied by 16
+    Set cyc off to 144 plus ring id multiplied by 16
+    Set idx to result of mem read u64 with (xst plus idx off)
+    Set cyc to result of mem read u64 with (xst plus cyc off)
+    Set trb to rbase plus idx multiplied by 16
+    Run mem write u32 with (trb plus 0), d0
+    Run mem write u32 with (trb plus 4), d1
+    Run mem write u32 with (trb plus 8), d2
+    Run mem write u32 with (trb plus 12), (result of bor with (d3, cyc))
+    Increase idx by 1
+    If idx is at least 63
+        Set ltrb to rbase plus 63 multiplied by 16
+        Run mem write u32 with (ltrb plus 12), (result of bor with (6146, cyc))
+        Set idx to 0
+        Set cyc to result of bxor with (cyc, 1)
+    End if
+    Run mem write u64 with (xst plus idx off), idx
+    Run mem write u64 with (xst plus cyc off), cyc
+End definition
+
+Define xhci ring doorbell with xst as whole number and slot id as whole number and target as whole number
+    Set db base to result of mem read u64 with (xst plus 32)
+    If db base is 0 or slot id is at most 0
+        Return
+    End if
+    Run mem write u32 with (db base plus slot id multiplied by 4), target
+End definition
+
+# Poll Event Ring for Transfer Event TRB (TRB Type 32)
+# Returns completion code (1 = Success, 13 = Short Packet) or 0 on timeout
+Define xhci poll transfer event with xst as whole number and max spins as whole number returning whole number
+    Set evt ring to xst plus 12288
+    Set rt base to result of mem read u64 with (xst plus 24)
+    If rt base is 0
+        Return 0
+    End if
+    Set eidx to result of mem read u64 with (xst plus 72)
+    Set ecyc to result of mem read u64 with (xst plus 80)
+    Set tries to 0
+    While tries is below max spins
+        Set etrb to evt ring plus eidx multiplied by 16
+        Set ctrl to result of mem read u32 with (etrb plus 12)
+        If result of band with (ctrl, 1) is ecyc
+            Set ttype to result of band with (result of bshr with (ctrl, 10), 63)
+            Set comp to result of band with (result of bshr with (result of mem read u32 with (etrb plus 8), 24), 255)
+            Increase eidx by 1
+            If eidx is at least 64
+                Set eidx to 0
+                Set ecyc to result of bxor with (ecyc, 1)
+            End if
+            Run mem write u64 with (xst plus 72), eidx
+            Run mem write u64 with (xst plus 80), ecyc
+            Set erdp to evt ring plus eidx multiplied by 16
+            Run xhci write64 with (rt base plus 56), (result of bor with (erdp, 8))
+            If ttype is 32
+                Return comp
+            End if
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+    Return 0
+End definition
+
+# Real xHCI Control Transfer: Setup Stage TRB (Type 2) -> optional Data Stage TRB (Type 3) -> Status Stage TRB (Type 4)
+Define xhci control transfer with xst as whole number and slot id as whole number and bm req as whole number and b req as whole number and w val as whole number and w idx as whole number and w len as whole number and data buf as whole number and dir in as whole number returning whole number
+    If result of mem read u64 with (xst plus 0) is not 1 or slot id is at most 0
+        Return 0
+    End if
+    # Setup Stage TRB: Immediate Data (IDT bit 6 = 64), TRB Type 2 (<< 10 = 2048), TRT in bits 16:17 (0=NoData, 2=OUT, 3=IN)
+    Set d0 to result of bor with (result of bor with (result of band with (bm req, 255), result of bshl with (result of band with (b req, 255), 8)), result of bshl with (result of band with (w val, 65535), 16))
+    Set d1 to result of bor with (result of band with (w idx, 65535), result of bshl with (result of band with (w len, 65535), 16))
+    Set trt to 0
+    If w len is greater than 0
+        If dir in is 1
+            Set trt to 3
+        Otherwise
+            Set trt to 2
+        End if
+    End if
+    Set setup ctrl to result of bor with (2112, result of bshl with (trt, 16))
+    Run xhci trb push with xst, 0, d0, d1, 8, setup ctrl
+
+    # Optional Data Stage TRB (Type 3 << 10 = 3072, DIR bit 16 = 65536 if IN)
+    If w len is greater than 0 and data buf is not 0
+        Set dctrl to 3072
+        If dir in is 1
+            Set dctrl to result of bor with (dctrl, 65536)
+        End if
+        Run xhci trb push with xst, 0, (result of band with (data buf, 4294967295)), (result of band with (result of bshr with (data buf, 32), 4294967295)), w len, dctrl
+    End if
+
+    # Status Stage TRB (Type 4 << 10 = 4096 | IOC bit 5 = 32; DIR=IN if no data or OUT data)
+    Set sctrl to 4128
+    If w len is 0 or dir in is 0
+        Set sctrl to result of bor with (sctrl, 65536)
+    End if
+    Run xhci trb push with xst, 0, 0, 0, 0, sctrl
+
+    # Ring Endpoint 0 Doorbell (target = 1) and poll Transfer Event
+    Run xhci ring doorbell with xst, slot id, 1
+    Set cc to result of xhci poll transfer event with (xst, 200000)
+    If cc is 1 or cc is 13
+        Return 1
+    End if
+    Return 0
+End definition
+
+# Real xHCI Bulk IN/OUT Transfer: Normal TRB (Type 1 << 10 = 1024 | IOC bit 5 = 32 | ISP bit 2 = 4)
+Define xhci bulk transfer with xst as whole number and slot id as whole number and ep dci as whole number and ring id as whole number and data buf as whole number and len as whole number returning whole number
+    If result of mem read u64 with (xst plus 0) is not 1 or slot id is at most 0 or data buf is 0 or len is at most 0
+        Return 0
+    End if
+    Set d0 to result of band with (data buf, 4294967295)
+    Set d1 to result of band with (result of bshr with (data buf, 32), 4294967295)
+    # Normal TRB: Type 1 (1024) | IOC (32) | ISP (4) = 1060
+    Run xhci trb push with xst, ring id, d0, d1, len, 1060
+    Run xhci ring doorbell with xst, slot id, ep dci
+    Set cc to result of xhci poll transfer event with (xst, 200000)
+    If cc is 1 or cc is 13
         Return 1
     End if
     Return 0

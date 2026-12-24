@@ -1,4 +1,4 @@
-# FlowOS v1.1.0 — Kernel .bss Memory Map (8 MiB / 0x800000)
+# FlowOS v1.2.0 — Kernel .bss Memory Map (8 MiB / 0x800000)
 
 FlowOS `KERNEL.ELF` is compiled by `flowc_bare` (`bare-elf64`) with a fixed **8 MiB (`8,388,608` bytes = `0x800000`)** zero-initialized `.bss` region. Every subsystem allocation is statically partitioned with **zero overlapping ranges** and 4 KiB page alignment for all hardware DMA rings.
 
@@ -43,7 +43,10 @@ FlowOS `KERNEL.ELF` is compiled by `flowc_bare` (`bare-elf64`) with a fixed **8 
 | `7405568` | `0x710000` | `0x717FFF` | 32 KiB | 4 KiB | `font_ptr` | Anti-aliased Pretendard 15px + 26px glyph atlas (`32,284` B used) |
 | `7438336` | `0x718000` | `0x727FFF` | 64 KiB | 4 KiB | `xhci_st` | USB xHCI DCBAA, Command/Event rings, ERST & 8x 4 KiB scratchpads |
 | `7503872` | `0x728000` | `0x737FFF` | 64 KiB | 4 KiB | `usb_net_st` | Apple iPhone USB Hotspot (`ipheth` 0x05AC) + CDC-ECM + RFC 2131 DHCPv4 |
-| `7569408` | `0x738000` | `0x73FFFF` | 32 KiB | 4 KiB | *(free)* | Reserved free BSS headroom |
+| `7569408` | `0x738000` | `0x739FFF` | 8 KiB | 4 KiB | `pmm_st` | v1.2.0 UEFI Physical Memory Manager (4 KiB page allocator, up to 48 regions) + dynamic 4-level paging + 64-bit PCIe MMIO BAR mapping |
+| `7577600` | `0x73A000` | `0x73BFFF` | 8 KiB | 4 KiB | `smp_st` | v1.2.0 ACPI RSDP/XSDT/MADT CPU discovery, Local APIC, SMP online count + APIC ID table (64 CPUs) |
+| `7585792` | `0x73C000` | `0x73DFFF` | 8 KiB | 4 KiB | `pnet_st` | v1.2.0 Pixel Intel I210/82576 (`igb`) + Intel X722 (`i40e`) NIC state (DMA rings allocated from the PMM, not .bss) |
+| `7593984` | `0x73E000` | `0x73FFFF` | 8 KiB | 4 KiB | `pwr_st` | v1.2.0 CPUID 0x06 DTS/HWP probe, thermal MSRs, C1 `HLT` idle counter + `rdmsr` thunk |
 | `7602176` | `0x740000` | `0x74FFFF` | 64 KiB | 4 KiB | `uist` | 95-element Liquid Glass UI & Window Manager state |
 | `7667712` | `0x750000` | `0x75FFFF` | 64 KiB | 4 KiB | `fst` | FlowPack / FlowIMG / FlowVID compression stats |
 | `7733248` | `0x760000` | `0x77FFFF` | 128 KiB | 4 KiB | `fmedia_buf` | FlowMedia decoded RGB photo & video frame buffer |
@@ -55,4 +58,10 @@ FlowOS `KERNEL.ELF` is compiled by `flowc_bare` (`bare-elf64`) with a fixed **8 
 | `8257536` | `0x7E0000` | `0x7EFFFF` | 64 KiB | 4 KiB | `fk_st` | Fort Knox 5-pillar security, SLH-DSA dev signer & audit chain |
 | `8323072` | `0x7F0000` | `0x7FFFFF` | 64 KiB | 4 KiB | `wpm_st` | Custom Wallpaper Manager (160x100 RGB + FlowIMG decode/encode) |
 
-**Total Ceiling:** `0x800000` = `8,388,608` bytes (**exact 8 MiB freestanding limit, 0 overlaps, 36 KiB free headroom**).
+**Total Ceiling:** `0x800000` = `8,388,608` bytes (**exact 8 MiB freestanding limit, 0 overlaps, 4 KiB free headroom**).
+
+## v1.2.0 Dynamic Memory (outside .bss)
+- The static `.bss` stays exactly 8 MiB. All new DMA workspaces (AHCI Command List / FIS / Command Table / buffers = 16 KiB, `igb` RX/TX rings + buffers = 64 KiB, AP stacks = 4 KiB each) and the dynamic page tables (PML4 + PDPT + one PD per GiB) are allocated by the **UEFI PMM** from `EfiConventionalMemory` above 16 MiB, handed off by `BOOTX64.EFI` in `FlowBootInfo` (+168 region count, +176 usable pages, +184 highest RAM address, +192 region table).
+- Low memory `0x8000..0x8FFF` holds the 16→32→64-bit AP trampoline and its shared data block (inside the reserved < 16 MiB region, identity-mapped).
+- After building the RAM identity map (minimum 4 GiB, up to 512 GiB), the PMM scans PCI configuration space and identity-maps every memory BAR, including **64-bit PCIe BARs above the RAM ceiling** (QEMU q35 places xHCI/NVMe/igb BARs near `0xC000000000`), plus the GOP framebuffer. Markers: `[FLOW-PMM] MMIO_BAR64_MAPPED ...` and `[FLOW-PMM] MMIO_MAP_OK ...`.
+- xHCI Transfer Rings (EP0, Bulk OUT, Bulk IN) live inside the existing `xhci_st` block at `xhci_st + 53248..56319`.

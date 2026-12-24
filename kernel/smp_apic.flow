@@ -1,0 +1,344 @@
+# Pure-Flow ACPI MADT + Local APIC + Multicore SMP Driver
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+#
+# Discovers all CPU cores via ACPI MADT (APIC table), enables BSP Local APIC,
+# installs a real 16-bit -> 32-bit -> 64-bit AP trampoline at 0x8000 (SIPI vector 0x08),
+# and wakes every Application Processor via real INIT-SIPI-SIPI IPIs!
+#
+# State at smp_st (bss + 0x73A000 = 7577600, 8 KiB):
+#   +0   : smp_ready (1)
+#   +8   : lapic_base (e.g. 0xFEE00000)
+#   +16  : cpus_detected (1..64)
+#   +24  : cores_online (atomically incremented via lock inc by every woken AP!)
+#   +32  : bsp_apic_id
+#   +64  : apic_ids[64] (u32 each = 256 B)
+
+Define smp put hex32 with v as whole number
+    Set sh to 28
+    While sh is at least 0
+        Set nib to result of band with (result of bshr with (v, sh), 15)
+        If nib is below 10
+            Run com1 putc with (48 plus nib)
+        Otherwise
+            Run com1 putc with (55 plus nib)
+        End if
+        Decrease sh by 4
+    End while
+End definition
+
+Define smp delay spin with loops as whole number
+    Set i to 0
+    While i is below loops
+        Run cpu pause
+        Increase i by 1
+    End while
+End definition
+
+Define smp install trampoline with smp st as whole number and cr3 phys as whole number
+    # Clear 0x8000..0x8FFF (4 KiB low identity-mapped trampoline page)
+    Run pqc memzero with 32768, 4096
+
+    # Populate shared data block at 0x8F00 (36608)
+    Run mem write u64 with 36608, cr3 phys
+    Run mem write u64 with 36616, 33024
+    Run mem write u64 with 36624, 0
+    Run mem write u64 with 36632, (smp st plus 24)
+    Run mem write u64 with 36640, 0
+
+    # Temporary GDT at 0x8F40 (36672): 4 descriptors (32 B), GDTR at 0x8F30 (36656)
+    Run mem write u16 with 36656, 31
+    Run mem write u32 with 36658, 36672
+    Run mem write u32 with 36662, 0
+    # 0x00: Null
+    Run mem write u64 with 36672, 0
+    # 0x08: 32-bit Flat Code (0x00CF9A000000FFFF)
+    Run mem write u32 with 36680, 65535
+    Run mem write u32 with 36684, 13605376
+    # 0x10: 32/64-bit Flat Data (0x00CF92000000FFFF)
+    Run mem write u32 with 36688, 65535
+    Run mem write u32 with 36692, 13603328
+    # 0x18: 64-bit Long Mode Code (0x00AF9A000000FFFF)
+    Run mem write u32 with 36696, 65535
+    Run mem write u32 with 36700, 11508224
+
+    # 1. 16-bit Real Mode Entry at 0x8000 (32768)
+    Set b16 to 32768
+    Set p to 0
+    # cli; cld; xor ax, ax; mov ds, ax; mov es, ax; mov ss, ax
+    Set p to result of r3 emit u8 with (b16, p, 250)
+    Set p to result of r3 emit u8 with (b16, p, 252)
+    Set p to result of r3 emit u8 with (b16, p, 49)
+    Set p to result of r3 emit u8 with (b16, p, 192)
+    Set p to result of r3 emit u8 with (b16, p, 142)
+    Set p to result of r3 emit u8 with (b16, p, 216)
+    Set p to result of r3 emit u8 with (b16, p, 142)
+    Set p to result of r3 emit u8 with (b16, p, 192)
+    Set p to result of r3 emit u8 with (b16, p, 142)
+    Set p to result of r3 emit u8 with (b16, p, 208)
+    # lgdt [0x8F30]
+    Set p to result of r3 emit u8 with (b16, p, 15)
+    Set p to result of r3 emit u8 with (b16, p, 1)
+    Set p to result of r3 emit u8 with (b16, p, 22)
+    Set p to result of r3 emit u8 with (b16, p, 48)
+    Set p to result of r3 emit u8 with (b16, p, 143)
+    # mov eax, cr0; or al, 1; mov cr0, eax
+    Set p to result of r3 emit u8 with (b16, p, 15)
+    Set p to result of r3 emit u8 with (b16, p, 32)
+    Set p to result of r3 emit u8 with (b16, p, 192)
+    Set p to result of r3 emit u8 with (b16, p, 12)
+    Set p to result of r3 emit u8 with (b16, p, 1)
+    Set p to result of r3 emit u8 with (b16, p, 15)
+    Set p to result of r3 emit u8 with (b16, p, 34)
+    Set p to result of r3 emit u8 with (b16, p, 192)
+    # jmp dword 0x0008:0x00008040
+    Set p to result of r3 emit u8 with (b16, p, 102)
+    Set p to result of r3 emit u8 with (b16, p, 234)
+    Set p to result of r3 emit u32 with (b16, p, 32832)
+    Set p to result of r3 emit u8 with (b16, p, 8)
+    Set p to result of r3 emit u8 with (b16, p, 0)
+
+    # 2. 32-bit Protected Mode Stage at 0x8040 (32832)
+    Set b32 to 32832
+    Set p to 0
+    # mov ax, 0x10; mov ds, ax; mov es, ax; mov ss, ax
+    Set p to result of r3 emit u8 with (b32, p, 102)
+    Set p to result of r3 emit u8 with (b32, p, 184)
+    Set p to result of r3 emit u8 with (b32, p, 16)
+    Set p to result of r3 emit u8 with (b32, p, 0)
+    Set p to result of r3 emit u8 with (b32, p, 142)
+    Set p to result of r3 emit u8 with (b32, p, 216)
+    Set p to result of r3 emit u8 with (b32, p, 142)
+    Set p to result of r3 emit u8 with (b32, p, 192)
+    Set p to result of r3 emit u8 with (b32, p, 142)
+    Set p to result of r3 emit u8 with (b32, p, 208)
+    # mov eax, cr4; or eax, 0x20 (PAE); mov cr4, eax
+    Set p to result of r3 emit u8 with (b32, p, 15)
+    Set p to result of r3 emit u8 with (b32, p, 32)
+    Set p to result of r3 emit u8 with (b32, p, 224)
+    Set p to result of r3 emit u8 with (b32, p, 131)
+    Set p to result of r3 emit u8 with (b32, p, 200)
+    Set p to result of r3 emit u8 with (b32, p, 32)
+    Set p to result of r3 emit u8 with (b32, p, 15)
+    Set p to result of r3 emit u8 with (b32, p, 34)
+    Set p to result of r3 emit u8 with (b32, p, 224)
+    # mov eax, [0x8F00]; mov cr3, eax
+    Set p to result of r3 emit u8 with (b32, p, 161)
+    Set p to result of r3 emit u32 with (b32, p, 36608)
+    Set p to result of r3 emit u8 with (b32, p, 15)
+    Set p to result of r3 emit u8 with (b32, p, 34)
+    Set p to result of r3 emit u8 with (b32, p, 216)
+    # mov ecx, 0xC0000080 (IA32_EFER); rdmsr; or eax, 0x100 (LME); wrmsr
+    Set p to result of r3 emit u8 with (b32, p, 185)
+    Set p to result of r3 emit u32 with (b32, p, 3221225600)
+    Set p to result of r3 emit u8 with (b32, p, 15)
+    Set p to result of r3 emit u8 with (b32, p, 50)
+    Set p to result of r3 emit u8 with (b32, p, 13)
+    Set p to result of r3 emit u32 with (b32, p, 256)
+    Set p to result of r3 emit u8 with (b32, p, 15)
+    Set p to result of r3 emit u8 with (b32, p, 48)
+    # mov eax, cr0; or eax, 0x80000000 (PG); mov cr0, eax
+    Set p to result of r3 emit u8 with (b32, p, 15)
+    Set p to result of r3 emit u8 with (b32, p, 32)
+    Set p to result of r3 emit u8 with (b32, p, 192)
+    Set p to result of r3 emit u8 with (b32, p, 13)
+    Set p to result of r3 emit u32 with (b32, p, 2147483648)
+    Set p to result of r3 emit u8 with (b32, p, 15)
+    Set p to result of r3 emit u8 with (b32, p, 34)
+    Set p to result of r3 emit u8 with (b32, p, 192)
+    # jmp 0x0018:0x00008100
+    Set p to result of r3 emit u8 with (b32, p, 234)
+    Set p to result of r3 emit u32 with (b32, p, 33024)
+    Set p to result of r3 emit u8 with (b32, p, 24)
+    Set p to result of r3 emit u8 with (b32, p, 0)
+
+    # 3. 64-bit Long Mode AP Entry at 0x8100 (33024)
+    Set b64 to 33024
+    Set p to 0
+    # mov rsp, [0x8F10]
+    Set p to result of r3 emit u8 with (b64, p, 72)
+    Set p to result of r3 emit u8 with (b64, p, 139)
+    Set p to result of r3 emit u8 with (b64, p, 36)
+    Set p to result of r3 emit u8 with (b64, p, 37)
+    Set p to result of r3 emit u32 with (b64, p, 36624)
+    # mov rax, [0x8F18] (smp_online_ptr)
+    Set p to result of r3 emit u8 with (b64, p, 72)
+    Set p to result of r3 emit u8 with (b64, p, 139)
+    Set p to result of r3 emit u8 with (b64, p, 4)
+    Set p to result of r3 emit u8 with (b64, p, 37)
+    Set p to result of r3 emit u32 with (b64, p, 36632)
+    # lock inc qword [rax]
+    Set p to result of r3 emit u8 with (b64, p, 240)
+    Set p to result of r3 emit u8 with (b64, p, 72)
+    Set p to result of r3 emit u8 with (b64, p, 255)
+    Set p to result of r3 emit u8 with (b64, p, 0)
+    # mov qword [0x8F20], 1 (ap_ack_flag)
+    Set p to result of r3 emit u8 with (b64, p, 72)
+    Set p to result of r3 emit u8 with (b64, p, 199)
+    Set p to result of r3 emit u8 with (b64, p, 4)
+    Set p to result of r3 emit u8 with (b64, p, 37)
+    Set p to result of r3 emit u32 with (b64, p, 36640)
+    Set p to result of r3 emit u32 with (b64, p, 1)
+    # cli; hlt; jmp -3
+    Set p to result of r3 emit u8 with (b64, p, 250)
+    Set p to result of r3 emit u8 with (b64, p, 244)
+    Set p to result of r3 emit u8 with (b64, p, 235)
+    Set p to result of r3 emit u8 with (b64, p, 253)
+End definition
+
+Define smp init with smp st as whole number and boot info as whole number and pmm st as whole number returning whole number
+    Run pqc memzero with smp st, 8192
+    Set rsdp to result of mem read u64 with (boot info plus 160)
+    Set madt to 0
+
+    If rsdp is not 0
+        # Verify "RSD PTR " signature = 2329016660419433298
+        If result of mem read u64 with (rsdp) is 2329016660419433298
+            Set rev to result of mem read u8 with (rsdp plus 15)
+            Set xsdt to 0
+            If rev is at least 2
+                Set xsdt to result of mem read u64 with (rsdp plus 24)
+            End if
+            If xsdt is not 0
+                Set xlen to result of mem read u32 with (xsdt plus 4)
+                Set cnt to result of bshr with ((xlen minus 36), 3)
+                Set i to 0
+                While i is below cnt
+                    Set tbl to result of mem read u64 with (xsdt plus 36 plus i multiplied by 8)
+                    If tbl is not 0 and result of mem read u32 with (tbl) is 1128878145
+                        Set madt to tbl
+                        Break
+                    End if
+                    Increase i by 1
+                End while
+            Otherwise
+                Set rsdt to result of mem read u32 with (rsdp plus 16)
+                If rsdt is not 0
+                    Set rlen to result of mem read u32 with (rsdt plus 4)
+                    Set cnt to result of bshr with ((rlen minus 36), 2)
+                    Set i to 0
+                    While i is below cnt
+                        Set tbl to result of mem read u32 with (rsdt plus 36 plus i multiplied by 4)
+                        If tbl is not 0 and result of mem read u32 with (tbl) is 1128878145
+                            Set madt to tbl
+                            Break
+                        End if
+                        Increase i by 1
+                    End while
+                End if
+            End if
+        End if
+    End if
+
+    Set lapic to 4276092928
+    Set ncpus to 0
+    If madt is not 0
+        Set mlen to result of mem read u32 with (madt plus 4)
+        Set lapic to result of mem read u32 with (madt plus 36)
+        Set off to 44
+        While off plus 2 is at most mlen
+            Set etype to result of mem read u8 with (madt plus off)
+            Set elen to result of mem read u8 with (madt plus off plus 1)
+            If elen is below 2
+                Break
+            End if
+            If etype is 0 and elen is at least 8
+                Set aid to result of mem read u8 with (madt plus off plus 3)
+                Set flg to result of mem read u32 with (madt plus off plus 4)
+                If result of band with (flg, 3) is not 0 and ncpus is below 64
+                    Run mem write u32 with (smp st plus 64 plus ncpus multiplied by 4), aid
+                    Increase ncpus by 1
+                End if
+            Otherwise if etype is 5 and elen is at least 12
+                Set lapic to result of mem read u64 with (madt plus off plus 4)
+            Otherwise if etype is 9 and elen is at least 16
+                Set xaid to result of mem read u32 with (madt plus off plus 4)
+                Set xflg to result of mem read u32 with (madt plus off plus 8)
+                If result of band with (xflg, 3) is not 0 and ncpus is below 64
+                    Run mem write u32 with (smp st plus 64 plus ncpus multiplied by 4), xaid
+                    Increase ncpus by 1
+                End if
+            End if
+            Increase off by elen
+        End while
+    End if
+
+    If ncpus is 0
+        Set ncpus to 1
+        Run mem write u32 with (smp st plus 64), 0
+    End if
+
+    # Enable BSP Local APIC: SVR (+0xF0 = 240) = 0x1FF (511)
+    Run mem write u32 with (lapic plus 240), 511
+    Set bsp id to result of band with (result of bshr with (result of mem read u32 with (lapic plus 32), 24), 255)
+
+    Run mem write u64 with (smp st plus 0), 1
+    Run mem write u64 with (smp st plus 8), lapic
+    Run mem write u64 with (smp st plus 16), ncpus
+    Run mem write u64 with (smp st plus 24), 1
+    Run mem write u64 with (smp st plus 32), bsp id
+
+    Run com1 puts with "[FLOW-SMP] ACPI_MADT_OK CPUS_DETECTED="
+    Run com1 put dec with ncpus
+    Run com1 puts with " LAPIC="
+    Run smp put hex32 with lapic
+    Run com1 putln with ""
+
+    # Wake all Application Processors (APs) via INIT-SIPI-SIPI
+    If ncpus is greater than 1
+        Set cr3 to result of cpu read cr3
+        Run smp install trampoline with smp st, cr3
+
+        Set ci to 0
+        While ci is below ncpus
+            Set target id to result of mem read u32 with (smp st plus 64 plus ci multiplied by 4)
+            If target id is not bsp id
+                # Allocate a 4 KiB private stack for this AP from PMM
+                Set ap stk to result of pmm alloc page with (pmm st)
+                If ap stk is not 0
+                    Run mem write u64 with 36624, (ap stk plus 4080)
+                    Run mem write u64 with 36640, 0
+
+                    # Send INIT IPI (Level Assert = 0x00004500 = 17664)
+                    Run mem write u32 with (lapic plus 784), (result of bshl with (target id, 24))
+                    Run mem write u32 with (lapic plus 768), 17664
+                    Run smp delay spin with 50000
+
+                    # Send SIPI #1 (Vector 0x08 -> 0x8000: 0x00004608 = 17928)
+                    Run mem write u32 with (lapic plus 784), (result of bshl with (target id, 24))
+                    Run mem write u32 with (lapic plus 768), 17928
+                    Set w1 to 0
+                    While w1 is below 200000
+                        If result of mem read u64 with (36640) is 1
+                            Break
+                        End if
+                        Run cpu pause
+                        Increase w1 by 1
+                    End while
+
+                    # Send SIPI #2 if AP didn't ack on SIPI #1
+                    If result of mem read u64 with (36640) is 0
+                        Run mem write u32 with (lapic plus 784), (result of bshl with (target id, 24))
+                        Run mem write u32 with (lapic plus 768), 17928
+                        Set w2 to 0
+                        While w2 is below 500000
+                            If result of mem read u64 with (36640) is 1
+                                Break
+                            End if
+                            Run cpu pause
+                            Increase w2 by 1
+                        End while
+                    End if
+                End if
+            End if
+            Increase ci by 1
+        End while
+    End if
+
+    Set online to result of mem read u64 with (smp st plus 24)
+    Run com1 puts with "[FLOW-SMP] CORES_ONLINE="
+    Run com1 put dec with online
+    Run com1 puts with "/"
+    Run com1 put dec with ncpus
+    Run com1 putln with " SMP_ACTIVE_OK"
+    Return 1
+End definition

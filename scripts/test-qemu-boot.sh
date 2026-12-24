@@ -499,14 +499,16 @@ cat "$SERIAL1"
 echo "=== BOOT #2 (PERSISTENCE + LOCK SCREEN) SERIAL LOG ==="
 cat "$SERIAL2"
 
-echo "=== [Test 4/4] Milestone 5 Bare-Metal Hardware Suite (USB xHCI + HID + NVMe + AHCI + Preemptive Ring-3 ELF + X.509/PQC) ==="
+echo "=== [Test 4/4] Pixel Bare-Metal Hardware Suite (-smp 4 + UEFI PMM + AHCI SATA R/W + NVMe + xHCI + Intel igb + Ring-3 ELF + X.509/PQC + HLT) ==="
 SERIAL4="build/verify/serial-m5.log"
 NVME_DISK="build/verify/nvme-test.img"
-rm -f "$SERIAL4" "$NVME_DISK"
+SATA_DISK="build/verify/sata-test.img"
+rm -f "$SERIAL4" "$NVME_DISK" "$SATA_DISK"
 dd if=/dev/zero of="$NVME_DISK" bs=1M count=4 status=none
+dd if=/dev/zero of="$SATA_DISK" bs=1M count=4 status=none
 cp "$OVMF_VARS_SRC" build/verify/OVMF_VARS_M5.fd
-timeout 120 qemu-system-x86_64 \
-    -machine q35 -cpu max -m 512M -display none -no-reboot -vga std \
+timeout 150 qemu-system-x86_64 \
+    -machine q35 -cpu max -smp 4 -m 512M -display none -no-reboot -vga std \
     -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
     -drive if=pflash,format=raw,file=build/verify/OVMF_VARS_M5.fd \
     -drive format=raw,file=build/flowos.img \
@@ -516,20 +518,34 @@ timeout 120 qemu-system-x86_64 \
     -drive file="$NVME_DISK",if=none,id=nvme0,format=raw \
     -device nvme,drive=nvme0,serial=FLOWOSNVME01 \
     -device ich9-ahci,id=ahci0 \
+    -drive file="$SATA_DISK",if=none,id=satadisk,format=raw \
+    -device ide-hd,drive=satadisk,bus=ahci0.0 \
     -netdev user,id=net0 \
     -device e1000,netdev=net0 \
+    -netdev user,id=net1 \
+    -device igb,netdev=net1 \
     -serial "file:$SERIAL4" >/dev/null 2>&1 || true
 
 for m in \
+    '[FLOW-PMM] UEFI_RAM_READY' \
     '[FLOW-USB] XHCI_CONTROLLER_READY' \
     '[FLOW-USB] USB_HID_READY' \
+    '[FLOW-USB-NET] IPHETH_XHCI_ENGINE_READY' \
     '[FLOW-USB-NET] IPHETH_DRIVER_READY VID=05AC' \
     '[FLOW-USB-NET] DHCPV4_LEASE_OK IP=172.20.10.2 GW=172.20.10.1' \
+    '[FLOW-USB-NET] SIMULATED_LOOPBACK_TEST_OK' \
     '[FLOW-NVME] NVME_IDENTIFY_OK' \
     '[FLOW-NVME] NVME_RW_VERIFIED' \
     '[FLOW-AHCI] AHCI_PROBE_OK' \
+    '[FLOW-AHCI] SATA_IDENTIFY_OK' \
+    '[FLOW-AHCI] SATA_RW_VERIFIED LBA=128 BYTES=512' \
     '[FLOW-RING3] PREEMPTIVE_TICK_OK' \
     '[FLOW-RING3] USER_ELF_EXEC_OK' \
+    '[FLOW-SMP] ACPI_MADT_OK CPUS_DETECTED=4 LAPIC=FEE00000' \
+    '[FLOW-SMP] CORES_ONLINE=4/4 SMP_ACTIVE_OK' \
+    '[FLOW-POWER] HLT_IDLE_OK HWP_PROBED=1' \
+    '[FLOW-NET] IGB_LIVE_INIT_OK' \
+    '[FLOW-NET] PIXEL_NIC_DRIVERS_READY' \
     '[FLOW-X509] CERT_CHAIN_VERIFIED' \
     '[FLOW-X509] TAMPER_CERT_REJECTED' \
     '[VAULTFS] DISK_SAVED_OK' \

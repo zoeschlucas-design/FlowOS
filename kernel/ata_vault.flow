@@ -157,9 +157,12 @@ Define vault disk load with vfs base as whole number and dkey as whole number an
     Return ok
 End definition
 
-# Unified Storage Sector Dispatch: prefers Bare-Metal NVMe when present, falls back to ATA PIO
+# Unified Storage Sector Dispatch: prefers Bare-Metal NVMe -> AHCI SATA (Pixel 960GB M.2) -> ATA PIO
 Define vault blk ready with nvme st as whole number returning whole number
     If nvme st is not 0 and result of mem read u64 with (nvme st plus 0) is 1
+        Return 1
+    End if
+    If nvme st is not 0 and result of mem read u64 with (nvme st plus 112) is 1
         Return 1
     End if
     Return result of ata probe
@@ -169,12 +172,18 @@ Define vault blk read with nvme st as whole number and lba as whole number and d
     If nvme st is not 0 and result of mem read u64 with (nvme st plus 0) is 1
         Return result of nvme read sector with (nvme st, lba, dst512)
     End if
+    If nvme st is not 0 and result of mem read u64 with (nvme st plus 112) is 1
+        Return result of ahci read sector with (nvme st, lba, dst512)
+    End if
     Return result of ata read sector with (lba, dst512)
 End definition
 
 Define vault blk write with nvme st as whole number and lba as whole number and src512 as whole number returning whole number
     If nvme st is not 0 and result of mem read u64 with (nvme st plus 0) is 1
         Return result of nvme write sector with (nvme st, lba, src512)
+    End if
+    If nvme st is not 0 and result of mem read u64 with (nvme st plus 112) is 1
+        Return result of ahci write sector with (nvme st, lba, src512)
     End if
     Return result of ata write sector with (lba, src512)
 End definition

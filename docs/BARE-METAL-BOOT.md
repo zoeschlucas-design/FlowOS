@@ -1,4 +1,4 @@
-# Booting FlowOS v1.0 on Real Hardware (Bare Metal UEFI)
+# Booting FlowOS v1.2.0 on Real Hardware (Bare Metal UEFI)
 
 FlowOS `build/flowos.img` is a **genuine GPT-partitioned UEFI bootable disk image** — NOT a VM-only image. You can flash it straight to a USB drive and boot FlowOS on a real 64-bit x86-64 PC or laptop instead of Windows.
 
@@ -77,6 +77,27 @@ FlowOS v1.0 includes a built-in pure-Flow **Apple iPhone USB Tethering (`ipheth`
 5. Open **Settings -> Network & Hotspot** (or type `open network` in Terminal) to view live interface, carrier, and DHCPv4 lease status.
 
 ---
+
+## Lenovo ThinkSystem SE350 ("Pixel") Hardware Support Matrix — FlowOS v1.2.0
+
+Target: Intel Xeon D-2143IT (8 cores / 16 threads), 64 GB DDR4 ECC, 960 GB M.2 SATA SSD (AHCI), Intel X722 10GbE + Intel I210 1GbE, XClarity Controller VGA (UEFI GOP), NVIDIA A2.
+
+"Verified in QEMU" means exercised against QEMU's real emulated hardware devices. **Nothing below has been booted on the physical SE350 yet**; rows marked "Ready for Pixel hardware test" are implemented but untested on that machine.
+
+| Pixel Hardware | FlowOS v1.2.0 Status | Evidence / Notes |
+|---|---|---|
+| **UEFI boot from USB (XClarity VGA GOP)** | **Verified in QEMU/OVMF; ready for Pixel test** | GPT + FAT32 ESP image, SLH-DSA-SHAKE-128f kernel signature check. |
+| **64 GB DDR4 ECC RAM** | **Verified in QEMU (512 MiB); ready for Pixel test** | `BOOTX64.EFI` passes the UEFI memory map; the PMM allocates 4 KiB pages from it and builds 4-level paging up to the highest RAM address (max 512 GiB). ECC itself is handled by the memory controller/firmware; FlowOS does not read ECC error registers. QEMU: `[FLOW-PMM] UEFI_RAM_READY TOTAL_MB=505`. |
+| **64-bit PCIe MMIO BARs** | **Verified in QEMU** | All PCI memory BARs, including 64-bit BARs above 4 GiB, are identity-mapped before switching CR3. QEMU: `[FLOW-PMM] MMIO_BAR64_MAPPED ... BASE=000000C000044000`. |
+| **960 GB M.2 SATA SSD (AHCI)** | **Verified in QEMU (`-device ich9-ahci` + SATA disk); ready for Pixel test** | Real AHCI 1.3.1 DMA: `IDENTIFY DEVICE`, `READ DMA EXT`, `WRITE DMA EXT` (LBA48). GPT-partitioned disks are detected and skipped so the boot USB/OS disk is not overwritten. VaultFS order: NVMe → AHCI SATA → ATA PIO. QEMU: `[FLOW-AHCI] SATA_IDENTIFY_OK`, `[FLOW-AHCI] SATA_RW_VERIFIED LBA=128 BYTES=512`. |
+| **8C/16T multicore (SMP)** | **Verified in QEMU `-smp 4` (4 cores online); ready for Pixel test** | ACPI MADT enumeration, Local APIC, 16→32→64-bit trampoline at `0x8000`, INIT-SIPI-SIPI. Application processors currently park in a `HLT` loop; the kernel does not yet schedule work on them, so today this proves cores can be brought online, not parallel speedup. Hyperthread siblings are counted as separate MADT processors. QEMU: `[FLOW-SMP] CORES_ONLINE=4/4 SMP_ACTIVE_OK`. |
+| **Intel I210 1GbE** | **Driver implemented; verified in QEMU with the register-compatible Intel 82576 (`-device igb`, `8086:10C9`)** | Real MMIO reset, MAC read from RAL0/RAH0, RX/TX descriptor rings, TX/RX paths wired as fallback into the network stack when e1000 is absent. I210 device IDs `8086:1533/1536/1537/157B` are matched but QEMU has no I210 model, so I210 itself needs a Pixel test. |
+| **Intel X722 10GbE** | **Probe only** | PCI detection + BAR0 + `GLGEN_RSTAT` read. No X722 packet TX/RX yet (i40e admin queues, queues and firmware interaction are still to be written). |
+| **iPhone USB Hotspot (xHCI)** | **Engine ready; loopback self-test in QEMU** | Real xHCI Control (Setup/Data/Status) and Bulk (Normal) Transfer Ring submission, doorbell and Transfer Event polling are implemented, and ipheth wrappers call them. QEMU has no iPhone, so the DHCP lease shown in logs is a simulated loopback (`SIMULATED_LOOPBACK_TEST_OK`). Live iPhone traffic needs a Pixel test. |
+| **Power / thermal (Xeon D)** | **Verified in QEMU (HLT idle); thermal read ready for Pixel test** | Kernel idle loop uses `HLT` woken by the PIT IRQ0. CPUID leaf 6 DTS/HWP probed; thermal MSRs read only when DTS is reported. QEMU reports `DTS=0 HWP=0`, so no temperature is shown there. HWP is probed but not programmed. |
+| **Settings → System & About** | **Verified in QEMU** | Shows cores online/detected, RAM MiB, paging ceiling, free pages, AHCI SATA status, NIC list, HLT idle cycles. Open with the `open about` terminal command or click **System & About**. |
+| **NVIDIA A2 GPU (Ampere, CUDA)** | **Not supported — future work** | Display uses the UEFI GOP framebuffer (XClarity VGA) with CPU rendering. No NVIDIA driver, no CUDA/compute. |
+
 
 ## Bare-Metal Hardware Compatibility Matrix (Honest Status)
 

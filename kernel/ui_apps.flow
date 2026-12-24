@@ -160,7 +160,7 @@ Define ui render settings app with ctx as whole number and ks as whole number an
     Set muted to result of ui theme val with (tmode, 4)
     Set white to result of gfx rgb with (28, 28, 30)
 
-    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "System Settings", "FlowOS v1.0", active
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "System Settings", "FlowOS v1.2 Pixel", active
 
     # Left Settings Sidebar
     Set sbx to wx plus 10
@@ -171,7 +171,7 @@ Define ui render settings app with ctx as whole number and ks as whole number an
     Run gfx draw str with ctx, (sbx plus 70), (sby plus 44), "Local Admin", muted
 
     Set ti to 0
-    While ti is below 4
+    While ti is below 5
         Set ty to sby plus 82 plus ti multiplied by 38
         Set trowc to white
         If ti is stab
@@ -184,8 +184,10 @@ Define ui render settings app with ctx as whole number and ks as whole number an
             Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Display & Access", trowc
         Otherwise if ti is 2
             Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Fort Knox Security", trowc
-        Otherwise
+        Otherwise if ti is 3
             Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Network & Hotspot", trowc
+        Otherwise
+            Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "System & About", trowc
         End if
         Increase ti by 1
     End while
@@ -291,7 +293,7 @@ Define ui render settings app with ctx as whole number and ks as whole number an
         Set bss fk to result of bss addr
         Set fk st to bss fk plus 8257536
         Run ui render fort knox panel with ctx, fk st, px, py, pw, acc id
-    Otherwise
+    Otherwise if stab is 3
         # Settings -> Network & iPhone USB Hotspot (ipheth + CDC-ECM + Intel e1000 + DHCPv4 + DoH)
         Set bss net to result of bss addr
         Set ust to bss net plus 7503872
@@ -336,6 +338,50 @@ Define ui render settings app with ctx as whole number and ks as whole number an
             Run gfx draw str with ctx, (px plus 16), (py plus 324), "DHCPv4 Client Standby (UDP 68/67)", txt
         End if
         Run gfx draw str with ctx, (px plus 16), (py plus 372), "Transport: RFC 8446 TLS 1.3 + ML-KEM-768 PQC Hybrid | DNS/DoH Ready", green
+    Otherwise
+        # Settings -> System & About (Live Pixel Bare-Metal Hardware Telemetry)
+        Set bss hw to result of bss addr
+        Set pmm hw to bss hw plus 7569408
+        Set smp hw to bss hw plus 7577600
+        Set pnet hw to bss hw plus 7585792
+        Set pwr hw to bss hw plus 7593984
+        Set nvme hw to bss hw plus 7929856
+        Set green to result of gfx rgb with (24, 152, 74)
+        Set cardbg to result of gfx rgb with (244, 246, 252)
+
+        Run gfx draw heading with ctx, px, py, "System & Bare-Metal Hardware", txt
+        Run gfx draw str with ctx, px, (py plus 36), "FlowOS v1.2.0  |  Lenovo ThinkSystem SE350 (Pixel) Ready", muted
+
+        Run gfx fill rrect alpha with ctx, px, (py plus 66), (pw minus 16), 96, cardbg, 230
+        Run gfx draw str with ctx, (px plus 16), (py plus 78), "PROCESSOR & MULTICORE SMP (ACPI MADT + LOCAL APIC)", muted
+        Run gfx draw str with ctx, (px plus 16), (py plus 102), "CPU Cores Online:", txt
+        Set dd to result of gfx draw dec with (ctx, (px plus 168), (py plus 102), (result of mem read u64 with (smp hw plus 24)), green)
+        Run gfx draw str with ctx, (px plus 200), (py plus 102), "/ Detected:", muted
+        Set dd to result of gfx draw dec with (ctx, (px plus 296), (py plus 102), (result of mem read u64 with (smp hw plus 16)), txt)
+        Run gfx draw str with ctx, (px plus 16), (py plus 126), "Power/Thermal: C1 HLT Idle Active  |  CPUID 0x06 DTS/HWP Probed", muted
+        Set dd to result of gfx draw dec with (ctx, (px plus 16), (py plus 144), (result of mem read u64 with (pwr hw plus 40)), green)
+        Run gfx draw str with ctx, (px plus 86), (py plus 144), "HLT idle cycles  |  Die Temp C:", muted
+        Set dd to result of gfx draw dec with (ctx, (px plus 328), (py plus 144), (result of mem read u64 with (pwr hw plus 32)), txt)
+
+        Run gfx fill rrect alpha with ctx, px, (py plus 174), (pw minus 16), 96, cardbg, 230
+        Run gfx draw str with ctx, (px plus 16), (py plus 186), "UEFI PHYSICAL MEMORY MANAGER & DYNAMIC 4-LEVEL PAGING", muted
+        Run gfx draw str with ctx, (px plus 16), (py plus 210), "Installed RAM (MiB):", txt
+        Set dd to result of gfx draw dec with (ctx, (px plus 186), (py plus 210), (result of mem read u64 with (pmm hw plus 8)), green)
+        Run gfx draw str with ctx, (px plus 260), (py plus 210), "| Paging Ceiling (GiB):", muted
+        Set dd to result of gfx draw dec with (ctx, (px plus 446), (py plus 210), (result of mem read u64 with (pmm hw plus 40)), txt)
+        Run gfx draw str with ctx, (px plus 16), (py plus 236), "Free 4 KiB Physical Pages:", muted
+        Set dd to result of gfx draw dec with (ctx, (px plus 220), (py plus 236), (result of mem read u64 with (pmm hw plus 16)), txt)
+
+        Run gfx fill rrect alpha with ctx, px, (py plus 282), (pw minus 16), 114, cardbg, 230
+        Run gfx draw str with ctx, (px plus 16), (py plus 294), "STORAGE & NETWORK DRIVERS (100% PURE FLOW)", muted
+        If result of mem read u64 with (nvme hw plus 112) is 1
+            Run gfx draw str with ctx, (px plus 16), (py plus 318), "AHCI SATA DMA: ACTIVE  |  LBA48 Sectors:", green
+            Set dd to result of gfx draw dec with (ctx, (px plus 346), (py plus 318), (result of mem read u64 with (nvme hw plus 160)), txt)
+        Otherwise
+            Run gfx draw str with ctx, (px plus 16), (py plus 318), "Storage: NVMe / AHCI SATA 1.3.1 / ATA PIO Unified VaultFS Ready", txt
+        End if
+        Run gfx draw str with ctx, (px plus 16), (py plus 344), "NICs: Intel e1000 | Intel I210 (igb) | Intel X722 (i40e) | iPhone ipheth", txt
+        Run gfx draw str with ctx, (px plus 16), (py plus 368), "GPU: UEFI GOP Framebuffer (XClarity VGA)  |  Zero C / Zero Rust", muted
     End if
 
     # If Wallpaper Upload File-Picker Modal is open in Tab 0, draw it cleanly on top!

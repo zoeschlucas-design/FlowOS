@@ -1,0 +1,431 @@
+# Pure-Flow Dynamic UEFI Physical Memory Manager (PMM) & >4 GiB 4-Level Paging
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+#
+# Supports 512 MiB QEMU up to 64 GiB+ ECC RAM on Lenovo ThinkSystem SE350 (Pixel).
+# State at pmm_st (bss + 0x738000 = 7569408, 8 KiB):
+#   +0      : pmm_ready (1)
+#   +8      : total_ram_mb
+#   +16     : free_pages (current available 4 KiB pages)
+#   +24     : total_managed_pages
+#   +32     : max_phys_addr
+#   +40     : paging_max_gb (4..512 GiB)
+#   +48     : pml4_phys (active dynamic 4-level CR3)
+#   +56     : region_count (up to 48 UEFI EfiConventionalMemory regions)
+#   +64     : alloc_count
+#   +72     : free_count
+#   +80     : free_stack_head (O(1) intrusive free-page stack)
+#   +128    : regions[48], each 24 B: +0=base, +8=cur, +16=end
+
+Define pmm alloc page with pmm st as whole number returning whole number
+    Set head to result of mem read u64 with (pmm st plus 80)
+    If head is not 0
+        Set nxt to result of mem read u64 with (head)
+        Run mem write u64 with (pmm st plus 80), nxt
+        Set fp to result of mem read u64 with (pmm st plus 16)
+        If fp is greater than 0
+            Run mem write u64 with (pmm st plus 16), (fp minus 1)
+        End if
+        Run mem write u64 with (pmm st plus 64), ((result of mem read u64 with (pmm st plus 64)) plus 1)
+        Run pqc memzero with head, 4096
+        Return head
+    End if
+
+    Set rcnt to result of mem read u64 with (pmm st plus 56)
+    Set i to 0
+    While i is below rcnt
+        Set re to pmm st plus 128 plus i multiplied by 24
+        Set cur to result of mem read u64 with (re plus 8)
+        Set endp to result of mem read u64 with (re plus 16)
+        If cur plus 4096 is at most endp
+            Run mem write u64 with (re plus 8), (cur plus 4096)
+            Set fp to result of mem read u64 with (pmm st plus 16)
+            If fp is greater than 0
+                Run mem write u64 with (pmm st plus 16), (fp minus 1)
+            End if
+            Run mem write u64 with (pmm st plus 64), ((result of mem read u64 with (pmm st plus 64)) plus 1)
+            Run pqc memzero with cur, 4096
+            Return cur
+        End if
+        Increase i by 1
+    End while
+    Return 0
+End definition
+
+Define pmm alloc contiguous with pmm st as whole number and num pages as whole number returning whole number
+    If num pages is at most 0
+        Return 0
+    End if
+    Set need to num pages multiplied by 4096
+    Set rcnt to result of mem read u64 with (pmm st plus 56)
+    # Pass 0: prefer < 4 GiB physical RAM (32-bit DMA & CR3 safe); Pass 1: any physical RAM
+    Set pass to 0
+    While pass is below 2
+        Set i to 0
+        While i is below rcnt
+            Set re to pmm st plus 128 plus i multiplied by 24
+            Set cur to result of mem read u64 with (re plus 8)
+            Set endp to result of mem read u64 with (re plus 16)
+            Set ok range to 1
+            If pass is 0 and cur plus need is greater than 4294967296
+                Set ok range to 0
+            End if
+            If ok range is 1 and cur plus need is at most endp
+                Run mem write u64 with (re plus 8), (cur plus need)
+                Set fp to result of mem read u64 with (pmm st plus 16)
+                If fp is at least num pages
+                    Run mem write u64 with (pmm st plus 16), (fp minus num pages)
+                End if
+                Run mem write u64 with (pmm st plus 64), ((result of mem read u64 with (pmm st plus 64)) plus num pages)
+                Run pqc memzero with cur, need
+                Return cur
+            End if
+            Increase i by 1
+        End while
+        Increase pass by 1
+    End while
+    Return 0
+End definition
+
+Define pmm free page with pmm st as whole number and phys as whole number
+    If phys is below 16777216
+        Return
+    End if
+    Set head to result of mem read u64 with (pmm st plus 80)
+    Run mem write u64 with phys, head
+    Run mem write u64 with (pmm st plus 80), phys
+    Run mem write u64 with (pmm st plus 16), ((result of mem read u64 with (pmm st plus 16)) plus 1)
+    Run mem write u64 with (pmm st plus 72), ((result of mem read u64 with (pmm st plus 72)) plus 1)
+End definition
+
+# Build dynamic 4-level x86-64 Page Tables (PML4 -> PDPT -> N x 2MiB PDs) up to paging_max_gb (up to 512 GiB!)
+# Uses U/S=1 so Ring-3 user-mode ELF64 remains fully compatible while unlocking 64 GiB+ physical RAM.
+Define pmm install dynamic paging with pmm st as whole number returning whole number
+    Set max gb to result of mem read u64 with (pmm st plus 40)
+    If max gb is below 4
+        Set max gb to 4
+    End if
+    If max gb is greater than 512
+        Set max gb to 512
+    End if
+
+    # Allocate PML4 (1 page) + PDPT (1 page) + max_gb PD pages below 4 GiB
+    Set pml4 to result of pmm alloc contiguous with (pmm st, 1)
+    Set pdpt to result of pmm alloc contiguous with (pmm st, 1)
+    Set pd base to result of pmm alloc contiguous with (pmm st, max gb)
+    If pml4 is 0 or pdpt is 0 or pd base is 0
+        Return 0
+    End if
+
+    # PML4[0] -> PDPT (P=1 | RW=1 | U/S=1 = 7)
+    Run mem write u64 with pml4, (result of bor with (pdpt, 3))
+
+    # PDPT[0..max_gb-1] -> each PD maps 512 x 2 MiB huge pages (P=1 | RW=1 | U/S=1 | PS=1 = 135)
+    Set g to 0
+    While g is below max gb
+        Set pd to pd base plus g multiplied by 4096
+        Run mem write u64 with (pdpt plus g multiplied by 8), (result of bor with (pd, 3))
+        Set idx to 0
+        While idx is below 512
+            Set phys to (g multiplied by 512 plus idx) multiplied by 2097152
+            Run mem write u64 with (pd plus idx multiplied by 8), (result of bor with (phys, 131))
+            Increase idx by 1
+        End while
+        Increase g by 1
+    End while
+
+    Run mem write u64 with (pmm st plus 48), pml4
+
+    # Map GOP framebuffer (if above the RAM ceiling) and every PCI memory BAR
+    Set fb b to result of mem read u64 with (pmm st plus 88)
+    Set fb n to result of mem read u64 with (pmm st plus 96)
+    If fb b is not 0 and fb n is not 0
+        Set fb mapped to result of pmm map range with (pmm st, fb b, fb n)
+    End if
+    Set bars to result of pmm map all pci bars with (pmm st)
+    Run mem write u64 with (pmm st plus 104), bars
+
+    Run cpu write cr3 with pml4
+    Run com1 puts with "[FLOW-PMM] MMIO_MAP_OK PCI_MEM_BARS="
+    Run com1 put dec with bars
+    Run com1 puts with " MMIO_2M_PAGES="
+    Run com1 put dec with (result of mem read u64 with (pmm st plus 112))
+    Run com1 puts with " CR3="
+    Run com1 put hex64 with pml4
+    Run com1 putln with ""
+    Return pml4
+End definition
+
+
+# ---------------------------------------------------------------------------
+# v1.2.0 fix: identity-map 64-bit PCIe MMIO BARs (and the GOP framebuffer) that
+# firmware places ABOVE the RAM ceiling (QEMU q35 puts xHCI/NVMe/igb BARs at
+# ~0xC000000000 = 768 GiB; real servers such as the ThinkSystem SE350 also place
+# 64-bit BARs high). Without this the kernel page-faults (CR2 = BAR) on the
+# first MMIO access after switching to the dynamic CR3.
+# Extra state: +88 fb_base, +96 fb_bytes, +104 mmio_bars_mapped, +112 mmio_2m_pages
+# ---------------------------------------------------------------------------
+
+# Identity-map the 2 MiB page containing phys (allocating PML4/PDPT/PD tables from the PMM as needed)
+Define pmm map huge with pmm st as whole number and phys as whole number returning whole number
+    Set pml4 to result of mem read u64 with (pmm st plus 48)
+    If pml4 is 0
+        Return 0
+    End if
+    Set base2m to result of band with (phys, 18446744073707454464)
+    Set i4 to result of band with (result of bshr with (base2m, 39), 511)
+    Set i3 to result of band with (result of bshr with (base2m, 30), 511)
+    Set i2 to result of band with (result of bshr with (base2m, 21), 511)
+    Set e4 to result of mem read u64 with (pml4 plus i4 multiplied by 8)
+    If result of band with (e4, 1) is 0
+        Set npdpt to result of pmm alloc page with (pmm st)
+        If npdpt is 0
+            Return 0
+        End if
+        Run mem write u64 with (pml4 plus i4 multiplied by 8), (result of bor with (npdpt, 3))
+        Set e4 to result of bor with (npdpt, 3)
+    End if
+    Set pdpt to result of band with (e4, 4503599627366400)
+    Set e3 to result of mem read u64 with (pdpt plus i3 multiplied by 8)
+    If result of band with (e3, 1) is 0
+        Set npd to result of pmm alloc page with (pmm st)
+        If npd is 0
+            Return 0
+        End if
+        Run mem write u64 with (pdpt plus i3 multiplied by 8), (result of bor with (npd, 3))
+        Set e3 to result of bor with (npd, 3)
+    End if
+    # Already a 1 GiB page -> covered
+    If result of band with (e3, 128) is not 0
+        Return 1
+    End if
+    Set pd to result of band with (e3, 4503599627366400)
+    Set e2 to result of mem read u64 with (pd plus i2 multiplied by 8)
+    If result of band with (e2, 1) is 1
+        Return 1
+    End if
+    # P=1 | RW=1 | PS=1 | PCD=1 | PWT=1 (uncached MMIO), supervisor
+    Run mem write u64 with (pd plus i2 multiplied by 8), (result of bor with (base2m, 155))
+    Run mem write u64 with (pmm st plus 112), ((result of mem read u64 with (pmm st plus 112)) plus 1)
+    Return 1
+End definition
+
+Define pmm map range with pmm st as whole number and base as whole number and len as whole number returning whole number
+    If base is 0 or len is 0
+        Return 0
+    End if
+    Set cur addr to result of band with (base, 18446744073707454464)
+    Set limit addr to base plus len
+    Set n to 0
+    While cur addr is below limit addr
+        If result of pmm map huge with (pmm st, cur addr) is 1
+            Increase n by 1
+        End if
+        Increase cur addr by 2097152
+    End while
+    Return n
+End definition
+
+# Probe a PCI memory BAR size (write all-ones, read back, restore) and identity-map it.
+# is64 = 1 for 64-bit BARs. Returns 1 if a BAR was mapped.
+Define pmm map pci bar with pmm st as whole number and bus as whole number and dev as whole number and fn as whole number and off as whole number and wide as whole number returning whole number
+    Set lo to result of pci read32 with (bus, dev, fn, off)
+    If result of band with (lo, 1) is 1
+        Return 0
+    End if
+    Set hi to 0
+    If wide is 1
+        Set hi to result of pci read32 with (bus, dev, fn, (off plus 4))
+    End if
+    Set base to result of bor with (result of band with (lo, 4294967280), result of bshl with (hi, 32))
+    Run pci write32 with bus, dev, fn, off, 4294967295
+    Set slo to result of pci read32 with (bus, dev, fn, off)
+    Set shi to 4294967295
+    If wide is 1
+        Run pci write32 with bus, dev, fn, (off plus 4), 4294967295
+        Set shi to result of pci read32 with (bus, dev, fn, (off plus 4))
+        Run pci write32 with bus, dev, fn, (off plus 4), hi
+    End if
+    Run pci write32 with bus, dev, fn, off, lo
+    If base is 0
+        Return 0
+    End if
+    Set sz to 0
+    If wide is 1
+        Set mask to result of bor with (result of band with (slo, 4294967280), result of bshl with (shi, 32))
+        If mask is not 0
+            Set sz to (result of bxor with (mask, 18446744073709551615)) plus 1
+        End if
+    Otherwise
+        Set mask to result of band with (slo, 4294967280)
+        If mask is not 0
+            Set sz to (result of bxor with (mask, 4294967295)) plus 1
+        End if
+    End if
+    If sz is below 4096
+        Set sz to 4096
+    End if
+    # Guard against absurd sizes (> 16 GiB)
+    If sz is greater than 17179869184
+        Return 0
+    End if
+    Set mapped to result of pmm map range with (pmm st, base, sz)
+    If base is at least 4294967296
+        Run com1 puts with "[FLOW-PMM] MMIO_BAR64_MAPPED BUS="
+        Run com1 put dec with bus
+        Run com1 puts with " DEV="
+        Run com1 put dec with dev
+        Run com1 puts with " FN="
+        Run com1 put dec with fn
+        Run com1 puts with " BASE="
+        Run com1 put hex64 with base
+        Run com1 puts with " SIZE="
+        Run com1 put dec with sz
+        Run com1 putln with ""
+    End if
+    If mapped is greater than 0
+        Return 1
+    End if
+    Return 0
+End definition
+
+Define pmm map all pci bars with pmm st as whole number returning whole number
+    Set cnt to 0
+    Set bus to 0
+    While bus is below 256
+        Set dev to 0
+        While dev is below 32
+            Set fn to 0
+            While fn is below 8
+                Set id to result of pci read32 with (bus, dev, fn, 0)
+                If id is not 4294967295 and id is not 0
+                    Set hdr to result of band with (result of bshr with (result of pci read32 with (bus, dev, fn, 12), 16), 127)
+                    Set nbars to 6
+                    If hdr is 1
+                        Set nbars to 2
+                    Otherwise if hdr is 2
+                        Set nbars to 2
+                    End if
+                    Set bi to 0
+                    While bi is below nbars
+                        Set off to 16 plus bi multiplied by 4
+                        Set bv to result of pci read32 with (bus, dev, fn, off)
+                        If result of band with (bv, 1) is 0
+                            Set wide to 0
+                            If result of band with (bv, 6) is 4
+                                Set wide to 1
+                            End if
+                            If result of pmm map pci bar with (pmm st, bus, dev, fn, off, wide) is 1
+                                Increase cnt by 1
+                            End if
+                            If wide is 1
+                                Increase bi by 1
+                            End if
+                        End if
+                        Increase bi by 1
+                    End while
+                End if
+                Increase fn by 1
+            End while
+            Increase dev by 1
+        End while
+        Increase bus by 1
+    End while
+    Return cnt
+End definition
+
+Define pmm init with pmm st as whole number and boot info as whole number returning whole number
+    Run pqc memzero with pmm st, 8192
+    # Record GOP framebuffer range for MMIO mapping
+    Set fb base to result of mem read u64 with (boot info plus 16)
+    Set fb h px to result of mem read u64 with (boot info plus 32)
+    Set fb pitch to result of mem read u64 with (boot info plus 40)
+    Run mem write u64 with (pmm st plus 88), fb base
+    Run mem write u64 with (pmm st plus 96), (fb pitch multiplied by fb h px multiplied by 4)
+    Set ram mb to result of mem read u64 with (boot info plus 48)
+    Set reg cnt to result of mem read u64 with (boot info plus 168)
+    Set max pa to result of mem read u64 with (boot info plus 184)
+    If reg cnt is greater than 48
+        Set reg cnt to 48
+    End if
+
+    # Reserve physical RAM below 16 MiB (0x1000000) to protect low real-mode trampoline (0x8000) & KERNEL.ELF (0x200000..~0xB00000)
+    Set out cnt to 0
+    Set tot pages to 0
+    Set i to 0
+    While i is below reg cnt
+        Set src to boot info plus 192 plus i multiplied by 16
+        Set pa to result of mem read u64 with (src plus 0)
+        Set npg to result of mem read u64 with (src plus 8)
+        Set pend to pa plus npg multiplied by 4096
+        If pend is greater than 16777216
+            Set cbase to pa
+            If cbase is below 16777216
+                Set cbase to 16777216
+            End if
+            # Align cbase up to 4 KiB
+            Set rem to result of band with (cbase, 4095)
+            If rem is not 0
+                Set cbase to cbase plus (4096 minus rem)
+            End if
+            If cbase plus 4096 is at most pend
+                Set cpages to result of bshr with ((pend minus cbase), 12)
+                Set dst to pmm st plus 128 plus out cnt multiplied by 24
+                Run mem write u64 with (dst plus 0), cbase
+                Run mem write u64 with (dst plus 8), cbase
+                Run mem write u64 with (dst plus 16), (cbase plus cpages multiplied by 4096)
+                Increase out cnt by 1
+                Increase tot pages by cpages
+            End if
+        End if
+        Increase i by 1
+    End while
+
+    # Compute dynamic 4-level paging ceiling in GiB (min 4 GiB for LAPIC/PCI MMIO, scales up to 512 GiB for 64 GiB+ ECC servers)
+    Set max gb to result of bshr with ((max pa plus 1073741823), 30)
+    If max gb is below 4
+        Set max gb to 4
+    End if
+    If max gb is greater than 512
+        Set max gb to 512
+    End if
+
+    Run mem write u64 with (pmm st plus 0), 1
+    Run mem write u64 with (pmm st plus 8), ram mb
+    Run mem write u64 with (pmm st plus 16), tot pages
+    Run mem write u64 with (pmm st plus 24), tot pages
+    Run mem write u64 with (pmm st plus 32), max pa
+    Run mem write u64 with (pmm st plus 40), max gb
+    Run mem write u64 with (pmm st plus 56), out cnt
+
+    # Live PMM self-test: alloc 2 pages -> write/verify 64-bit magic -> free -> reuse -> free
+    Set p1 to result of pmm alloc page with (pmm st)
+    Set p2 to result of pmm alloc page with (pmm st)
+    Set test ok to 0
+    If p1 is not 0 and p2 is not 0 and p1 is not p2
+        Run mem write u64 with p1, 5065502579647335252
+        Run mem write u64 with (p2 plus 4088), 12345678901234567
+        If result of mem read u64 with (p1) is 5065502579647335252 and result of mem read u64 with (p2 plus 4088) is 12345678901234567
+            Set test ok to 1
+        End if
+        Run pmm free page with pmm st, p1
+        Run pmm free page with pmm st, p2
+        Set p3 to result of pmm alloc page with (pmm st)
+        If p3 is p2
+            Run pmm free page with pmm st, p3
+        Otherwise
+            Set test ok to 0
+        End if
+    End if
+
+    If test ok is 1
+        Run com1 puts with "[FLOW-PMM] UEFI_RAM_READY TOTAL_MB="
+        Run com1 put dec with ram mb
+        Run com1 puts with " FREE_PAGES="
+        Run com1 put dec with (result of mem read u64 with (pmm st plus 16))
+        Run com1 puts with " PAGING_MAX_GB="
+        Run com1 put dec with max gb
+        Run com1 putln with ""
+        Return 1
+    End if
+    Return 0
+End definition

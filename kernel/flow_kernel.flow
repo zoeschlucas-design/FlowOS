@@ -713,15 +713,28 @@ Define kernel main with boot info as whole number
     Set r3 base to bss plus 7340032
     Set xhci st to bss plus 7438336
     Set usb net st to bss plus 7503872
+    # v1.2.0 Pixel Bare-Metal Subsystems (exact 32 KiB slot 0x738000..0x73FFFF, 0 overlaps):
+    #   pmm_st  : 0x738000..0x739FFF (8 KiB) - UEFI PMM + >4 GiB 4-level paging
+    #   smp_st  : 0x73A000..0x73BFFF (8 KiB) - ACPI MADT + Local APIC + Multicore SMP
+    #   pnet_st : 0x73C000..0x73DFFF (8 KiB) - Intel I210 (igb) + Intel X722 (i40e) NICs
+    #   pwr_st  : 0x73E000..0x73FFFF (8 KiB) - Xeon D HWP/DTS thermal + C1 HLT idle
+    Set pmm st to bss plus 7569408
+    Set smp st to bss plus 7577600
+    Set pnet st to bss plus 7585792
+    Set pwr st to bss plus 7593984
     Set nvme st to bss plus 7929856
     Set x509 base to bss plus 8060928
     Set fc st to bss plus 8192000
     Set fk st to bss plus 8257536
     Set wpm st to bss plus 8323072
+    Set pmm ok to result of pmm init with (pmm st, boot info)
     Set xhci ok to result of xhci init with (xhci st)
     Set nvme ok to result of nvme init with (nvme st)
-    Set ahci ok to result of ahci probe with (nvme st)
+    Set ahci ok to result of ahci probe with (nvme st, pmm st)
     Set r3 ok to result of ring3 multitask init with (cpu st, r3 base)
+    Set dyn cr3 to result of pmm install dynamic paging with (pmm st)
+    Set smp ok to result of smp init with (smp st, boot info, pmm st)
+    Set pwr ok to result of power thermal init with (pwr st)
     If result of x509 kernel selftest with (x509 base, boot info plus 128, scr) is 1
         Run com1 putln with "[FLOW-X509] CERT_CHAIN_VERIFIED (ASN.1 DER v3 + SLH-DSA-SHAKE-128f Root->Leaf)"
         Run com1 putln with "[FLOW-X509] TAMPER_CERT_REJECTED (1-bit TBS flip rejected)"
@@ -806,6 +819,7 @@ Define kernel main with boot info as whole number
     Set init th to result of fg scan vaultfs with (fg state, dec tmp, scr)
 
     # 6. Initialize Pure-Flow iPhone USB Hotspot (ipheth/CDC-ECM) + DHCPv4
+    Set pnic ok to result of pixel nic init with (pnet st, pmm st, nic ok)
     Set usb net ok to result of usb ipheth init with (usb net st, xhci st, net base)
     Run pqc memzero with oobe st, 512
     Run mem write u64 with (oobe st plus 32), 1
@@ -941,6 +955,16 @@ Define kernel main with boot info as whole number
                                 Set view id to 5
                             Otherwise if my is at least 454 and my is at most 536
                                 Set view id to 3
+                            End if
+                        Otherwise if result of band with (btns, 1) is not 0 and view id is 3 and mx is at least 90 and mx is at most 270 and my is at least 174 and my is below 364
+                            # Settings sidebar rows: 5 tabs at y = 174 + ti*38, height 30
+                            Set sti to result of gfx idiv with ((my minus 174), 38)
+                            If sti is at most 4 and (my minus 174) minus sti multiplied by 38 is below 30
+                                Run mem write u64 with (uist plus 376), sti
+                                Run mem write u64 with (wpm st plus 16), 0
+                                If sti is 4
+                                    Run com1 putln with "[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK"
+                                End if
                             End if
                         Otherwise if result of band with (btns, 1) is not 0 and view id is 6 and mx is at least 132 and mx is at most 220
                             If my is at least 54 and my is at most 236
@@ -1241,6 +1265,14 @@ Define kernel main with boot info as whole number
                     Run mem write u64 with (uist plus 376), 3
                     Run mem write u64 with (wpm st plus 16), 0
                     Set view id to 3
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "open about") is 1 or result of k str eq mem with (cmd buf, cmd len, "ui-system") is 1
+                    Run mem write u64 with (uist plus 152), 0
+                    Run mem write u64 with (uist plus 216), 0
+                    Run mem write u64 with (uist plus 376), 4
+                    Run mem write u64 with (wpm st plus 16), 0
+                    Set view id to 3
+                    Run term push line with term base, "Switched view -> Settings: System & About"
+                    Run com1 putln with "[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK"
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "wallpaper-picker") is 1
                     Run mem write u64 with (uist plus 88), 0
                     Run mem write u64 with (uist plus 96), 0
@@ -1402,7 +1434,7 @@ Define kernel main with boot info as whole number
             End if
             Set pend mark to 0
         End if
-        Run cpu pause
+        Run power idle hlt with pwr st
     End while
 End definition
 

@@ -1,0 +1,96 @@
+# Pure-Flow Xeon D Thermal & Power Efficiency Driver (HLT Idle + CPUID 0x06 DTS/HWP)
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+#
+# State at pwr_st (bss + 0x73E000 = 7593984, 8 KiB):
+#   +0   : pwr_ready (1)
+#   +8   : dts_supported (CPUID.06H:EAX[0])
+#   +16  : hwp_supported (CPUID.06H:EAX[7] — Intel Xeon D-2143IT HWP)
+#   +24  : tcc_target_c (e.g. 95-100 C from IA32_TEMPERATURE_TARGET MSR 0x1A2)
+#   +32  : cpu_temp_c (live die temp in Celsius when DTS supported, 0 if emulated)
+#   +40  : hlt_idle_count (total C1 HLT idle cycles entered)
+#   +48  : max_cpuid_leaf
+#   +256 : rdmsr64(ecx) machine-code thunk (12 B)
+
+Define power emit rdmsr thunk with dst as whole number
+    # mov ecx, edi (89 F9); rdmsr (0F 32); shl rdx, 32 (48 C1 E2 20); or rax, rdx (48 09 D0); ret (C3)
+    Set p to 0
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 249)
+    Set p to result of r3 emit u8 with (dst, p, 15)
+    Set p to result of r3 emit u8 with (dst, p, 50)
+    Set p to result of r3 emit u8 with (dst, p, 72)
+    Set p to result of r3 emit u8 with (dst, p, 193)
+    Set p to result of r3 emit u8 with (dst, p, 226)
+    Set p to result of r3 emit u8 with (dst, p, 32)
+    Set p to result of r3 emit u8 with (dst, p, 72)
+    Set p to result of r3 emit u8 with (dst, p, 9)
+    Set p to result of r3 emit u8 with (dst, p, 208)
+    Set p to result of r3 emit u8 with (dst, p, 195)
+End definition
+
+# Real CPU C1 HLT idle cycle (unmasks PIT IRQ0 only, executes STI+HLT+CLI, re-masks PIC)
+Define power idle hlt with pwr st as whole number
+    Run port outb with 33, 254
+    Run cpu sti
+    Run cpu hlt
+    Run cpu cli
+    Run port outb with 33, 255
+    Run mem write u64 with (pwr st plus 40), ((result of mem read u64 with (pwr st plus 40)) plus 1)
+End definition
+
+Define power thermal init with pwr st as whole number returning whole number
+    Run pqc memzero with pwr st, 1024
+    Run power emit rdmsr thunk with (pwr st plus 256)
+
+    Set max leaf to result of cpu cpuid eax with (0)
+    Set v ebx to result of cpu cpuid ebx with (0)
+    Run mem write u64 with (pwr st plus 48), max leaf
+
+    Set dts to 0
+    Set hwp to 0
+    Set tcc to 0
+    Set temp c to 0
+    If max leaf is at least 6
+        Set eax6 to result of cpu cpuid eax with (6)
+        Set dts to result of band with (eax6, 1)
+        Set hwp to result of band with (result of bshr with (eax6, 7), 1)
+    End if
+
+    # Only read Intel thermal MSRs if GenuineIntel (ebx == 0x756e6547 = 1970169159) AND DTS == 1
+    If dts is 1 and v ebx is 1970169159
+        Set thk to pwr st plus 256
+        Set therm to result of call ptr1 with (thk, 412)
+        # Check Reading Valid bit 31 (2147483648)
+        If result of band with (therm, 2147483648) is not 0
+            Set readout to result of band with (result of bshr with (therm, 16), 127)
+            Set tmsr to result of call ptr1 with (thk, 418)
+            Set tcc to result of band with (result of bshr with (tmsr, 16), 255)
+            If tcc is below 60 or tcc is greater than 125
+                Set tcc to 100
+            End if
+            If tcc is greater than readout
+                Set temp c to tcc minus readout
+            End if
+        End if
+    End if
+
+    Run mem write u64 with (pwr st plus 0), 1
+    Run mem write u64 with (pwr st plus 8), dts
+    Run mem write u64 with (pwr st plus 16), hwp
+    Run mem write u64 with (pwr st plus 24), tcc
+    Run mem write u64 with (pwr st plus 32), temp c
+
+    # Verify real CPU HLT idle wakeup on PIT 100 Hz IRQ0
+    Run power idle hlt with pwr st
+
+    Run com1 puts with "[FLOW-POWER] HLT_IDLE_OK HWP_PROBED=1 DTS="
+    Run com1 put dec with dts
+    Run com1 puts with " HWP="
+    Run com1 put dec with hwp
+    If temp c is greater than 0
+        Run com1 puts with " TEMP_C="
+        Run com1 put dec with temp c
+    End if
+    Run com1 putln with ""
+    Return 1
+End definition

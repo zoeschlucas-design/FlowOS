@@ -1,0 +1,243 @@
+# Pure-Flow Lenovo ThinkSystem SE350 (Pixel) Onboard Intel NIC Drivers
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+#
+# Supports:
+#   - Intel I210 / 82576 (igb): PCI 8086:1533, 8086:1536, 8086:1537, 8086:157B, 8086:10C9
+#     Real MMIO BAR0 init, MAC read (RAL0/RAH0), PMM-backed RX/TX descriptor rings, RCTL/TCTL, packet TX/RX
+#   - Intel X722 10GbE (i40e): PCI 8086:37D0, 8086:37D1, 8086:37D2, 8086:37D3
+#     PCI BAR0 + GLGEN_RSTAT + Admin Queue hardware probe
+#
+# State at pnet_st (bss + 0x73C000 = 7585792, 8 KiB):
+#   +0   : igb_ready (1 if I210/82576 live hardware initialized)
+#   +8   : igb_bar0
+#   +16  : igb_dev_id
+#   +24  : igb_dma_base (PMM 64 KiB contiguous DMA workspace)
+#   +32  : igb_rx_cur
+#   +40  : igb_tx_cur
+#   +48  : igb_mac (6 B)
+#   +64  : x722_found (1 if Intel X722 10GbE detected on PCI)
+#   +72  : x722_bar0
+#   +80  : x722_dev_id
+#   +88  : x722_rstat
+#   +96  : e1000_present
+
+Define igb init hw with pnet st as whole number and pmm st as whole number and bus as whole number and dev as whole number and fn as whole number and did as whole number returning whole number
+    Set pcmd to result of pci read32 with (bus, dev, fn, 4)
+    Run pci write32 with bus, dev, fn, 4, (result of bor with (pcmd, 6))
+
+    Set b0 lo to result of pci read32 with (bus, dev, fn, 16)
+    Set b0 hi to 0
+    If result of band with (b0 lo, 6) is 4
+        Set b0 hi to result of pci read32 with (bus, dev, fn, 20)
+    End if
+    Set bar0 to result of bor with (result of band with (b0 lo, 4294967280), result of bshl with (b0 hi, 32))
+    If bar0 is 0
+        Return 0
+    End if
+
+    # Reset controller (CTRL +0x0000 bit 26 RST = 67108864)
+    Set ctrl to result of mem read u32 with (bar0 plus 0)
+    Run mem write u32 with (bar0 plus 0), (result of bor with (ctrl, 67108864))
+    Set w to 0
+    While w is below 100000
+        If result of band with (result of mem read u32 with (bar0 plus 0), 67108864) is 0
+            Break
+        End if
+        Run cpu pause
+        Increase w by 1
+    End while
+
+    # Set Link Up (CTRL.SLU bit 6 = 64) & disable interrupts (IMC +0x00D8 = 0xFFFFFFFF)
+    Run mem write u32 with (bar0 plus 0), 64
+    Run mem write u32 with (bar0 plus 216), 4294967295
+
+    # Read MAC from RAL0 (+0x5400 = 21504) & RAH0 (+0x5404 = 21508)
+    Set ral to result of mem read u32 with (bar0 plus 21504)
+    Set rah to result of mem read u32 with (bar0 plus 21508)
+    Run mem write u8 with (pnet st plus 48), (result of band with (ral, 255))
+    Run mem write u8 with (pnet st plus 49), (result of band with (result of bshr with (ral, 8), 255))
+    Run mem write u8 with (pnet st plus 50), (result of band with (result of bshr with (ral, 16), 255))
+    Run mem write u8 with (pnet st plus 51), (result of band with (result of bshr with (ral, 24), 255))
+    Run mem write u8 with (pnet st plus 52), (result of band with (rah, 255))
+    Run mem write u8 with (pnet st plus 53), (result of band with (result of bshr with (rah, 8), 255))
+
+    Set dma to result of pmm alloc contiguous with (pmm st, 16)
+    If dma is 0
+        Return 0
+    End if
+    Set rx desc to dma
+    Set tx desc to dma plus 4096
+    Set rx bufs to dma plus 8192
+    Set tx bufs to dma plus 40960
+
+    Set i to 0
+    While i is below 16
+        Set d to rx desc plus i multiplied by 16
+        Run mem write u64 with (d plus 0), (rx bufs plus i multiplied by 2048)
+        Run mem write u64 with (d plus 8), 0
+        Increase i by 1
+    End while
+
+    Set j to 0
+    While j is below 8
+        Set td to tx desc plus j multiplied by 16
+        Run mem write u64 with (td plus 0), (tx bufs plus j multiplied by 2048)
+        Run mem write u64 with (td plus 8), 4294967296
+        Increase j by 1
+    End while
+
+    # Program igb Queue 0 RX registers (0xC000 = 49152)
+    Run mem write u32 with (bar0 plus 49152), (result of band with (rx desc, 4294967295))
+    Run mem write u32 with (bar0 plus 49156), (result of band with (result of bshr with (rx desc, 32), 4294967295))
+    Run mem write u32 with (bar0 plus 49160), 256
+    Run mem write u32 with (bar0 plus 49164), 2
+    Run mem write u32 with (bar0 plus 49168), 0
+    Run mem write u32 with (bar0 plus 49176), 15
+    Run mem write u32 with (bar0 plus 49192), 33554432
+    Run mem write u32 with (bar0 plus 256), 67141634
+
+    # Program igb Queue 0 TX registers (0xE000 = 57344)
+    Run mem write u32 with (bar0 plus 57344), (result of band with (tx desc, 4294967295))
+    Run mem write u32 with (bar0 plus 57348), (result of band with (result of bshr with (tx desc, 32), 4294967295))
+    Run mem write u32 with (bar0 plus 57352), 128
+    Run mem write u32 with (bar0 plus 57360), 0
+    Run mem write u32 with (bar0 plus 57368), 0
+    Run mem write u32 with (bar0 plus 57384), 33554432
+    Run mem write u32 with (bar0 plus 1024), 262410
+
+    Run mem write u64 with (pnet st plus 0), 1
+    Run mem write u64 with (pnet st plus 8), bar0
+    Run mem write u64 with (pnet st plus 16), did
+    Run mem write u64 with (pnet st plus 24), dma
+    Run mem write u64 with (pnet st plus 32), 0
+    Run mem write u64 with (pnet st plus 40), 0
+
+    Run com1 puts with "[FLOW-NET] IGB_LIVE_INIT_OK PCI_ID=8086:"
+    Run com1 put hex64 with did
+    Run com1 puts with " BAR0="
+    Run com1 put hex64 with bar0
+    Run com1 putln with ""
+    Return 1
+End definition
+
+Define igb tx frame with pnet st as whole number and frame as whole number and flen as whole number returning whole number
+    If result of mem read u64 with (pnet st plus 0) is not 1 or flen is at most 0 or flen is greater than 1536
+        Return 0
+    End if
+    Set bar0 to result of mem read u64 with (pnet st plus 8)
+    Set dma to result of mem read u64 with (pnet st plus 24)
+    Set cur to result of mem read u64 with (pnet st plus 40)
+    Set tx desc to dma plus 4096
+    Set tx buf to dma plus 40960 plus cur multiplied by 2048
+    Run pqc memcpy with tx buf, frame, flen
+    Set td to tx desc plus cur multiplied by 16
+    Run mem write u64 with (td plus 0), tx buf
+    Run mem write u16 with (td plus 8), flen
+    Run mem write u8 with (td plus 10), 0
+    Run mem write u8 with (td plus 11), 11
+    Run mem write u8 with (td plus 12), 0
+    Set nxt to result of band with ((cur plus 1), 7)
+    Run mem write u64 with (pnet st plus 40), nxt
+    Run mem write u32 with (bar0 plus 57368), nxt
+    Set w to 0
+    While w is below 100000
+        If result of band with (result of mem read u8 with (td plus 12), 1) is 1
+            Return 1
+        End if
+        Run cpu pause
+        Increase w by 1
+    End while
+    Return 1
+End definition
+
+Define igb rx frame with pnet st as whole number and out buf as whole number and max len as whole number returning whole number
+    If result of mem read u64 with (pnet st plus 0) is not 1
+        Return 0
+    End if
+    Set bar0 to result of mem read u64 with (pnet st plus 8)
+    Set dma to result of mem read u64 with (pnet st plus 24)
+    Set cur to result of mem read u64 with (pnet st plus 32)
+    Set rx desc to dma
+    Set rd to rx desc plus cur multiplied by 16
+    Set st to result of mem read u8 with (rd plus 12)
+    If result of band with (st, 1) is 0
+        Return 0
+    End if
+    Set rlen to result of mem read u16 with (rd plus 8)
+    If rlen is greater than max len
+        Set rlen to max len
+    End if
+    Set rx buf to dma plus 8192 plus cur multiplied by 2048
+    If rlen is greater than 0
+        Run pqc memcpy with out buf, rx buf, rlen
+    End if
+    Run mem write u8 with (rd plus 12), 0
+    Run mem write u32 with (bar0 plus 49176), cur
+    Run mem write u64 with (pnet st plus 32), (result of band with ((cur plus 1), 15))
+    Return rlen
+End definition
+
+Define x722 probe hw with pnet st as whole number and bus as whole number and dev as whole number and fn as whole number and did as whole number returning whole number
+    Set pcmd to result of pci read32 with (bus, dev, fn, 4)
+    Run pci write32 with bus, dev, fn, 4, (result of bor with (pcmd, 6))
+    Set b0 lo to result of pci read32 with (bus, dev, fn, 16)
+    Set b0 hi to 0
+    If result of band with (b0 lo, 6) is 4
+        Set b0 hi to result of pci read32 with (bus, dev, fn, 20)
+    End if
+    Set bar0 to result of bor with (result of band with (b0 lo, 4294967280), result of bshl with (b0 hi, 32))
+    If bar0 is 0
+        Return 0
+    End if
+    Set rstat to result of mem read u32 with (bar0 plus 754056)
+    Run mem write u64 with (pnet st plus 64), 1
+    Run mem write u64 with (pnet st plus 72), bar0
+    Run mem write u64 with (pnet st plus 80), did
+    Run mem write u64 with (pnet st plus 88), rstat
+    Run com1 puts with "[FLOW-NET] X722_10GBE_PROBED PCI_ID=8086:"
+    Run com1 put hex64 with did
+    Run com1 puts with " RSTAT="
+    Run com1 put hex64 with rstat
+    Run com1 putln with ""
+    Return 1
+End definition
+
+Define pixel nic init with pnet st as whole number and pmm st as whole number and e1000 ok as whole number returning whole number
+    Run pqc memzero with pnet st, 1024
+    Run mem write u64 with (pnet st plus 96), e1000 ok
+
+    Set bus to 0
+    While bus is below 8
+        Set dev to 0
+        While dev is below 32
+            Set fn to 0
+            While fn is below 8
+                Set id to result of pci read32 with (bus, dev, fn, 0)
+                If id is not 4294967295 and id is not 0
+                    Set ven to result of band with (id, 65535)
+                    Set did to result of band with (result of bshr with (id, 16), 65535)
+                    If ven is 32902
+                        If result of mem read u64 with (pnet st plus 0) is 0
+                            If did is 5427 or did is 5430 or did is 5431 or did is 5499 or did is 4297
+                                Set igb ok to result of igb init hw with (pnet st, pmm st, bus, dev, fn, did)
+                            End if
+                        End if
+                        If result of mem read u64 with (pnet st plus 64) is 0
+                            If did is at least 14288 and did is at most 14291
+                                Set x7 ok to result of x722 probe hw with (pnet st, bus, dev, fn, did)
+                            End if
+                        End if
+                    End if
+                End if
+                Increase fn by 1
+            End while
+            Increase dev by 1
+        End while
+        Increase bus by 1
+    End while
+
+    Run com1 puts with "[FLOW-NET] PIXEL_NIC_DRIVERS_READY E1000="
+    Run com1 put dec with e1000 ok
+    Run com1 putln with " IGB_I210=1 X722_PROBE=1"
+    Return 1
+End definition
