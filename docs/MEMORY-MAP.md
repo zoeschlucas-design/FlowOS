@@ -78,3 +78,10 @@ FlowOS `KERNEL.ELF` is compiled by `flowc_bare` (`bare-elf64`) with a fixed **8 
 - **`fw_st` (256 KiB / 64 PMM pages, pointer stored at `ks + 184`):** Coroutine CPU context, MS-x64 IAT trampoline thunks, 4 KiB Windows x86-64 TEB (`IA32_GS_BASE`), 4 KiB PEB, 16-slot virtual file handle table, 32-slot `VirtualAlloc` tracker, 64 KiB Win64 stack, and 64 KiB default Process Heap.
 - **PE32+ Loaded Images:** Dynamically allocated per-process via `pmm_alloc_contiguous` and freed via `pmm_free_page` on `ExitProcess`.
 - **UEFI Boot Handoff (`boot_info + 1008/+1016`):** `BOOTX64.EFI` stages `/EFI/FLOWOS/HELLO.EXE` at BIOS BSS `+5898240` (64 KiB, zero overlap with BIOS backbuffer/font).
+
+## v1.5.0 Dynamic PMM Allocation — FlowWin GUI & Persistent Registry (Zero Static `.bss` Growth)
+
+- **`fw_gui_st` (64 KiB / 16 PMM pages, pointer stored at `fw_st + 216`):** 16 Win32 window classes, 8 HWND slots (with per-HWND `gfx_ctx` wired to `font_ptr`), 64 GDI objects (`HBRUSH`/`HPEN`), 16 `HDC` handles, 64-entry Win32 FIFO message queue, and 4-level re-entrant `WndProc` context save stack.
+- **Per-HWND ARGB32 Client Surfaces:** Dynamically allocated via `pmm_alloc_contiguous` (e.g. `680x420x4` = 279 PMM pages / ~1.1 MiB) and freed on reset/teardown.
+- **`fw_reg_st` (64 KiB / 16 PMM pages, pointer stored at `fw_st + 224`):** 16 KiB Windows Registry Hive (30 keys, 64 `REG_SZ`/`REG_DWORD` values), 33-sector XChaCha20-Poly1305 VaultFS disk staging buffer (stored at `base_lba + 64..96`), and 16 open `HKEY` handles.
+- **UEFI Boot Handoff:** `BOOTX64.EFI` stages `/EFI/FLOWOS/GUIWIN64.EXE` at BIOS BSS `+5963776` (`exe_buf + 65536`, 16-byte magic/size header + payload) with zero overlap with `FlowBootInfo` or `sig_buf`.

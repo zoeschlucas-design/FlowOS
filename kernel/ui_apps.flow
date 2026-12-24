@@ -160,7 +160,7 @@ Define ui render settings app with ctx as whole number and ks as whole number an
     Set muted to result of ui theme val with (tmode, 4)
     Set white to result of gfx rgb with (28, 28, 30)
 
-    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "System Settings", "FlowOS v1.4.0", active
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "System Settings", "FlowOS v1.5.0", active
 
     # Left Settings Sidebar
     Set sbx to wx plus 10
@@ -352,7 +352,7 @@ Define ui render settings app with ctx as whole number and ks as whole number an
         Set cardbg to result of gfx rgb with (244, 246, 252)
 
         Run gfx draw heading with ctx, px, py, "System & Bare-Metal Hardware", txt
-        Run gfx draw str with ctx, px, (py plus 36), "FlowOS v1.4.0  |  FlowWin Core PE32+ & Pixel Bare-Metal", muted
+        Run gfx draw str with ctx, px, (py plus 36), "FlowOS v1.5.0  |  FlowWin GUI (Win32/GDI/Reg) & Pixel Bare-Metal", muted
 
         Run gfx fill rrect alpha with ctx, px, (py plus 66), (pw minus 16), 96, cardbg, 230
         Run gfx draw str with ctx, (px plus 16), (py plus 78), "PROCESSOR & MULTICORE SMP (ACPI MADT + LOCAL APIC)", muted
@@ -384,7 +384,7 @@ Define ui render settings app with ctx as whole number and ks as whole number an
         End if
         Run gfx draw str with ctx, (px plus 16), (py plus 344), "NICs: Intel e1000 | Intel I210 (igb) | Intel X722 (i40e) | iPhone ipheth", txt
         Run gfx draw str with ctx, (px plus 16), (py plus 368), "GPU: UEFI GOP Framebuffer (XClarity VGA)  |  Zero C / Zero Rust", muted
-        Run gfx draw str with ctx, (px plus 16), (py plus 392), "FlowWin PE32+ (Win64): ACTIVE  |  43 APIs (kernel32/ntdll/msvcrt)", green
+        Run gfx draw str with ctx, (px plus 16), (py plus 392), "FlowWin GUI (Win32/GDI/Reg): ACTIVE  |  84 APIs (7 DLLs)", green
     End if
 
     # If Wallpaper Upload File-Picker Modal is open in Tab 0, draw it cleanly on top!

@@ -584,6 +584,8 @@ Define ui render desktop with ctx as whole number and ks as whole number
         Set app nm to "Install FlowOS"
     Otherwise if view id is 11
         Set app nm to "Terminal"
+    Otherwise if view id is 12
+        Set app nm to "FlowWin GUI"
     End if
     Run ui draw macos menubar with ctx, ks, app nm, oobe st
 
@@ -608,6 +610,8 @@ Define ui render desktop with ctx as whole number and ks as whole number
         Run ui render installer app with ctx, ks, 72, 46, 880, 618, 1
     Otherwise if view id is 11
         Run ui render terminal app with ctx, ks, 54, 46, 916, 618, 1
+    Otherwise if view id is 12
+        Run ui render flowwin gui with ctx, ks
     Otherwise
         Run ui render multiwin workspace with ctx, ks
     End if
@@ -921,6 +925,7 @@ Define kernel main with boot info as whole number
     Run mem write u64 with (ks plus 168), nvme st
     Run mem write u64 with (ks plus 176), inst st
     Set fw st to result of fw init with (pmm st, boot info, term base, vfs base)
+    Run fw gui reg attach with fw st, nvme st, dkey, scr, font ptr
     Run mem write u64 with (ks plus 184), fw st
     Run ui render desktop with gfx ctx, ks
     Run com1 putln with "[FLOW-KERNEL] DESKTOP_RENDERED"
@@ -1309,6 +1314,11 @@ Define kernel main with boot info as whole number
                     Run mem write u64 with (uist plus 216), 0
                     Run fw cmd exec pe with fw st, term base
                     Set view id to 11
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "run-gui-exe") is 1 or result of k str eq mem with (cmd buf, cmd len, "flowwin-gui") is 1
+                    Run mem write u64 with (uist plus 152), 0
+                    Run mem write u64 with (uist plus 216), 0
+                    Run fw cmd exec gui pe with fw st, term base
+                    Set view id to 12
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "win-info") is 1
                     Run mem write u64 with (uist plus 152), 0
                     Run mem write u64 with (uist plus 216), 0

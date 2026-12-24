@@ -357,10 +357,22 @@ Define fw emit all thunks with fw st as whole number
     Set rel0 to xstub minus (rth plus p plus 4)
     Set p to result of r3 emit u32 with (rth, p, (result of band with (rel0, 4294967295)))
 
-    # Thunks 1..48 at fw_st + 2600 + id * 16
+    # WndProc return-sentinel thunk at fw_st + 2584: mov rcx, rax; mov eax, 127 (API_WNDPROC_RET); jmp exit_stub
+    Set wth to fw st plus 2584
+    Set wp to 0
+    Set wp to result of r3 emit u8 with (wth, wp, 72)
+    Set wp to result of r3 emit u8 with (wth, wp, 137)
+    Set wp to result of r3 emit u8 with (wth, wp, 193)
+    Set wp to result of r3 emit u8 with (wth, wp, 184)
+    Set wp to result of r3 emit u32 with (wth, wp, 127)
+    Set wp to result of r3 emit u8 with (wth, wp, 233)
+    Set wrel to xstub minus (wth plus wp plus 4)
+    Set wp to result of r3 emit u32 with (wth, wp, (result of band with (wrel, 4294967295)))
+
+    # Thunks 1..100 at fw_st + 28672 + id * 16
     Set id to 1
-    While id is at most 48
-        Set th to fw st plus 2600 plus id multiplied by 16
+    While id is at most 100
+        Set th to fw st plus 28672 plus id multiplied by 16
         Set tp to 0
         Set tp to result of r3 emit u8 with (th, tp, 184)
         Set tp to result of r3 emit u32 with (th, tp, id)
@@ -384,7 +396,7 @@ Define fw init with pmm st as whole number and boot info as whole number and ter
     Run mem write u64 with (fw st plus 16), boot info
     Run mem write u64 with (fw st plus 24), term base
     Run mem write u64 with (fw st plus 32), vfs base
-    Run mem write u64 with (fw st plus 40), 43
+    Run mem write u64 with (fw st plus 40), 84
     Run mem write u64 with (fw st plus 112), 1004
     Run mem write u64 with (fw st plus 120), 1008
     Run mem write u64 with (fw st plus 128), (fw st plus 131072)
@@ -399,6 +411,14 @@ Define fw init with pmm st as whole number and boot info as whole number and ter
         Set esz to result of mem read u64 with (boot info plus 1016)
         Run mem write u64 with (fw st plus 168), ep
         Run mem write u64 with (fw st plus 176), esz
+        If ep is not 0
+            Set ghdr to ep plus 65536
+            If result of mem read u64 with (ghdr plus 0) is 5068591294879717445
+                Set gsz to result of mem read u64 with (ghdr plus 8)
+                Run mem write u64 with (fw st plus 200), (ghdr plus 16)
+                Run mem write u64 with (fw st plus 208), gsz
+            End if
+        End if
     End if
 
     # Default Win32 command line
@@ -411,8 +431,21 @@ Define fw init with pmm st as whole number and boot info as whole number and ter
     Run fw emit api xstub with (fw st plus 2304), ctx
     Run fw emit all thunks with fw st
 
-    Run com1 putln with "[FLOW-WIN] SUBSYSTEM_READY APIS=43 DLLS=4"
+    Run com1 putln with "[FLOW-WIN] SUBSYSTEM_READY APIS=84 DLLS=7"
     Return fw st
+End definition
+
+# Attach VaultFS storage + Pretendard font_ptr and initialize FlowWin GUI + Registry Hive (0 static .bss!)
+Define fw gui reg attach with fw st as whole number and nvme st as whole number and dkey as whole number and scr as whole number and font ptr as whole number
+    If fw st is 0
+        Return
+    End if
+    Run mem write u64 with (fw st plus 232), nvme st
+    Run mem write u64 with (fw st plus 240), dkey
+    Run mem write u64 with (fw st plus 248), scr
+    Run mem write u64 with (fw st plus 256), font ptr
+    Set gst to result of fw gui init with (fw st)
+    Set rst to result of fw reg init with (fw st)
 End definition
 
 # Parse, map, relocate, resolve IAT, set up TEB/PEB, and execute a real Windows x86-64 PE32+ .exe!
@@ -689,6 +722,28 @@ Define fw cmd exec pe with fw st as whole number and term base as whole number
         Run term push line with term base, "[FlowWin] Process exited cleanly (ExitCode=0)"
     Otherwise
         Run term push line with term base, "[FlowWin] Process exited with non-zero code"
+    End if
+End definition
+
+# Terminal command: run-gui-exe / flowwin-gui
+Define fw cmd exec gui pe with fw st as whole number and term base as whole number
+    If fw st is 0
+        Run term push line with term base, "[FlowWin] Subsystem not initialized"
+        Return
+    End if
+    Set gp to result of mem read u64 with (fw st plus 200)
+    Set gsz to result of mem read u64 with (fw st plus 208)
+    If gp is 0 or gsz is below 512
+        Run term push line with term base, "[FlowWin] gui_win64.exe not found on ESP"
+        Return
+    End if
+    Run fw gui clear state with fw st
+    Run term push line with term base, "[FlowWin GUI] Loading PE32+ gui_win64.exe (Win64 GUI)..."
+    Set ec to result of fw exec pe32 with (fw st, gp, gsz)
+    If ec is 0
+        Run term push line with term base, "[FlowWin GUI] USER32 + GDI32 + ADVAPI32 Registry OK (Exit=0)"
+    Otherwise
+        Run term push line with term base, "[FlowWin GUI] Process exited with non-zero code"
     End if
 End definition
 

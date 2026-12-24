@@ -305,6 +305,17 @@ Define efi main with image handle as whole number and system table as whole numb
     If exe size is below 512
         Set exe size to result of bios read esp file with (root, "/HELLO.EXE", exe buf, 65536, vars plus 256)
     End if
+    Set gui hdr to exe buf plus 65536
+    Run mem write u64 with (gui hdr plus 0), 0
+    Run mem write u64 with (gui hdr plus 8), 0
+    Set gexe size to result of bios read esp file with (root, "/EFI/FLOWOS/GUIWIN64.EXE", (gui hdr plus 16), 65520, vars plus 256)
+    If gexe size is below 512
+        Set gexe size to result of bios read esp file with (root, "/GUIWIN64.EXE", (gui hdr plus 16), 65520, vars plus 256)
+    End if
+    If gexe size is at least 512
+        Run mem write u64 with (gui hdr plus 0), 5068591294879717445
+        Run mem write u64 with (gui hdr plus 8), gexe size
+    End if
     If ksize is at most 64
         Run com1 putln with "[FLOW-BIOS] ERR_READ_KERNEL"
         Return 6

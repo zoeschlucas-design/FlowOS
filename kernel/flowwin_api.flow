@@ -334,10 +334,16 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
     Set m k32 to 0
     Set m ntdll to 0
     Set m crt to 0
+    Set m u32 to 0
+    Set m g32 to 0
+    Set m adv to 0
     If dll ptr is 0
         Set m k32 to 1
         Set m ntdll to 1
         Set m crt to 1
+        Set m u32 to 1
+        Set m g32 to 1
+        Set m adv to 1
     Otherwise
         If result of fw cstr eq icase with (dll ptr, "kernel32.dll") is 1 or result of fw cstr eq icase with (dll ptr, "kernel32") is 1
             Set m k32 to 1
@@ -347,6 +353,15 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
         End if
         If result of fw cstr eq icase with (dll ptr, "msvcrt.dll") is 1 or result of fw cstr eq icase with (dll ptr, "ucrtbase.dll") is 1 or result of fw cstr eq icase with (dll ptr, "msvcrt") is 1 or result of fw cstr eq icase with (dll ptr, "ucrtbase") is 1
             Set m crt to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "user32.dll") is 1 or result of fw cstr eq icase with (dll ptr, "user32") is 1
+            Set m u32 to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "gdi32.dll") is 1 or result of fw cstr eq icase with (dll ptr, "gdi32") is 1
+            Set m g32 to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "advapi32.dll") is 1 or result of fw cstr eq icase with (dll ptr, "advapi32") is 1
+            Set m adv to 1
         End if
     End if
 
@@ -448,14 +463,108 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
         End if
     End if
 
+    If m u32 is 1
+        If result of fw cstr eq with (fn ptr, "RegisterClassExA") is 1
+            Return 44
+        Otherwise if result of fw cstr eq with (fn ptr, "RegisterClassA") is 1
+            Return 45
+        Otherwise if result of fw cstr eq with (fn ptr, "CreateWindowExA") is 1
+            Return 46
+        Otherwise if result of fw cstr eq with (fn ptr, "ShowWindow") is 1
+            Return 47
+        Otherwise if result of fw cstr eq with (fn ptr, "UpdateWindow") is 1
+            Return 48
+        Otherwise if result of fw cstr eq with (fn ptr, "GetMessageA") is 1
+            Return 49
+        Otherwise if result of fw cstr eq with (fn ptr, "PeekMessageA") is 1
+            Return 50
+        Otherwise if result of fw cstr eq with (fn ptr, "TranslateMessage") is 1
+            Return 51
+        Otherwise if result of fw cstr eq with (fn ptr, "DispatchMessageA") is 1
+            Return 52
+        Otherwise if result of fw cstr eq with (fn ptr, "DefWindowProcA") is 1
+            Return 53
+        Otherwise if result of fw cstr eq with (fn ptr, "PostQuitMessage") is 1
+            Return 54
+        Otherwise if result of fw cstr eq with (fn ptr, "PostMessageA") is 1
+            Return 55
+        Otherwise if result of fw cstr eq with (fn ptr, "SendMessageA") is 1
+            Return 56
+        Otherwise if result of fw cstr eq with (fn ptr, "BeginPaint") is 1
+            Return 57
+        Otherwise if result of fw cstr eq with (fn ptr, "EndPaint") is 1
+            Return 58
+        Otherwise if result of fw cstr eq with (fn ptr, "GetClientRect") is 1
+            Return 59
+        Otherwise if result of fw cstr eq with (fn ptr, "InvalidateRect") is 1
+            Return 60
+        Otherwise if result of fw cstr eq with (fn ptr, "SetWindowTextA") is 1
+            Return 61
+        Otherwise if result of fw cstr eq with (fn ptr, "DestroyWindow") is 1
+            Return 62
+        Otherwise if result of fw cstr eq with (fn ptr, "MessageBoxA") is 1
+            Return 63
+        Otherwise if result of fw cstr eq with (fn ptr, "FillRect") is 1
+            Return 64
+        Otherwise if result of fw cstr eq with (fn ptr, "DrawTextA") is 1
+            Return 65
+        End if
+    End if
+
+    If m g32 is 1
+        If result of fw cstr eq with (fn ptr, "CreateSolidBrush") is 1
+            Return 66
+        Otherwise if result of fw cstr eq with (fn ptr, "CreatePen") is 1
+            Return 67
+        Otherwise if result of fw cstr eq with (fn ptr, "GetStockObject") is 1
+            Return 68
+        Otherwise if result of fw cstr eq with (fn ptr, "SelectObject") is 1
+            Return 69
+        Otherwise if result of fw cstr eq with (fn ptr, "DeleteObject") is 1
+            Return 70
+        Otherwise if result of fw cstr eq with (fn ptr, "Rectangle") is 1
+            Return 71
+        Otherwise if result of fw cstr eq with (fn ptr, "MoveToEx") is 1
+            Return 72
+        Otherwise if result of fw cstr eq with (fn ptr, "LineTo") is 1
+            Return 73
+        Otherwise if result of fw cstr eq with (fn ptr, "SetPixel") is 1
+            Return 74
+        Otherwise if result of fw cstr eq with (fn ptr, "SetTextColor") is 1
+            Return 75
+        Otherwise if result of fw cstr eq with (fn ptr, "SetBkMode") is 1
+            Return 76
+        Otherwise if result of fw cstr eq with (fn ptr, "SetBkColor") is 1
+            Return 77
+        Otherwise if result of fw cstr eq with (fn ptr, "TextOutA") is 1
+            Return 78
+        End if
+    End if
+
+    If m adv is 1
+        If result of fw cstr eq with (fn ptr, "RegCreateKeyExA") is 1
+            Return 79
+        Otherwise if result of fw cstr eq with (fn ptr, "RegOpenKeyExA") is 1
+            Return 80
+        Otherwise if result of fw cstr eq with (fn ptr, "RegSetValueExA") is 1
+            Return 81
+        Otherwise if result of fw cstr eq with (fn ptr, "RegQueryValueExA") is 1
+            Return 82
+        Otherwise if result of fw cstr eq with (fn ptr, "RegDeleteValueA") is 1
+            Return 83
+        Otherwise if result of fw cstr eq with (fn ptr, "RegCloseKey") is 1
+            Return 84
+        End if
+    End if
+
     Return 0
 End definition
 
 Define fw api thunk addr with fw st as whole number and api id as whole number returning whole number
-    If api id is at most 0 or api id is greater than 60
+    If api id is at most 0 or api id is greater than 120
         Return 0
     End if
-    Return fw st plus 2600 plus api id multiplied by 16
+    Return fw st plus 28672 plus api id multiplied by 16
 End definition
 
 # Basic printf implementation (%s, %d, %u, %x, %p, %%) reading MS-x64 args from ctx
@@ -882,6 +991,12 @@ Define fw api dispatch with fw st as whole number and ctx as whole number and ap
             Increase mi by 1
         End while
         Set ret to rcx
+
+    Otherwise if api id is at least 44 and api id is at most 78
+        Set ret to result of fw gui dispatch with (fw st, ctx, api id)
+
+    Otherwise if api id is at least 79 and api id is at most 84
+        Set ret to result of fw reg dispatch with (fw st, ctx, api id)
     End if
 
     # Write return value to ctx->win_rax and simulate x86-64 'ret' (pop win_rip from [win_rsp])

@@ -792,7 +792,7 @@ PYEOF
 wait "$QEMU_PID" 2>/dev/null || true
 QEMU_PID=""
 
-for m in     '[FLOW-WIN] SUBSYSTEM_READY APIS=43 DLLS=4'     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS='     '[FLOW-WIN] RELOCS_APPLIED COUNT='     '[FLOW-WIN] IAT_RESOLVED DLL=KERNEL32.dll FUNCS='     '[FLOW-WIN] TEB_PEB_READY GS_BASE='     '[FLOW-WIN-OUT] Hello from real Win64 PE32+ .exe on FlowOS!'     '[FLOW-WIN-OUT] [Win64] TEB/PEB + VirtualAlloc + Tick64 OK!'     '[FLOW-WIN] EXE_EXIT_OK CODE=0'
+for m in     '[FLOW-WIN] SUBSYSTEM_READY APIS=84 DLLS=7'     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS='     '[FLOW-WIN] RELOCS_APPLIED COUNT='     '[FLOW-WIN] IAT_RESOLVED DLL=KERNEL32.dll FUNCS='     '[FLOW-WIN] TEB_PEB_READY GS_BASE='     '[FLOW-WIN-OUT] Hello from real Win64 PE32+ .exe on FlowOS!'     '[FLOW-WIN-OUT] [Win64] TEB/PEB + VirtualAlloc + Tick64 OK!'     '[FLOW-WIN] EXE_EXIT_OK CODE=0'
 do
     grep -Fq "$m" "$SERIAL6" || { echo "FAIL: Suite 6 missing $m"; cat "$SERIAL6"; exit 1; }
 done
@@ -801,5 +801,104 @@ echo "PASS: Suite 6 verified FlowWin Core v1.4.0 real Windows x86-64 PE32+ .exe 
 echo "=== SUITE 6 (FLOWWIN CORE PE32+) SERIAL LOG ==="
 grep -E '\[FLOW-WIN' "$SERIAL6"
 
-echo "ALL 6 PURE-FLOW FLOWOS v1.4.0 VERIFICATION SUITES PASSED!"
+# ==============================================================================
+# SUITE 7: FlowOS v1.5.0 FlowWin GUI (Real Windows x86-64 GUI PE32+ .exe +
+#          user32.dll + gdi32.dll + Persistent Encrypted advapi32.dll Registry)
+# ==============================================================================
+echo "=== [SUITE 7/7] Verifying FlowWin GUI v1.5.0 (Real Win64 GUI .exe + GDI32 + Persistent Registry) ==="
+test -f build/verify/gui_win64.exe || python3 scripts/gen-gui-win64.py build/verify/gui_win64.exe
+FILE_GUI_OUT="$(file build/verify/gui_win64.exe)"
+echo "Host file(1): $FILE_GUI_OUT"
+echo "$FILE_GUI_OUT" | grep -Fq "PE32+ executable" || { echo "FAIL: gui_win64.exe is not PE32+"; exit 1; }
+echo "$FILE_GUI_OUT" | grep -Fq "(GUI)" || { echo "FAIL: gui_win64.exe is not Windows GUI subsystem"; exit 1; }
+echo "$FILE_GUI_OUT" | grep -Fq "x86-64" || { echo "FAIL: gui_win64.exe is not x86-64"; exit 1; }
+echo "$FILE_GUI_OUT" | grep -Fq "MS Windows" || { echo "FAIL: gui_win64.exe is not MS Windows"; exit 1; }
+
+SERIAL7="build/verify/serial-flowwin-gui.log"
+MON_SOCK7="/tmp/flowos-mon7-$.sock"
+VAULT_GUI_DISK="build/verify/vault-gui-test.img"
+rm -f "$SERIAL7" "$MON_SOCK7" "$VAULT_GUI_DISK" build/verify/flow-win-gui.ppm
+dd if=/dev/zero of="$VAULT_GUI_DISK" bs=1M count=4 status=none
+cp "$OVMF_VARS_SRC" build/verify/OVMF_VARS_S7.fd
+
+qemu-system-x86_64     -machine q35 -cpu max -smp 4 -m 512M -display none -no-reboot -vga std     -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE"     -drive if=pflash,format=raw,file=build/verify/OVMF_VARS_S7.fd     -drive format=raw,file=build/flowos.img     -device piix3-ide,id=ide0     -drive file="$VAULT_GUI_DISK",format=raw,if=none,id=vaultdisk     -device ide-hd,drive=vaultdisk,bus=ide0.0     -serial "file:$SERIAL7"     -monitor "unix:$MON_SOCK7,server,nowait" &
+QEMU_PID=$!
+
+python3 - "$MON_SOCK7" "$SERIAL7" <<'PYEOF'
+import os, socket, sys, time
+from PIL import Image
+
+mon_sock, serial_log = sys.argv[1], sys.argv[2]
+for _ in range(100):
+    if os.path.exists(mon_sock):
+        break
+    time.sleep(0.1)
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(mon_sock)
+s.settimeout(2.0)
+try:
+    s.recv(4096)
+except Exception:
+    pass
+
+def send_mon(cmd):
+    s.sendall((cmd + "\n").encode())
+    time.sleep(0.08)
+    try:
+        s.recv(4096)
+    except Exception:
+        pass
+
+keymap = {" ": "spc", "-": "minus", ".": "dot", "/": "slash"}
+def type_cmd(txt):
+    for ch in txt:
+        send_mon(f"sendkey {keymap.get(ch, ch)}")
+    send_mon("sendkey ret")
+
+def wait_marker(marker, timeout_s=90.0):
+    t = time.time()
+    while time.time() - t < timeout_s:
+        if os.path.exists(serial_log):
+            data = open(serial_log, errors="replace").read()
+            if marker in data:
+                return data
+        time.sleep(0.15)
+    cur = open(serial_log, errors="replace").read() if os.path.exists(serial_log) else "(no log)"
+    raise RuntimeError(f"Timed out waiting for {marker}. Log:\n" + cur)
+
+wait_marker("[FLOW-KERNEL] READY_INTERACTIVE", 90.0)
+time.sleep(0.4)
+for _ in range(4):
+    send_mon("sendkey ret")
+    time.sleep(0.25)
+wait_marker("[FLOW-UI] HOME_SCREEN_RENDERED", 20.0)
+time.sleep(0.3)
+
+type_cmd("run-gui-exe")
+wait_marker("[FLOW-WIN-GUI] COMPOSITED_TO_DESKTOP_OK", 35.0)
+time.sleep(0.5)
+send_mon("screendump build/verify/flow-win-gui.ppm")
+time.sleep(0.25)
+if os.path.exists("build/verify/flow-win-gui.ppm"):
+    Image.open("build/verify/flow-win-gui.ppm").save("docs/verification/flow-win-gui.png")
+    print("Saved docs/verification/flow-win-gui.png")
+
+send_mon("quit")
+s.close()
+PYEOF
+
+wait "$QEMU_PID" 2>/dev/null || true
+QEMU_PID=""
+
+for m in     '[FLOW-WIN] SUBSYSTEM_READY APIS=84 DLLS=7'     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS='     '[FLOW-WIN] IAT_RESOLVED DLL=USER32.dll FUNCS='     '[FLOW-WIN] IAT_RESOLVED DLL=GDI32.dll FUNCS='     '[FLOW-WIN] IAT_RESOLVED DLL=ADVAPI32.dll FUNCS='     '[FLOW-WIN-REG] REG_WRITE_OK'     '[FLOW-WIN-REG] REG_READ_OK'     '[FLOW-WIN-REG] HIVE_PERSISTED_OK'     '[FLOW-WIN-GUI] CLASS_REGISTERED'     '[FLOW-WIN-GUI] WINDOW_CREATED HWND='     '[FLOW-WIN-GUI] WNDPROC_WM_CREATE_OK'     '[FLOW-WIN-GUI] WNDPROC_WM_PAINT_OK GDI_OPS='     '[FLOW-WIN-GUI] COMPOSITED_TO_DESKTOP_OK'     '[FLOW-WIN] EXE_EXIT_OK CODE=0'
+do
+    grep -Fq "$m" "$SERIAL7" || { echo "FAIL: Suite 7 missing $m"; cat "$SERIAL7"; exit 1; }
+done
+
+echo "PASS: Suite 7 verified FlowWin GUI v1.5.0 real Windows x86-64 GUI PE32+ .exe + GDI32 + Persistent Registry!"
+echo "=== SUITE 7 (FLOWWIN GUI PE32+) SERIAL LOG ==="
+grep -E '\[FLOW-WIN' "$SERIAL7"
+
+echo "ALL 7 PURE-FLOW FLOWOS v1.5.0 VERIFICATION SUITES PASSED!"
 

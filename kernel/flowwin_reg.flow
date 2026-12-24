@@ -1,0 +1,390 @@
+# ==============================================================================
+# Pure-Flow FlowWin GUI v1.5.0 — advapi32.dll Persistent Windows Registry Hive
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# Zero static .bss growth: 64 KiB (16 PMM pages) allocated dynamically via PMM.
+# Encrypted at rest in VaultFS (base_lba + 64..96) with XChaCha20-Poly1305.
+#
+# fw_reg_st layout (65536 bytes = 16 x 4 KiB PMM pages):
+#   +0..16383     : Persistent 16 KiB Registry Hive payload (32 sectors)
+#     +0          : magic (5928226688619185457 = 0x5245474849564531 "REGHIVE1")
+#     +8          : version (1)
+#     +16         : key_count (0..32)
+#     +24         : val_count (0..64)
+#     +32         : dirty
+#     +40         : persisted_ok
+#     +256..4095  : 30 Key slots x 128 B
+#                   Each: +0 active, +8 root_hkey, +16 path_len, +24 path[104]
+#     +4096..16383: 64 Value slots x 192 B
+#                   Each: +0 active, +8 key_idx, +16 vtype (1=REG_SZ, 4=REG_DWORD),
+#                         +24 data_len, +32 name[48], +80 data[112]
+#   +16384..33279 : 33-sector (16896 B) AEAD disk staging buffer
+#                   Sector 0 (+16384): +0 magic, +8 ver, +16 plen(16384), +24..47 nonce24, +48..63 tag16
+#                   Sectors 1..32 (+16896..33279): ciphertext (16384 B)
+#   +33280..33791 : 16 Open HKEY handle slots x 32 B (handle = 0x2000 + slot)
+#                   Each: +0 active, +8 key_idx
+# ==============================================================================
+
+Define fw reg str eq icase mem with pa as whole number and alen as whole number and pb as whole number and blen as whole number returning whole number
+    If alen is not blen
+        Return 0
+    End if
+    Set i to 0
+    While i is below alen
+        Set ca to result of fw lower with (result of mem read u8 with (pa plus i))
+        Set cb to result of fw lower with (result of mem read u8 with (pb plus i))
+        If ca is not cb
+            Return 0
+        End if
+        Increase i by 1
+    End while
+    Return 1
+End definition
+
+Define fw reg store disk with fw st as whole number returning whole number
+    Set reg st to result of mem read u64 with (fw st plus 224)
+    If reg st is 0
+        Return 0
+    End if
+    Set nvme st to result of mem read u64 with (fw st plus 232)
+    Set dkey to result of mem read u64 with (fw st plus 240)
+    Set scr to result of mem read u64 with (fw st plus 248)
+    If result of vault blk ready with (nvme st) is 0 or dkey is 0 or scr is 0
+        Return 0
+    End if
+    Set base lba to result of vault blk base lba with (nvme st)
+    Set dbuf to reg st plus 16384
+    Run pqc memzero with dbuf, 512
+    Run mem write u64 with (dbuf plus 0), 5928226688619185457
+    Run mem write u64 with (dbuf plus 8), 1
+    Run mem write u64 with (dbuf plus 16), 16384
+    Run mem write u64 with (dbuf plus 24), (result of cpu rdrand64)
+    Run mem write u64 with (dbuf plus 32), (result of cpu rdseed64)
+    Run mem write u64 with (dbuf plus 40), (result of cpu rdtsc)
+    Run aead xchacha20 poly1305 seal with dkey, (dbuf plus 24), dbuf, 24, reg st, 16384, (dbuf plus 512), (dbuf plus 48), scr
+    Set s to 0
+    While s is below 33
+        If result of vault blk write with (nvme st, (base lba plus 64 plus s), (dbuf plus s multiplied by 512)) is 0
+            Return 0
+        End if
+        Increase s by 1
+    End while
+    Run mem write u64 with (reg st plus 32), 0
+    Run mem write u64 with (reg st plus 40), 1
+    Run com1 putln with "[FLOW-WIN-REG] HIVE_PERSISTED_OK SECTORS=33"
+    Return 1
+End definition
+
+Define fw reg read disk with fw st as whole number returning whole number
+    Set reg st to result of mem read u64 with (fw st plus 224)
+    If reg st is 0
+        Return 0
+    End if
+    Set nvme st to result of mem read u64 with (fw st plus 232)
+    Set dkey to result of mem read u64 with (fw st plus 240)
+    Set scr to result of mem read u64 with (fw st plus 248)
+    If result of vault blk ready with (nvme st) is 0 or dkey is 0 or scr is 0
+        Return 0
+    End if
+    Set base lba to result of vault blk base lba with (nvme st)
+    Set dbuf to reg st plus 16384
+    If result of vault blk read with (nvme st, (base lba plus 64), dbuf) is 0
+        Return 0
+    End if
+    If result of mem read u64 with (dbuf plus 0) is not 5928226688619185457
+        Return 0
+    End if
+    If result of mem read u64 with (dbuf plus 8) is not 1 or result of mem read u64 with (dbuf plus 16) is not 16384
+        Return 0
+    End if
+    Set s to 1
+    While s is below 33
+        If result of vault blk read with (nvme st, (base lba plus 64 plus s), (dbuf plus s multiplied by 512)) is 0
+            Return 0
+        End if
+        Increase s by 1
+    End while
+    Set ok to result of aead xchacha20 poly1305 open with (dkey, (dbuf plus 24), dbuf, 24, (dbuf plus 512), 16384, (dbuf plus 48), reg st, scr)
+    If ok is 1
+        Run com1 putln with "[FLOW-WIN-REG] HIVE_LOADED_FROM_VAULTFS_OK"
+    End if
+    Return ok
+End definition
+
+Define fw reg init with fw st as whole number returning whole number
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    Set reg st to result of pmm alloc contiguous with (pmm st, 16)
+    If reg st is 0
+        Return 0
+    End if
+    Run pqc memzero with reg st, 65536
+    Run mem write u64 with (fw st plus 224), reg st
+    If result of fw reg read disk with (fw st) is 0
+        Run mem write u64 with (reg st plus 0), 5928226688619185457
+        Run mem write u64 with (reg st plus 8), 1
+        Run mem write u64 with (reg st plus 16), 0
+        Run mem write u64 with (reg st plus 24), 0
+    End if
+    Return reg st
+End definition
+
+# Find or create key slot (0..29). Returns key_idx or -1.
+Define fw reg lookup key with reg st as whole number and root hkey as whole number and subkey ptr as whole number and create ok as whole number returning whole number
+    Set slen to result of fw cstr len with (subkey ptr)
+    If slen is greater than 100
+        Set slen to 100
+    End if
+    Set rh to result of band with (root hkey, 4294967295)
+    Set free idx to 0 minus 1
+    Set i to 0
+    While i is below 30
+        Set kp to reg st plus 256 plus i multiplied by 128
+        If result of mem read u64 with (kp plus 0) is 1
+            If result of mem read u64 with (kp plus 8) is rh
+                Set klen to result of mem read u64 with (kp plus 16)
+                If result of fw reg str eq icase mem with ((kp plus 24), klen, subkey ptr, slen) is 1
+                    Return i
+                End if
+            End if
+        Otherwise if free idx is below 0
+            Set free idx to i
+        End if
+        Increase i by 1
+    End while
+    If create ok is 0 or free idx is below 0
+        Return 0 minus 1
+    End if
+    Set nkp to reg st plus 256 plus free idx multiplied by 128
+    Run pqc memzero with nkp, 128
+    Run mem write u64 with (nkp plus 0), 1
+    Run mem write u64 with (nkp plus 8), rh
+    Run mem write u64 with (nkp plus 16), slen
+    If slen is greater than 0
+        Run pqc memcpy with (nkp plus 24), subkey ptr, slen
+    End if
+    Run mem write u8 with (nkp plus 24 plus slen), 0
+    Run mem write u64 with (reg st plus 16), ((result of mem read u64 with (reg st plus 16)) plus 1)
+    Return free idx
+End definition
+
+# Allocate open HKEY handle (0x2000 + slot)
+Define fw reg alloc handle with reg st as whole number and key idx as whole number returning whole number
+    Set i to 0
+    While i is below 16
+        Set hp to reg st plus 33280 plus i multiplied by 32
+        If result of mem read u64 with (hp plus 0) is 0
+            Run mem write u64 with (hp plus 0), 1
+            Run mem write u64 with (hp plus 8), key idx
+            Return 8192 plus i
+        End if
+        Increase i by 1
+    End while
+    Return 0
+End definition
+
+Define fw reg resolve handle with reg st as whole number and hkey as whole number returning whole number
+    If hkey is at least 8192 and hkey is below 8208
+        Set hp to reg st plus 33280 plus (hkey minus 8192) multiplied by 32
+        If result of mem read u64 with (hp plus 0) is 1
+            Return result of mem read u64 with (hp plus 8)
+        End if
+    End if
+    Return 0 minus 1
+End definition
+
+# Dispatch advapi32.dll Registry APIs (IDs 79..84)
+Define fw reg dispatch with fw st as whole number and ctx as whole number and api id as whole number returning whole number
+    Set reg st to result of mem read u64 with (fw st plus 224)
+    If reg st is 0
+        Return 5
+    End if
+    Set rcx to result of mem read u64 with (ctx plus 80)
+    Set rdx to result of mem read u64 with (ctx plus 88)
+    Set r8 to result of mem read u64 with (ctx plus 128)
+    Set r9 to result of mem read u64 with (ctx plus 136)
+    Set wrsp to result of mem read u64 with (ctx plus 120)
+    Set arg5 to result of mem read u64 with (wrsp plus 40)
+    Set arg6 to result of mem read u64 with (wrsp plus 48)
+    Set arg8 to result of mem read u64 with (wrsp plus 64)
+    Set arg9 to result of mem read u64 with (wrsp plus 72)
+
+    If api id is 79
+        # RegCreateKeyExA(hKey, lpSubKey, Reserved, lpClass, dwOptions, samDesired, lpSA, phkResult, lpdwDisp)
+        If rdx is 0 or arg8 is 0
+            Return 87
+        End if
+        Set kidx to result of fw reg lookup key with (reg st, rcx, rdx, 1)
+        If kidx is below 0
+            Return 14
+        End if
+        Set nh to result of fw reg alloc handle with (reg st, kidx)
+        If nh is 0
+            Return 14
+        End if
+        Run mem write u64 with arg8, nh
+        If arg9 is not 0
+            Run mem write u32 with arg9, 1
+        End if
+        Return 0
+
+    Otherwise if api id is 80
+        # RegOpenKeyExA(hKey, lpSubKey, ulOptions, samDesired, phkResult)
+        If rdx is 0 or arg5 is 0
+            Return 87
+        End if
+        Set kidx to result of fw reg lookup key with (reg st, rcx, rdx, 0)
+        If kidx is below 0
+            Return 2
+        End if
+        Set nh to result of fw reg alloc handle with (reg st, kidx)
+        If nh is 0
+            Return 14
+        End if
+        Run mem write u64 with arg5, nh
+        Return 0
+
+    Otherwise if api id is 81
+        # RegSetValueExA(hKey, lpValueName, Reserved, dwType, lpData, cbData)
+        Set kidx to result of fw reg resolve handle with (reg st, rcx)
+        If kidx is below 0 or rdx is 0 or arg5 is 0
+            Return 6
+        End if
+        Set nlen to result of fw cstr len with (rdx)
+        If nlen is greater than 44
+            Set nlen to 44
+        End if
+        Set dlen to result of band with (arg6, 4294967295)
+        If dlen is greater than 108
+            Set dlen to 108
+        End if
+        Set vtype to result of band with (r9, 4294967295)
+
+        Set slot to 0 minus 1
+        Set free v to 0 minus 1
+        Set vi to 0
+        While vi is below 64
+            Set vp to reg st plus 4096 plus vi multiplied by 192
+            If result of mem read u64 with (vp plus 0) is 1
+                If result of mem read u64 with (vp plus 8) is kidx
+                    Set clen to result of fw cstr len with (vp plus 32)
+                    If result of fw reg str eq icase mem with ((vp plus 32), clen, rdx, nlen) is 1
+                        Set slot to vi
+                        Break
+                    End if
+                End if
+            Otherwise if free v is below 0
+                Set free v to vi
+            End if
+            Increase vi by 1
+        End while
+        If slot is below 0
+            If free v is below 0
+                Return 14
+            End if
+            Set slot to free v
+            Run mem write u64 with (reg st plus 24), ((result of mem read u64 with (reg st plus 24)) plus 1)
+        End if
+
+        Set svp to reg st plus 4096 plus slot multiplied by 192
+        Run pqc memzero with svp, 192
+        Run mem write u64 with (svp plus 0), 1
+        Run mem write u64 with (svp plus 8), kidx
+        Run mem write u64 with (svp plus 16), vtype
+        Run mem write u64 with (svp plus 24), dlen
+        If nlen is greater than 0
+            Run pqc memcpy with (svp plus 32), rdx, nlen
+        End if
+        Run mem write u8 with (svp plus 32 plus nlen), 0
+        If dlen is greater than 0
+            Run pqc memcpy with (svp plus 80), arg5, dlen
+        End if
+        Run mem write u64 with (reg st plus 32), 1
+        Run com1 puts with "[FLOW-WIN-REG] REG_WRITE_OK NAME="
+        Run fw com1 put cstr with rdx
+        Run com1 puts with " TYPE="
+        Run com1 put dec with vtype
+        Run com1 puts with " BYTES="
+        Run com1 put dec with dlen
+        Run com1 putln with ""
+        Set svok to result of fw reg store disk with (fw st)
+        Return 0
+
+    Otherwise if api id is 82
+        # RegQueryValueExA(hKey, lpValueName, lpReserved, lpType, lpData, lpcbData)
+        Set kidx to result of fw reg resolve handle with (reg st, rcx)
+        If kidx is below 0 or rdx is 0
+            Return 6
+        End if
+        Set nlen to result of fw cstr len with (rdx)
+        If nlen is greater than 44
+            Set nlen to 44
+        End if
+        Set vi to 0
+        While vi is below 64
+            Set vp to reg st plus 4096 plus vi multiplied by 192
+            If result of mem read u64 with (vp plus 0) is 1 and result of mem read u64 with (vp plus 8) is kidx
+                Set clen to result of fw cstr len with (vp plus 32)
+                If result of fw reg str eq icase mem with ((vp plus 32), clen, rdx, nlen) is 1
+                    Set vtype to result of mem read u64 with (vp plus 16)
+                    Set dlen to result of mem read u64 with (vp plus 24)
+                    If r9 is not 0
+                        Run mem write u32 with r9, vtype
+                    End if
+                    If arg5 is not 0
+                        Set maxb to dlen
+                        If arg6 is not 0
+                            Set cap to result of mem read u32 with (arg6)
+                            If cap is below maxb
+                                Set maxb to cap
+                            End if
+                        End if
+                        If maxb is greater than 0
+                            Run pqc memcpy with arg5, (vp plus 80), maxb
+                        End if
+                    End if
+                    If arg6 is not 0
+                        Run mem write u32 with arg6, dlen
+                    End if
+                    Run com1 puts with "[FLOW-WIN-REG] REG_READ_OK NAME="
+                    Run fw com1 put cstr with rdx
+                    Run com1 puts with " BYTES="
+                    Run com1 put dec with dlen
+                    Run com1 putln with ""
+                    Return 0
+                End if
+            End if
+            Increase vi by 1
+        End while
+        Return 2
+
+    Otherwise if api id is 83
+        # RegDeleteValueA(hKey, lpValueName)
+        Set kidx to result of fw reg resolve handle with (reg st, rcx)
+        If kidx is below 0 or rdx is 0
+            Return 6
+        End if
+        Set nlen to result of fw cstr len with (rdx)
+        Set vi to 0
+        While vi is below 64
+            Set vp to reg st plus 4096 plus vi multiplied by 192
+            If result of mem read u64 with (vp plus 0) is 1 and result of mem read u64 with (vp plus 8) is kidx
+                Set clen to result of fw cstr len with (vp plus 32)
+                If result of fw reg str eq icase mem with ((vp plus 32), clen, rdx, nlen) is 1
+                    Run mem write u64 with (vp plus 0), 0
+                    Set svok2 to result of fw reg store disk with (fw st)
+                    Return 0
+                End if
+            End if
+            Increase vi by 1
+        End while
+        Return 2
+
+    Otherwise if api id is 84
+        # RegCloseKey(hKey)
+        If rcx is at least 8192 and rcx is below 8208
+            Set hp to reg st plus 33280 plus (rcx minus 8192) multiplied by 32
+            Run mem write u64 with (hp plus 0), 0
+        End if
+        Return 0
+    End if
+    Return 120
+End definition

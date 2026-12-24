@@ -1,0 +1,988 @@
+# ==============================================================================
+# Pure-Flow FlowWin GUI v1.5.0 — user32.dll + gdi32.dll + Desktop Compositor
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# Zero static .bss growth: 64 KiB control state + per-HWND ARGB32 framebuffers
+# allocated dynamically via UEFI PMM.
+#
+# fw_gui_st layout (65536 bytes = 16 x 4 KiB PMM pages):
+#   +0      : class_count
+#   +8      : hwnd_count
+#   +16     : active_hwnd (0x1000..0x1007)
+#   +24     : total_gdi_ops
+#   +32     : quit_posted (0/1)
+#   +40     : quit_code
+#   +48     : cb_depth (nested WndProc callback depth 0..3)
+#   +56     : composited_logged
+#   +64     : msg_head
+#   +72     : msg_tail
+#   +256    : 16 Window Class slots x 128 B
+#             Each: +0 active, +8 wndproc, +16 hbrBg, +24 style, +32 name[96]
+#   +2304   : 8 HWND slots x 512 B (HWND = 4096 + idx = 0x1000 + idx)
+#             Each: +0 active, +8 visible, +16 cls_idx, +24 wndproc,
+#                   +32 x, +40 y, +48 w, +56 h, +64 client_w, +72 client_h,
+#                   +80 fb_ptr, +88 fb_pages, +96 needs_paint, +104 gdi_ops,
+#                   +112..175 gfx_ctx (64 B), +192 title[128]
+#   +6400   : 64 GDI Object slots x 64 B (Handle = 12288 + idx = 0x3000 + idx)
+#             Each: +0 active, +8 kind (1=BRUSH, 2=PEN), +16 rgb, +24 style, +32 width
+#   +10496  : 16 HDC slots x 128 B (Handle = 16384 + idx = 0x4000 + idx)
+#             Each: +0 active, +8 hwnd, +16 brush_rgb, +24 brush_null,
+#                   +32 pen_rgb, +40 pen_width, +48 pen_null,
+#                   +56 pen_x, +64 pen_y, +72 text_rgb, +80 bk_rgb, +88 bk_mode
+#   +12544  : 64-entry Win32 FIFO Message Queue x 64 B
+#             Each: +0 hwnd, +8 msg, +16 wParam, +24 lParam, +32 time, +40 pt_x, +48 pt_y
+#   +16640  : 4-level Nested WndProc ctx save stack (4 x 256 B = 1024 B)
+# ==============================================================================
+
+# Convert Windows COLORREF (0x00BBGGRR) to FlowOS RGB (0x00RRGGBB)
+Define fw cref rgb with cref as whole number returning whole number
+    Set r to result of band with (cref, 255)
+    Set g to result of band with (result of bshr with (cref, 8), 255)
+    Set b to result of band with (result of bshr with (cref, 16), 255)
+    Return result of gfx rgb with (r, g, b)
+End definition
+
+Define fw gui init with fw st as whole number returning whole number
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    Set gui st to result of pmm alloc contiguous with (pmm st, 16)
+    If gui st is 0
+        Return 0
+    End if
+    Run pqc memzero with gui st, 65536
+    Run mem write u64 with (fw st plus 216), gui st
+    Return gui st
+End definition
+
+# Reset per-run transient GUI state (queues, GDI handles) while freeing old HWNDs cleanly
+Define fw gui clear state with fw st as whole number
+    Set gui st to result of mem read u64 with (fw st plus 216)
+    If gui st is 0
+        Return
+    End if
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    Set i to 0
+    While i is below 8
+        Set ws to gui st plus 2304 plus i multiplied by 512
+        If result of mem read u64 with (ws plus 0) is 1
+            Set fbp to result of mem read u64 with (ws plus 80)
+            Set fbn to result of mem read u64 with (ws plus 88)
+            If fbp is not 0 and fbn is greater than 0
+                Set fp to 0
+                While fp is below fbn
+                    Run pmm free page with pmm st, (fbp plus fp multiplied by 4096)
+                    Increase fp by 1
+                End while
+            End if
+        End if
+        Increase i by 1
+    End while
+    Run pqc memzero with gui st, 65536
+End definition
+
+Define fw gui hwnd slot with gui st as whole number and hwnd as whole number returning whole number
+    If hwnd is at least 4096 and hwnd is below 4104
+        Set ws to gui st plus 2304 plus (hwnd minus 4096) multiplied by 512
+        If result of mem read u64 with (ws plus 0) is 1
+            Return ws
+        End if
+    End if
+    Return 0
+End definition
+
+Define fw gui hdc slot with gui st as whole number and hdc as whole number returning whole number
+    If hdc is at least 16384 and hdc is below 16400
+        Set ds to gui st plus 10496 plus (hdc minus 16384) multiplied by 128
+        If result of mem read u64 with (ds plus 0) is 1
+            Return ds
+        End if
+    End if
+    Return 0
+End definition
+
+Define fw gui resolve brush with gui st as whole number and hbr as whole number returning whole number
+    # Returns RGB color (0x00RRGGBB), or -1 for NULL_BRUSH
+    If hbr is at least 12288 and hbr is below 12352
+        Set gs to gui st plus 6400 plus (hbr minus 12288) multiplied by 64
+        If result of mem read u64 with (gs plus 0) is 1 and result of mem read u64 with (gs plus 8) is 1
+            Return result of mem read u64 with (gs plus 16)
+        End if
+    End if
+    # Stock brushes (0x3100 + stock_id) or COLOR_WINDOW+1 (6)
+    If hbr is 12544 or hbr is 6
+        Return result of gfx rgb with (255, 255, 255)
+    Otherwise if hbr is 12545
+        Return result of gfx rgb with (192, 192, 192)
+    Otherwise if hbr is 12546
+        Return result of gfx rgb with (128, 128, 128)
+    Otherwise if hbr is 12547
+        Return result of gfx rgb with (64, 64, 64)
+    Otherwise if hbr is 12548
+        Return 0
+    Otherwise if hbr is 12549
+        Return 0 minus 1
+    End if
+    Return result of gfx rgb with (245, 248, 252)
+End definition
+
+Define fw gui alloc gdi obj with gui st as whole number and kind as whole number and rgb as whole number and style as whole number and width as whole number returning whole number
+    Set i to 0
+    While i is below 64
+        Set gs to gui st plus 6400 plus i multiplied by 64
+        If result of mem read u64 with (gs plus 0) is 0
+            Run mem write u64 with (gs plus 0), 1
+            Run mem write u64 with (gs plus 8), kind
+            Run mem write u64 with (gs plus 16), rgb
+            Run mem write u64 with (gs plus 24), style
+            Run mem write u64 with (gs plus 32), width
+            Return 12288 plus i
+        End if
+        Increase i by 1
+    End while
+    Return 0
+End definition
+
+Define fw gui alloc hdc with gui st as whole number and hwnd as whole number returning whole number
+    Set i to 0
+    While i is below 16
+        Set ds to gui st plus 10496 plus i multiplied by 128
+        If result of mem read u64 with (ds plus 0) is 0
+            Run pqc memzero with ds, 128
+            Run mem write u64 with (ds plus 0), 1
+            Run mem write u64 with (ds plus 8), hwnd
+            Run mem write u64 with (ds plus 16), (result of gfx rgb with (255, 255, 255))
+            Run mem write u64 with (ds plus 24), 0
+            Run mem write u64 with (ds plus 32), 0
+            Run mem write u64 with (ds plus 40), 1
+            Run mem write u64 with (ds plus 48), 0
+            Run mem write u64 with (ds plus 56), 0
+            Run mem write u64 with (ds plus 64), 0
+            Run mem write u64 with (ds plus 72), 0
+            Run mem write u64 with (ds plus 80), (result of gfx rgb with (255, 255, 255))
+            Run mem write u64 with (ds plus 88), 1
+            Return 16384 plus i
+        End if
+        Increase i by 1
+    End while
+    Return 0
+End definition
+
+Define fw gui post msg with gui st as whole number and hwnd as whole number and msg as whole number and wp as whole number and lp as whole number
+    Set tail to result of mem read u64 with (gui st plus 72)
+    Set head to result of mem read u64 with (gui st plus 64)
+    Set nxt to result of band with ((tail plus 1), 63)
+    If nxt is head
+        Return
+    End if
+    Set mp to gui st plus 12544 plus tail multiplied by 64
+    Run mem write u64 with (mp plus 0), hwnd
+    Run mem write u64 with (mp plus 8), msg
+    Run mem write u64 with (mp plus 16), wp
+    Run mem write u64 with (mp plus 24), lp
+    Run mem write u64 with (mp plus 32), (result of cpu rdtsc)
+    Run mem write u64 with (mp plus 40), 0
+    Run mem write u64 with (mp plus 48), 0
+    Run mem write u64 with (gui st plus 72), nxt
+End definition
+
+# Re-entrant Microsoft x64 ABI callback into a Win32 .exe's real WndProc(hwnd, msg, wParam, lParam)!
+Define fw gui invoke wndproc with fw st as whole number and ctx as whole number and wndproc as whole number and hwnd as whole number and msg as whole number and wp as whole number and lp as whole number returning whole number
+    Set gui st to result of mem read u64 with (fw st plus 216)
+    If gui st is 0 or wndproc is 0
+        Return 0
+    End if
+    Set depth to result of mem read u64 with (gui st plus 48)
+    If depth is at least 4
+        Return 0
+    End if
+    Set ctx slot to gui st plus 16640 plus depth multiplied by 256
+    Run pqc memcpy with ctx slot, ctx, 256
+    Run mem write u64 with (gui st plus 48), (depth plus 1)
+
+    # Compute 16-byte aligned nested Windows stack frame with shadow space + return sentinel (API_WNDPROC_RET=127)
+    Set cur rsp to result of mem read u64 with (ctx plus 120)
+    Set base rsp to cur rsp minus 64
+    Set rem to result of band with (base rsp, 15)
+    Set new rsp to base rsp minus rem minus 8
+    Run mem write u64 with new rsp, (fw st plus 2584)
+
+    Run mem write u64 with (ctx plus 80), hwnd
+    Run mem write u64 with (ctx plus 88), msg
+    Run mem write u64 with (ctx plus 128), wp
+    Run mem write u64 with (ctx plus 136), lp
+    Run mem write u64 with (ctx plus 120), new rsp
+    Run mem write u64 with (ctx plus 176), wndproc
+    Run mem write u64 with (ctx plus 200), 0
+
+    Set resume stub to fw st plus 2048
+    Set lres to 0
+    Set wsteps to 0
+    While wsteps is below 2048
+        Set aid to result of call ptr1 with (resume stub, ctx)
+        If aid is 127
+            Set lres to result of mem read u64 with (ctx plus 80)
+            Break
+        End if
+        Run fw api dispatch with fw st, ctx, aid
+        If result of mem read u64 with (ctx plus 200) is not 0
+            Break
+        End if
+        Increase wsteps by 1
+    End while
+
+    Set sub ex to result of mem read u64 with (ctx plus 200)
+    Set sub ec to result of mem read u64 with (ctx plus 208)
+    Run pqc memcpy with ctx, ctx slot, 256
+    If sub ex is not 0
+        Run mem write u64 with (ctx plus 200), sub ex
+        Run mem write u64 with (ctx plus 208), sub ec
+    End if
+    Run mem write u64 with (gui st plus 48), depth
+    Return lres
+End definition
+
+# Dispatch user32.dll (IDs 44..65) and gdi32.dll (IDs 66..78) APIs
+Define fw gui dispatch with fw st as whole number and ctx as whole number and api id as whole number returning whole number
+    Set gui st to result of mem read u64 with (fw st plus 216)
+    If gui st is 0
+        Return 0
+    End if
+    Set rcx to result of mem read u64 with (ctx plus 80)
+    Set rdx to result of mem read u64 with (ctx plus 88)
+    Set r8 to result of mem read u64 with (ctx plus 128)
+    Set r9 to result of mem read u64 with (ctx plus 136)
+    Set wrsp to result of mem read u64 with (ctx plus 120)
+    Set arg5 to result of mem read u64 with (wrsp plus 40)
+    Set arg6 to result of mem read u64 with (wrsp plus 48)
+    Set arg7 to result of mem read u64 with (wrsp plus 56)
+    Set arg8 to result of mem read u64 with (wrsp plus 64)
+
+    # ---- USER32.DLL ----
+    If api id is 44 or api id is 45
+        # RegisterClassExA(lpWndClassEx) / RegisterClassA(lpWndClass)
+        If rcx is 0
+            Return 0
+        End if
+        Set wproc to 0
+        Set hbrbg to 6
+        Set cstyle to 0
+        Set cname ptr to 0
+        If api id is 44
+            Set cstyle to result of mem read u32 with (rcx plus 4)
+            Set wproc to result of mem read u64 with (rcx plus 8)
+            Set hbrbg to result of mem read u64 with (rcx plus 48)
+            Set cname ptr to result of mem read u64 with (rcx plus 64)
+        Otherwise
+            Set cstyle to result of mem read u32 with (rcx plus 0)
+            Set wproc to result of mem read u64 with (rcx plus 8)
+            Set hbrbg to result of mem read u64 with (rcx plus 40)
+            Set cname ptr to result of mem read u64 with (rcx plus 56)
+        End if
+        If cname ptr is 0 or wproc is 0
+            Return 0
+        End if
+        Set ci to 0
+        While ci is below 16
+            Set cs to gui st plus 256 plus ci multiplied by 128
+            If result of mem read u64 with (cs plus 0) is 0
+                Run pqc memzero with cs, 128
+                Run mem write u64 with (cs plus 0), 1
+                Run mem write u64 with (cs plus 8), wproc
+                Run mem write u64 with (cs plus 16), hbrbg
+                Run mem write u64 with (cs plus 24), cstyle
+                Set clen to result of fw cstr len with (cname ptr)
+                If clen is greater than 92
+                    Set clen to 92
+                End if
+                If clen is greater than 0
+                    Run pqc memcpy with (cs plus 32), cname ptr, clen
+                End if
+                Run mem write u8 with (cs plus 32 plus clen), 0
+                Run mem write u64 with (gui st plus 0), ((result of mem read u64 with (gui st plus 0)) plus 1)
+                Run com1 puts with "[FLOW-WIN-GUI] CLASS_REGISTERED NAME="
+                Run fw com1 put cstr with cname ptr
+                Run com1 putln with ""
+                Return 49152 plus ci
+            End if
+            Increase ci by 1
+        End while
+        Return 0
+
+    Otherwise if api id is 46
+        # CreateWindowExA(dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y, nW, nH, hParent, hMenu, hInst, lpParam)
+        If rdx is 0
+            Return 0
+        End if
+        Set cidx to 0 minus 1
+        Set wproc to 0
+        Set clen to result of fw cstr len with (rdx)
+        Set ci to 0
+        While ci is below 16
+            Set cs to gui st plus 256 plus ci multiplied by 128
+            If result of mem read u64 with (cs plus 0) is 1
+                Set slen to result of fw cstr len with (cs plus 32)
+                If result of fw reg str eq icase mem with ((cs plus 32), slen, rdx, clen) is 1
+                    Set cidx to ci
+                    Set wproc to result of mem read u64 with (cs plus 8)
+                    Break
+                End if
+            End if
+            Increase ci by 1
+        End while
+        If cidx is below 0
+            Return 0
+        End if
+
+        # Allocate HWND slot (0..7)
+        Set widx to 0 minus 1
+        Set wi to 0
+        While wi is below 8
+            Set ws to gui st plus 2304 plus wi multiplied by 512
+            If result of mem read u64 with (ws plus 0) is 0
+                Set widx to wi
+                Break
+            End if
+            Increase wi by 1
+        End while
+        If widx is below 0
+            Return 0
+        End if
+
+        Set wx to result of band with (arg5, 65535)
+        Set wy to result of band with (arg6, 65535)
+        Set cw to result of band with (arg7, 65535)
+        Set ch to result of band with (arg8, 65535)
+        If cw is below 160 or cw is greater than 820
+            Set cw to 680
+        End if
+        If ch is below 120 or ch is greater than 520
+            Set ch to 420
+        End if
+
+        Set pmm st to result of mem read u64 with (fw st plus 8)
+        Set fb bytes to cw multiplied by ch multiplied by 4
+        Set fb pages to result of bshr with ((fb bytes plus 4095), 12)
+        Set fb ptr to result of pmm alloc contiguous with (pmm st, fb pages)
+        If fb ptr is 0
+            Return 0
+        End if
+
+        Set ws to gui st plus 2304 plus widx multiplied by 512
+        Run pqc memzero with ws, 512
+        Run mem write u64 with (ws plus 0), 1
+        Run mem write u64 with (ws plus 8), 1
+        Run mem write u64 with (ws plus 16), cidx
+        Run mem write u64 with (ws plus 24), wproc
+        Run mem write u64 with (ws plus 32), wx
+        Run mem write u64 with (ws plus 40), wy
+        Run mem write u64 with (ws plus 48), (cw plus 24)
+        Run mem write u64 with (ws plus 56), (ch plus 52)
+        Run mem write u64 with (ws plus 64), cw
+        Run mem write u64 with (ws plus 72), ch
+        Run mem write u64 with (ws plus 80), fb ptr
+        Run mem write u64 with (ws plus 88), fb pages
+        Run mem write u64 with (ws plus 96), 1
+        Run mem write u64 with (ws plus 104), 0
+
+        # Initialize per-HWND gfx_ctx at ws+112 (64 B) with kernel Pretendard font_ptr!
+        Set wctx to ws plus 112
+        Set fptr to result of mem read u64 with (fw st plus 256)
+        Run mem write u64 with (wctx plus 0), fb ptr
+        Run mem write u64 with (wctx plus 8), fb ptr
+        Run mem write u64 with (wctx plus 16), cw
+        Run mem write u64 with (wctx plus 24), ch
+        Run mem write u64 with (wctx plus 32), (cw multiplied by 4)
+        Run mem write u64 with (wctx plus 40), (cw multiplied by 4)
+        Run mem write u64 with (wctx plus 48), fptr
+
+        # Clear client surface to clean light window canvas (#F4F7FC)
+        Run gfx fill rect with wctx, 0, 0, cw, ch, (result of gfx rgb with (244, 247, 252))
+
+        # Copy window title
+        If r8 is not 0
+            Set tlen to result of fw cstr len with (r8)
+            If tlen is greater than 120
+                Set tlen to 120
+            End if
+            If tlen is greater than 0
+                Run pqc memcpy with (ws plus 192), r8, tlen
+            End if
+            Run mem write u8 with (ws plus 192 plus tlen), 0
+        End if
+
+        Set hwnd to 4096 plus widx
+        Run mem write u64 with (gui st plus 8), ((result of mem read u64 with (gui st plus 8)) plus 1)
+        Run mem write u64 with (gui st plus 16), hwnd
+        Run mem write u64 with (gui st plus 56), 0
+
+        Run com1 puts with "[FLOW-WIN-GUI] WINDOW_CREATED HWND="
+        Run fw com1 put hex64 with fw st, hwnd
+        Run com1 puts with " SIZE="
+        Run com1 put dec with cw
+        Run com1 puts with "x"
+        Run com1 put dec with ch
+        Run com1 putln with ""
+
+        # Dispatch WM_CREATE (0x0001) synchronously into the .exe's real WndProc!
+        Set cres to result of fw gui invoke wndproc with (fw st, ctx, wproc, hwnd, 1, 0, 0)
+        Run com1 putln with "[FLOW-WIN-GUI] WNDPROC_WM_CREATE_OK"
+        Return hwnd
+
+    Otherwise if api id is 47
+        # ShowWindow(hWnd, nCmdShow)
+        Set ws to result of fw gui hwnd slot with (gui st, rcx)
+        If ws is 0
+            Return 0
+        End if
+        If rdx is 0
+            Run mem write u64 with (ws plus 8), 0
+        Otherwise
+            Run mem write u64 with (ws plus 8), 1
+            Run mem write u64 with (gui st plus 16), rcx
+        End if
+        Return 1
+
+    Otherwise if api id is 48
+        # UpdateWindow(hWnd) -> dispatch WM_PAINT (0x000F) directly into WndProc!
+        Set ws to result of fw gui hwnd slot with (gui st, rcx)
+        If ws is 0
+            Return 0
+        End if
+        If result of mem read u64 with (ws plus 96) is 1
+            Set wproc to result of mem read u64 with (ws plus 24)
+            Set pres to result of fw gui invoke wndproc with (fw st, ctx, wproc, rcx, 15, 0, 0)
+            Run mem write u64 with (ws plus 96), 0
+            Run com1 puts with "[FLOW-WIN-GUI] WNDPROC_WM_PAINT_OK GDI_OPS="
+            Run com1 put dec with (result of mem read u64 with (ws plus 104))
+            Run com1 putln with ""
+        End if
+        Return 1
+
+    Otherwise if api id is 49
+        # GetMessageA(lpMsg, hWnd, wMsgFilterMin, wMsgFilterMax)
+        If rcx is 0
+            Return 0 minus 1
+        End if
+        Set head to result of mem read u64 with (gui st plus 64)
+        Set tail to result of mem read u64 with (gui st plus 72)
+        If head is not tail
+            Set mp to gui st plus 12544 plus head multiplied by 64
+            Set mhwnd to result of mem read u64 with (mp plus 0)
+            Set mmsg to result of mem read u64 with (mp plus 8)
+            Set mwp to result of mem read u64 with (mp plus 16)
+            Set mlp to result of mem read u64 with (mp plus 24)
+            Set mtm to result of mem read u64 with (mp plus 32)
+            Run mem write u64 with (gui st plus 64), (result of band with ((head plus 1), 63))
+            Run mem write u64 with (rcx plus 0), mhwnd
+            Run mem write u32 with (rcx plus 8), mmsg
+            Run mem write u64 with (rcx plus 16), mwp
+            Run mem write u64 with (rcx plus 24), mlp
+            Run mem write u32 with (rcx plus 32), mtm
+            Run mem write u32 with (rcx plus 36), 0
+            Run mem write u32 with (rcx plus 40), 0
+            If mmsg is 18
+                Return 0
+            End if
+            Return 1
+        End if
+        # If quit posted (or queue empty after paint), synthesize WM_QUIT (0x0012 = 18)
+        Run mem write u64 with (rcx plus 0), 0
+        Run mem write u32 with (rcx plus 8), 18
+        Run mem write u64 with (rcx plus 16), (result of mem read u64 with (gui st plus 40))
+        Run mem write u64 with (rcx plus 24), 0
+        Return 0
+
+    Otherwise if api id is 50
+        # PeekMessageA(lpMsg, hWnd, min, max, wRemoveMsg)
+        If rcx is 0
+            Return 0
+        End if
+        Set head to result of mem read u64 with (gui st plus 64)
+        Set tail to result of mem read u64 with (gui st plus 72)
+        If head is tail
+            Return 0
+        End if
+        Set mp to gui st plus 12544 plus head multiplied by 64
+        Run mem write u64 with (rcx plus 0), (result of mem read u64 with (mp plus 0))
+        Run mem write u32 with (rcx plus 8), (result of mem read u64 with (mp plus 8))
+        Run mem write u64 with (rcx plus 16), (result of mem read u64 with (mp plus 16))
+        Run mem write u64 with (rcx plus 24), (result of mem read u64 with (mp plus 24))
+        If result of band with (arg5, 1) is not 0
+            Run mem write u64 with (gui st plus 64), (result of band with ((head plus 1), 63))
+        End if
+        Return 1
+
+    Otherwise if api id is 51
+        # TranslateMessage(lpMsg)
+        Return 1
+
+    Otherwise if api id is 52
+        # DispatchMessageA(lpMsg)
+        If rcx is 0
+            Return 0
+        End if
+        Set mhwnd to result of mem read u64 with (rcx plus 0)
+        Set mmsg to result of mem read u32 with (rcx plus 8)
+        Set mwp to result of mem read u64 with (rcx plus 16)
+        Set mlp to result of mem read u64 with (rcx plus 24)
+        Set ws to result of fw gui hwnd slot with (gui st, mhwnd)
+        If ws is 0
+            Return 0
+        End if
+        Set wproc to result of mem read u64 with (ws plus 24)
+        Return result of fw gui invoke wndproc with (fw st, ctx, wproc, mhwnd, mmsg, mwp, mlp)
+
+    Otherwise if api id is 53
+        # DefWindowProcA(hWnd, Msg, wParam, lParam)
+        If rdx is 2
+            Run mem write u64 with (gui st plus 32), 1
+            Run fw gui post msg with gui st, rcx, 18, 0, 0
+        End if
+        Return 0
+
+    Otherwise if api id is 54
+        # PostQuitMessage(nExitCode)
+        Run mem write u64 with (gui st plus 32), 1
+        Run mem write u64 with (gui st plus 40), rcx
+        Run fw gui post msg with gui st, 0, 18, rcx, 0
+        Return 0
+
+    Otherwise if api id is 55
+        # PostMessageA(hWnd, Msg, wParam, lParam)
+        Run fw gui post msg with gui st, rcx, rdx, r8, r9
+        Return 1
+
+    Otherwise if api id is 56
+        # SendMessageA(hWnd, Msg, wParam, lParam)
+        Set ws to result of fw gui hwnd slot with (gui st, rcx)
+        If ws is 0
+            Return 0
+        End if
+        Set wproc to result of mem read u64 with (ws plus 24)
+        Return result of fw gui invoke wndproc with (fw st, ctx, wproc, rcx, rdx, r8, r9)
+
+    Otherwise if api id is 57
+        # BeginPaint(hWnd, lpPaint)
+        Set ws to result of fw gui hwnd slot with (gui st, rcx)
+        If ws is 0
+            Return 0
+        End if
+        Set hdc to result of fw gui alloc hdc with (gui st, rcx)
+        If rdx is not 0
+            Run pqc memzero with rdx, 72
+            Run mem write u64 with (rdx plus 0), hdc
+            Run mem write u32 with (rdx plus 8), 1
+            Run mem write u32 with (rdx plus 12), 0
+            Run mem write u32 with (rdx plus 16), 0
+            Run mem write u32 with (rdx plus 20), (result of mem read u64 with (ws plus 64))
+            Run mem write u32 with (rdx plus 24), (result of mem read u64 with (ws plus 72))
+        End if
+        Return hdc
+
+    Otherwise if api id is 58
+        # EndPaint(hWnd, lpPaint)
+        If rdx is not 0
+            Set hdc to result of mem read u64 with (rdx plus 0)
+            Set ds to result of fw gui hdc slot with (gui st, hdc)
+            If ds is not 0
+                Run mem write u64 with (ds plus 0), 0
+            End if
+        End if
+        Return 1
+
+    Otherwise if api id is 59
+        # GetClientRect(hWnd, lpRect)
+        Set ws to result of fw gui hwnd slot with (gui st, rcx)
+        If ws is 0 or rdx is 0
+            Return 0
+        End if
+        Run mem write u32 with (rdx plus 0), 0
+        Run mem write u32 with (rdx plus 4), 0
+        Run mem write u32 with (rdx plus 8), (result of mem read u64 with (ws plus 64))
+        Run mem write u32 with (rdx plus 12), (result of mem read u64 with (ws plus 72))
+        Return 1
+
+    Otherwise if api id is 60
+        # InvalidateRect(hWnd, lpRect, bErase)
+        Set ws to result of fw gui hwnd slot with (gui st, rcx)
+        If ws is not 0
+            Run mem write u64 with (ws plus 96), 1
+            Run fw gui post msg with gui st, rcx, 15, 0, 0
+        End if
+        Return 1
+
+    Otherwise if api id is 61
+        # SetWindowTextA(hWnd, lpString)
+        Set ws to result of fw gui hwnd slot with (gui st, rcx)
+        If ws is 0 or rdx is 0
+            Return 0
+        End if
+        Set tlen to result of fw cstr len with (rdx)
+        If tlen is greater than 120
+            Set tlen to 120
+        End if
+        If tlen is greater than 0
+            Run pqc memcpy with (ws plus 192), rdx, tlen
+        End if
+        Run mem write u8 with (ws plus 192 plus tlen), 0
+        Return 1
+
+    Otherwise if api id is 62
+        # DestroyWindow(hWnd)
+        Set ws to result of fw gui hwnd slot with (gui st, rcx)
+        If ws is 0
+            Return 0
+        End if
+        Set wproc to result of mem read u64 with (ws plus 24)
+        Set dres to result of fw gui invoke wndproc with (fw st, ctx, wproc, rcx, 2, 0, 0)
+        Run mem write u64 with (ws plus 8), 0
+        Return 1
+
+    Otherwise if api id is 63
+        # MessageBoxA(hWnd, lpText, lpCaption, uType)
+        Run com1 puts with "[FLOW-WIN-GUI] MSGBOX "
+        If r8 is not 0
+            Run fw com1 put cstr with r8
+            Run com1 puts with ": "
+        End if
+        If rdx is not 0
+            Run fw com1 put cstr with rdx
+        End if
+        Run com1 putln with ""
+        Return 1
+
+    Otherwise if api id is 64
+        # FillRect(hDC, lprc, hbr)
+        Set ds to result of fw gui hdc slot with (gui st, rcx)
+        If ds is 0 or rdx is 0
+            Return 0
+        End if
+        Set ws to result of fw gui hwnd slot with (gui st, (result of mem read u64 with (ds plus 8)))
+        If ws is 0
+            Return 0
+        End if
+        Set col to result of fw gui resolve brush with (gui st, r8)
+        If col is at least 0
+            Set rl to result of mem read u32 with (rdx plus 0)
+            Set rt to result of mem read u32 with (rdx plus 4)
+            Set rr to result of mem read u32 with (rdx plus 8)
+            Set rb to result of mem read u32 with (rdx plus 12)
+            If rr is greater than rl and rb is greater than rt
+                Run gfx fill rect with (ws plus 112), rl, rt, (rr minus rl), (rb minus rt), col
+                Run mem write u64 with (ws plus 104), ((result of mem read u64 with (ws plus 104)) plus 1)
+                Run mem write u64 with (gui st plus 24), ((result of mem read u64 with (gui st plus 24)) plus 1)
+            End if
+        End if
+        Return 1
+
+    Otherwise if api id is 65
+        # DrawTextA(hDC, lpchText, cchText, lprc, format)
+        Set ds to result of fw gui hdc slot with (gui st, rcx)
+        If ds is 0 or rdx is 0 or r9 is 0
+            Return 0
+        End if
+        Set ws to result of fw gui hwnd slot with (gui st, (result of mem read u64 with (ds plus 8)))
+        If ws is 0
+            Return 0
+        End if
+        Set tlen to result of band with (r8, 65535)
+        If r8 is 0 minus 1 or tlen is 65535
+            Set tlen to result of fw cstr len with (rdx)
+        End if
+        Set rl to result of mem read u32 with (r9 plus 0)
+        Set rt to result of mem read u32 with (r9 plus 4)
+        Set tcol to result of mem read u64 with (ds plus 72)
+        Run gfx draw mem str with (ws plus 112), rl, rt, rdx, tlen, tcol
+        Run mem write u64 with (ws plus 104), ((result of mem read u64 with (ws plus 104)) plus 1)
+        Run mem write u64 with (gui st plus 24), ((result of mem read u64 with (gui st plus 24)) plus 1)
+        Return 16
+
+    # ---- GDI32.DLL ----
+    Otherwise if api id is 66
+        # CreateSolidBrush(color)
+        Set rgb to result of fw cref rgb with (rcx)
+        Return result of fw gui alloc gdi obj with (gui st, 1, rgb, 0, 0)
+
+    Otherwise if api id is 67
+        # CreatePen(iStyle, cWidth, color)
+        Set rgb to result of fw cref rgb with (r8)
+        Set pw to result of band with (rdx, 255)
+        If pw is at most 0
+            Set pw to 1
+        End if
+        Return result of fw gui alloc gdi obj with (gui st, 2, rgb, rcx, pw)
+
+    Otherwise if api id is 68
+        # GetStockObject(i)
+        Return 12544 plus result of band with (rcx, 31)
+
+    Otherwise if api id is 69
+        # SelectObject(hdc, h)
+        Set ds to result of fw gui hdc slot with (gui st, rcx)
+        If ds is 0
+            Return 0
+        End if
+        If rdx is at least 12288 and rdx is below 12352
+            Set gs to gui st plus 6400 plus (rdx minus 12288) multiplied by 64
+            If result of mem read u64 with (gs plus 0) is 1
+                Set gkind to result of mem read u64 with (gs plus 8)
+                If gkind is 1
+                    Run mem write u64 with (ds plus 16), (result of mem read u64 with (gs plus 16))
+                    Run mem write u64 with (ds plus 24), 0
+                Otherwise if gkind is 2
+                    Run mem write u64 with (ds plus 32), (result of mem read u64 with (gs plus 16))
+                    Run mem write u64 with (ds plus 40), (result of mem read u64 with (gs plus 32))
+                    Run mem write u64 with (ds plus 48), 0
+                End if
+            End if
+        Otherwise if rdx is at least 12544 and rdx is below 12560
+            Set sid to rdx minus 12544
+            If sid is below 6
+                Set scol to result of fw gui resolve brush with (gui st, rdx)
+                If scol is below 0
+                    Run mem write u64 with (ds plus 24), 1
+                Otherwise
+                    Run mem write u64 with (ds plus 16), scol
+                    Run mem write u64 with (ds plus 24), 0
+                End if
+            Otherwise if sid is 6
+                Run mem write u64 with (ds plus 32), (result of gfx rgb with (255, 255, 255))
+                Run mem write u64 with (ds plus 48), 0
+            Otherwise if sid is 7
+                Run mem write u64 with (ds plus 32), 0
+                Run mem write u64 with (ds plus 48), 0
+            Otherwise if sid is 8
+                Run mem write u64 with (ds plus 48), 1
+            End if
+        End if
+        Return rdx
+
+    Otherwise if api id is 70
+        # DeleteObject(ho)
+        If rcx is at least 12288 and rcx is below 12352
+            Set gs to gui st plus 6400 plus (rcx minus 12288) multiplied by 64
+            Run mem write u64 with (gs plus 0), 0
+            Return 1
+        End if
+        Return 1
+
+    Otherwise if api id is 71
+        # Rectangle(hdc, left, top, right, bottom)
+        Set ds to result of fw gui hdc slot with (gui st, rcx)
+        If ds is 0
+            Return 0
+        End if
+        Set ws to result of fw gui hwnd slot with (gui st, (result of mem read u64 with (ds plus 8)))
+        If ws is 0
+            Return 0
+        End if
+        Set wctx to ws plus 112
+        Set rl to result of band with (rdx, 65535)
+        Set rt to result of band with (r8, 65535)
+        Set rr to result of band with (r9, 65535)
+        Set rb to result of band with (arg5, 65535)
+        If rr is greater than rl and rb is greater than rt
+            If result of mem read u64 with (ds plus 24) is 0
+                Run gfx fill rect with wctx, rl, rt, (rr minus rl), (rb minus rt), (result of mem read u64 with (ds plus 16))
+            End if
+            If result of mem read u64 with (ds plus 48) is 0
+                Set pcol to result of mem read u64 with (ds plus 32)
+                Set pw to result of mem read u64 with (ds plus 40)
+                If pw is at most 0
+                    Set pw to 1
+                End if
+                Run gfx fill rect with wctx, rl, rt, (rr minus rl), pw, pcol
+                Run gfx fill rect with wctx, rl, (rb minus pw), (rr minus rl), pw, pcol
+                Run gfx fill rect with wctx, rl, rt, pw, (rb minus rt), pcol
+                Run gfx fill rect with wctx, (rr minus pw), rt, pw, (rb minus rt), pcol
+            End if
+            Run mem write u64 with (ws plus 104), ((result of mem read u64 with (ws plus 104)) plus 1)
+            Run mem write u64 with (gui st plus 24), ((result of mem read u64 with (gui st plus 24)) plus 1)
+        End if
+        Return 1
+
+    Otherwise if api id is 72
+        # MoveToEx(hdc, x, y, lppt)
+        Set ds to result of fw gui hdc slot with (gui st, rcx)
+        If ds is 0
+            Return 0
+        End if
+        If r9 is not 0
+            Run mem write u32 with (r9 plus 0), (result of mem read u64 with (ds plus 56))
+            Run mem write u32 with (r9 plus 4), (result of mem read u64 with (ds plus 64))
+        End if
+        Run mem write u64 with (ds plus 56), (result of band with (rdx, 65535))
+        Run mem write u64 with (ds plus 64), (result of band with (r8, 65535))
+        Return 1
+
+    Otherwise if api id is 73
+        # LineTo(hdc, x, y)
+        Set ds to result of fw gui hdc slot with (gui st, rcx)
+        If ds is 0
+            Return 0
+        End if
+        Set ws to result of fw gui hwnd slot with (gui st, (result of mem read u64 with (ds plus 8)))
+        If ws is 0
+            Return 0
+        End if
+        Set x0 to result of mem read u64 with (ds plus 56)
+        Set y0 to result of mem read u64 with (ds plus 64)
+        Set x1 to result of band with (rdx, 65535)
+        Set y1 to result of band with (r8, 65535)
+        If result of mem read u64 with (ds plus 48) is 0
+            Set pcol to result of mem read u64 with (ds plus 32)
+            Set pw to result of mem read u64 with (ds plus 40)
+            Run gfx draw line with (ws plus 112), x0, y0, x1, y1, pcol
+            If pw is greater than 1
+                Run gfx draw line with (ws plus 112), x0, (y0 plus 1), x1, (y1 plus 1), pcol
+            End if
+        End if
+        Run mem write u64 with (ds plus 56), x1
+        Run mem write u64 with (ds plus 64), y1
+        Run mem write u64 with (ws plus 104), ((result of mem read u64 with (ws plus 104)) plus 1)
+        Run mem write u64 with (gui st plus 24), ((result of mem read u64 with (gui st plus 24)) plus 1)
+        Return 1
+
+    Otherwise if api id is 74
+        # SetPixel(hdc, x, y, color)
+        Set ds to result of fw gui hdc slot with (gui st, rcx)
+        If ds is 0
+            Return 0
+        End if
+        Set ws to result of fw gui hwnd slot with (gui st, (result of mem read u64 with (ds plus 8)))
+        If ws is 0
+            Return 0
+        End if
+        Set rgb to result of fw cref rgb with (r9)
+        Run gfx putpx with (ws plus 112), (result of band with (rdx, 65535)), (result of band with (r8, 65535)), rgb
+        Run mem write u64 with (ws plus 104), ((result of mem read u64 with (ws plus 104)) plus 1)
+        Return r9
+
+    Otherwise if api id is 75
+        # SetTextColor(hdc, color)
+        Set ds to result of fw gui hdc slot with (gui st, rcx)
+        If ds is 0
+            Return 0
+        End if
+        Set prev to result of mem read u64 with (ds plus 72)
+        Run mem write u64 with (ds plus 72), (result of fw cref rgb with (rdx))
+        Return prev
+
+    Otherwise if api id is 76
+        # SetBkMode(hdc, mode)
+        Set ds to result of fw gui hdc slot with (gui st, rcx)
+        If ds is 0
+            Return 0
+        End if
+        Set prev to result of mem read u64 with (ds plus 88)
+        Run mem write u64 with (ds plus 88), (result of band with (rdx, 255))
+        Return prev
+
+    Otherwise if api id is 77
+        # SetBkColor(hdc, color)
+        Set ds to result of fw gui hdc slot with (gui st, rcx)
+        If ds is 0
+            Return 0
+        End if
+        Set prev to result of mem read u64 with (ds plus 80)
+        Run mem write u64 with (ds plus 80), (result of fw cref rgb with (rdx))
+        Return prev
+
+    Otherwise if api id is 78
+        # TextOutA(hdc, x, y, lpString, c)
+        Set ds to result of fw gui hdc slot with (gui st, rcx)
+        If ds is 0 or r9 is 0
+            Return 0
+        End if
+        Set ws to result of fw gui hwnd slot with (gui st, (result of mem read u64 with (ds plus 8)))
+        If ws is 0
+            Return 0
+        End if
+        Set tx to result of band with (rdx, 65535)
+        Set ty to result of band with (r8, 65535)
+        Set tlen to result of band with (arg5, 65535)
+        If tlen is greater than 120
+            Set tlen to 120
+        End if
+        If result of mem read u64 with (ds plus 88) is 2
+            Run gfx fill rect with (ws plus 112), tx, ty, (tlen multiplied by 8), 18, (result of mem read u64 with (ds plus 80))
+        End if
+        Run gfx draw mem str with (ws plus 112), tx, ty, r9, tlen, (result of mem read u64 with (ds plus 72))
+        Run mem write u64 with (ws plus 104), ((result of mem read u64 with (ws plus 104)) plus 1)
+        Run mem write u64 with (gui st plus 24), ((result of mem read u64 with (gui st plus 24)) plus 1)
+        Return 1
+    End if
+    Return 0
+End definition
+
+# Composite active Win32 HWND(s) onto FlowOS Crystal Liquid Glass Desktop!
+Define ui render flowwin gui with ctx as whole number and ks as whole number
+    Set uist to result of mem read u64 with (ks plus 152)
+    Set fw st to result of mem read u64 with (ks plus 184)
+    If fw st is 0
+        Return
+    End if
+    Set gui st to result of mem read u64 with (fw st plus 216)
+    If gui st is 0
+        Return
+    End if
+    Set ahwnd to result of mem read u64 with (gui st plus 16)
+    Set ws to result of fw gui hwnd slot with (gui st, ahwnd)
+    If ws is 0
+        Run ui wm draw frame with ctx, uist, 140, 88, 744, 480, "FlowWin GUI", "No active Win32 window", 1
+        Run gfx draw str with ctx, 180, 160, "Run 'run-gui-exe' in Terminal to launch a native Windows x86-64 GUI .exe.", (result of gfx rgb with (40, 48, 64))
+        Return
+    End if
+
+    Set cw to result of mem read u64 with (ws plus 64)
+    Set ch to result of mem read u64 with (ws plus 72)
+    Set fb ptr to result of mem read u64 with (ws plus 80)
+    Set ww to cw plus 24
+    Set wh to ch plus 52
+    Set wx to result of bshr with ((1024 minus ww), 1)
+    Set wy to 76
+    If wy plus wh is greater than 676
+        Set wy to 44
+    End if
+
+    # Draw FlowOS Crystal Liquid Glass window chrome
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "", "Win32 PE32+ GUI  |  Pure Flow", 1
+
+    # Draw dynamic Win32 window title from CreateWindowExA / SetWindowTextA in title bar
+    Set tptr to ws plus 192
+    Set tlen to result of fw cstr len with (tptr)
+    If tlen is greater than 0
+        Run gfx draw mem str with ctx, (wx plus 78), (wy plus 11), tptr, tlen, (result of gfx rgb with (24, 28, 36))
+    End if
+
+    # Fast 1:1 ARGB32 blit of HWND client framebuffer into desktop backbuffer!
+    Set dst buf to result of mem read u64 with (ctx plus 0)
+    Set dst w to result of mem read u64 with (ctx plus 16)
+    Set dst h to result of mem read u64 with (ctx plus 24)
+    Set dst pitch to result of mem read u64 with (ctx plus 32)
+    Set cx0 to wx plus 12
+    Set cy0 to wy plus 40
+    Set row bytes to cw multiplied by 4
+    If cx0 plus cw is greater than dst w
+        Set row bytes to (dst w minus cx0) multiplied by 4
+    End if
+    Set ry to 0
+    While ry is below ch
+        Set dy to cy0 plus ry
+        If dy is at least 0 and dy is below dst h and row bytes is greater than 0
+            Set srow to fb ptr plus ry multiplied by (cw multiplied by 4)
+            Set drow to dst buf plus dy multiplied by dst pitch plus cx0 multiplied by 4
+            Run pqc memcpy with drow, srow, row bytes
+        End if
+        Increase ry by 1
+    End while
+
+    If result of mem read u64 with (gui st plus 56) is 0
+        Run mem write u64 with (gui st plus 56), 1
+        Run com1 puts with "[FLOW-WIN-GUI] COMPOSITED_TO_DESKTOP_OK HWND="
+        Run fw com1 put hex64 with fw st, ahwnd
+        Run com1 puts with " SIZE="
+        Run com1 put dec with cw
+        Run com1 puts with "x"
+        Run com1 put dec with ch
+        Run com1 putln with ""
+    End if
+End definition
