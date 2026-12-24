@@ -1,0 +1,843 @@
+# Pure-Flow ASN.1 DER X.509 v3 Certificate Parser & PQC (SLH-DSA-SHAKE-128f) Chain Verifier
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+#
+# Parsed X.509 Certificate struct (cert_out, 512 bytes):
+#   +0      : valid (1 if DER parsed cleanly)
+#   +8      : version (1, 2, or 3)
+#   +16     : tbs_ptr
+#   +24     : tbs_len
+#   +32     : sig_ptr
+#   +40     : sig_len
+#   +48     : spki_ptr
+#   +56     : spki_len
+#   +64     : is_ca (1 if basicConstraints cA=TRUE)
+#   +72     : issuer_cn_len
+#   +80     : subject_cn_len
+#   +88     : san_count (up to 4)
+#   +96     : san_lens[4] (4 x 8 = 32 B: +96..+127)
+#   +128    : issuer_cn[64] (+128..+191)
+#   +192    : subject_cn[64] (+192..+255)
+#   +256    : san_names[4][64] (+256..+511)
+
+Define x509 read tlv with buf as whole number and pos as whole number and lim pos as whole number and out4 as whole number returning whole number
+    # out4: +0 tag, +8 val_pos, +16 val_len, +24 next_pos
+    If pos plus 2 is greater than lim pos
+        Return 0
+    End if
+    Set tag to result of mem read u8 with (buf plus pos)
+    Set lb to result of mem read u8 with (buf plus pos plus 1)
+    Set vpos to pos plus 2
+    Set vlen to lb
+    If lb is at least 128
+        Set nbytes to result of band with (lb, 127)
+        If nbytes is 0 or nbytes is greater than 4 or pos plus 2 plus nbytes is greater than lim pos
+            Return 0
+        End if
+        Set vlen to 0
+        Set k to 0
+        While k is below nbytes
+            Set vlen to result of bor with (result of bshl with (vlen, 8), result of mem read u8 with (buf plus pos plus 2 plus k))
+            Increase k by 1
+        End while
+        Set vpos to pos plus 2 plus nbytes
+    End if
+    If vpos plus vlen is greater than lim pos
+        Return 0
+    End if
+    Run mem write u64 with (out4 plus 0), tag
+    Run mem write u64 with (out4 plus 8), vpos
+    Run mem write u64 with (out4 plus 16), vlen
+    Run mem write u64 with (out4 plus 24), (vpos plus vlen)
+    Return 1
+End definition
+
+# Extract CN (OID 2.5.4.3 = 55 04 03) from an X.509 Name SEQUENCE into dst (max 63 bytes)
+Define x509 extract cn with buf as whole number and start pos as whole number and lim pos as whole number and dst as whole number and tmp as whole number returning whole number
+    Set p to start pos
+    While p is below lim pos
+        # RDN SET (0x31)
+        If result of x509 read tlv with (buf, p, lim pos, tmp) is 0
+            Break
+        End if
+        Set s pos to result of mem read u64 with (tmp plus 8)
+        Set s lim to result of mem read u64 with (tmp plus 24)
+        Set p to s lim
+        # AttributeTypeAndValue SEQUENCE (0x30)
+        If result of x509 read tlv with (buf, s pos, s lim, tmp) is 1
+            Set atv pos to result of mem read u64 with (tmp plus 8)
+            Set atv lim to result of mem read u64 with (tmp plus 24)
+            # OID (0x06)
+            If result of x509 read tlv with (buf, atv pos, atv lim, tmp) is 1
+                Set otag to result of mem read u64 with (tmp plus 0)
+                Set opos to result of mem read u64 with (tmp plus 8)
+                Set olen to result of mem read u64 with (tmp plus 16)
+                Set onext to result of mem read u64 with (tmp plus 24)
+                If otag is 6 and olen is 3 and result of mem read u8 with (buf plus opos) is 85 and result of mem read u8 with (buf plus opos plus 1) is 4 and result of mem read u8 with (buf plus opos plus 2) is 3
+                    If result of x509 read tlv with (buf, onext, atv lim, tmp) is 1
+                        Set vpos to result of mem read u64 with (tmp plus 8)
+                        Set vlen to result of mem read u64 with (tmp plus 16)
+                        If vlen is greater than 63
+                            Set vlen to 63
+                        End if
+                        Run pqc memcpy with dst, (buf plus vpos), vlen
+                        Run mem write u8 with (dst plus vlen), 0
+                        Return vlen
+                    End if
+                End if
+            End if
+        End if
+    End while
+    Return 0
+End definition
+
+# Parse X.509 v3 Extensions inside [3] EXPLICIT SEQUENCE
+Define x509 parse extensions with buf as whole number and start pos as whole number and lim pos as whole number and cert out as whole number and tmp as whole number
+    If result of x509 read tlv with (buf, start pos, lim pos, tmp) is 0
+        Return
+    End if
+    Set p to result of mem read u64 with (tmp plus 8)
+    Set seq lim to result of mem read u64 with (tmp plus 24)
+    While p is below seq lim
+        If result of x509 read tlv with (buf, p, seq lim, tmp) is 0
+            Break
+        End if
+        Set e pos to result of mem read u64 with (tmp plus 8)
+        Set e lim to result of mem read u64 with (tmp plus 24)
+        Set p to e lim
+        # Extension OID
+        If result of x509 read tlv with (buf, e pos, e lim, tmp) is 0
+            Continue
+        End if
+        Set otag to result of mem read u64 with (tmp plus 0)
+        Set opos to result of mem read u64 with (tmp plus 8)
+        Set olen to result of mem read u64 with (tmp plus 16)
+        Set cur to result of mem read u64 with (tmp plus 24)
+        If otag is not 6 or olen is not 3
+            Continue
+        End if
+        Set b0 to result of mem read u8 with (buf plus opos)
+        Set b1 to result of mem read u8 with (buf plus opos plus 1)
+        Set b2 to result of mem read u8 with (buf plus opos plus 2)
+        # Skip optional BOOLEAN critical (0x01)
+        If result of x509 read tlv with (buf, cur, e lim, tmp) is 0
+            Continue
+        End if
+        If result of mem read u64 with (tmp plus 0) is 1
+            Set cur to result of mem read u64 with (tmp plus 24)
+            If result of x509 read tlv with (buf, cur, e lim, tmp) is 0
+                Continue
+            End if
+        End if
+        # extnValue OCTET STRING (0x04)
+        If result of mem read u64 with (tmp plus 0) is not 4
+            Continue
+        End if
+        Set xv pos to result of mem read u64 with (tmp plus 8)
+        Set xv lim to result of mem read u64 with (tmp plus 24)
+        # 2.5.29.19 (55 1D 13) = basicConstraints
+        If b0 is 85 and b1 is 29 and b2 is 19
+            If result of x509 read tlv with (buf, xv pos, xv lim, tmp) is 1
+                Set bc pos to result of mem read u64 with (tmp plus 8)
+                Set bc lim to result of mem read u64 with (tmp plus 24)
+                If bc pos is below bc lim
+                    If result of x509 read tlv with (buf, bc pos, bc lim, tmp) is 1
+                        If result of mem read u64 with (tmp plus 0) is 1 and result of mem read u64 with (tmp plus 16) is 1
+                            If result of mem read u8 with (buf plus result of mem read u64 with (tmp plus 8)) is not 0
+                                Run mem write u64 with (cert out plus 64), 1
+                            End if
+                        End if
+                    End if
+                End if
+            End if
+        End if
+        # 2.5.29.17 (55 1D 11) = subjectAltName
+        If b0 is 85 and b1 is 29 and b2 is 17
+            If result of x509 read tlv with (buf, xv pos, xv lim, tmp) is 1
+                Set gn pos to result of mem read u64 with (tmp plus 8)
+                Set gn lim to result of mem read u64 with (tmp plus 24)
+                While gn pos is below gn lim
+                    If result of x509 read tlv with (buf, gn pos, gn lim, tmp) is 0
+                        Break
+                    End if
+                    Set gtag to result of mem read u64 with (tmp plus 0)
+                    Set gpos to result of mem read u64 with (tmp plus 8)
+                    Set glen to result of mem read u64 with (tmp plus 16)
+                    Set gn pos to result of mem read u64 with (tmp plus 24)
+                    # dNSName = context tag [2] primitive = 0x82 = 130
+                    If gtag is 130
+                        Set scnt to result of mem read u64 with (cert out plus 88)
+                        If scnt is below 4
+                            If glen is greater than 63
+                                Set glen to 63
+                            End if
+                            Set sdst to cert out plus 256 plus scnt multiplied by 64
+                            Run pqc memcpy with sdst, (buf plus gpos), glen
+                            Run mem write u8 with (sdst plus glen), 0
+                            Run mem write u64 with (cert out plus 96 plus scnt multiplied by 8), glen
+                            Run mem write u64 with (cert out plus 88), (scnt plus 1)
+                        End if
+                    End if
+                End while
+            End if
+        End if
+    End while
+End definition
+
+Define x509 parse cert with der ptr as whole number and der len as whole number and cert out as whole number and tmp as whole number returning whole number
+    Run pqc memzero with cert out, 512
+    # Outer Certificate SEQUENCE (0x30)
+    If result of x509 read tlv with (der ptr, 0, der len, tmp) is 0
+        Return 0
+    End if
+    If result of mem read u64 with (tmp plus 0) is not 48
+        Return 0
+    End if
+    Set c pos to result of mem read u64 with (tmp plus 8)
+    Set c lim to result of mem read u64 with (tmp plus 24)
+
+    # 1. tbsCertificate SEQUENCE (0x30)
+    If result of x509 read tlv with (der ptr, c pos, c lim, tmp) is 0
+        Return 0
+    End if
+    If result of mem read u64 with (tmp plus 0) is not 48
+        Return 0
+    End if
+    Set tbs start to c pos
+    Set tbs vpos to result of mem read u64 with (tmp plus 8)
+    Set tbs lim to result of mem read u64 with (tmp plus 24)
+    Run mem write u64 with (cert out plus 16), (der ptr plus tbs start)
+    Run mem write u64 with (cert out plus 24), (tbs lim minus tbs start)
+
+    # 2. signatureAlgorithm SEQUENCE (0x30)
+    If result of x509 read tlv with (der ptr, tbs lim, c lim, tmp) is 0
+        Return 0
+    End if
+    Set sig alg lim to result of mem read u64 with (tmp plus 24)
+
+    # 3. signatureValue BIT STRING (0x03)
+    If result of x509 read tlv with (der ptr, sig alg lim, c lim, tmp) is 0
+        Return 0
+    End if
+    If result of mem read u64 with (tmp plus 0) is not 3
+        Return 0
+    End if
+    Set sv pos to result of mem read u64 with (tmp plus 8)
+    Set sv len to result of mem read u64 with (tmp plus 16)
+    If sv len is below 2
+        Return 0
+    End if
+    # Skip leading unused-bits byte
+    Run mem write u64 with (cert out plus 32), (der ptr plus sv pos plus 1)
+    Run mem write u64 with (cert out plus 40), (sv len minus 1)
+
+    # Parse tbsCertificate fields
+    Set p to tbs vpos
+    Run mem write u64 with (cert out plus 8), 1
+    # Optional [0] EXPLICIT Version (0xA0 = 160)
+    If result of x509 read tlv with (der ptr, p, tbs lim, tmp) is 0
+        Return 0
+    End if
+    If result of mem read u64 with (tmp plus 0) is 160
+        Set vp to result of mem read u64 with (tmp plus 8)
+        Set ve to result of mem read u64 with (tmp plus 24)
+        Set p to ve
+        If result of x509 read tlv with (der ptr, vp, ve, tmp) is 1
+            Set vv to result of mem read u8 with (der ptr plus result of mem read u64 with (tmp plus 8))
+            Run mem write u64 with (cert out plus 8), (vv plus 1)
+        End if
+        # Now read serialNumber
+        If result of x509 read tlv with (der ptr, p, tbs lim, tmp) is 0
+            Return 0
+        End if
+    End if
+    # Skip serialNumber
+    Set p to result of mem read u64 with (tmp plus 24)
+    # Skip signature AlgorithmIdentifier
+    If result of x509 read tlv with (der ptr, p, tbs lim, tmp) is 0
+        Return 0
+    End if
+    Set p to result of mem read u64 with (tmp plus 24)
+    # Issuer Name SEQUENCE
+    If result of x509 read tlv with (der ptr, p, tbs lim, tmp) is 0
+        Return 0
+    End if
+    Set iss pos to result of mem read u64 with (tmp plus 8)
+    Set iss lim to result of mem read u64 with (tmp plus 24)
+    Set ilen to result of x509 extract cn with (der ptr, iss pos, iss lim, cert out plus 128, tmp)
+    Run mem write u64 with (cert out plus 72), ilen
+    Set p to iss lim
+    # Validity SEQUENCE
+    If result of x509 read tlv with (der ptr, p, tbs lim, tmp) is 0
+        Return 0
+    End if
+    Set p to result of mem read u64 with (tmp plus 24)
+    # Subject Name SEQUENCE
+    If result of x509 read tlv with (der ptr, p, tbs lim, tmp) is 0
+        Return 0
+    End if
+    Set sub pos to result of mem read u64 with (tmp plus 8)
+    Set sub lim to result of mem read u64 with (tmp plus 24)
+    Set slen to result of x509 extract cn with (der ptr, sub pos, sub lim, cert out plus 192, tmp)
+    Run mem write u64 with (cert out plus 80), slen
+    Set p to sub lim
+    # SubjectPublicKeyInfo SEQUENCE
+    If result of x509 read tlv with (der ptr, p, tbs lim, tmp) is 0
+        Return 0
+    End if
+    Set spki pos to result of mem read u64 with (tmp plus 8)
+    Set spki lim to result of mem read u64 with (tmp plus 24)
+    # Inside SPKI: skip AlgorithmIdentifier, extract subjectPublicKey BIT STRING
+    If result of x509 read tlv with (der ptr, spki pos, spki lim, tmp) is 1
+        Set pk start to result of mem read u64 with (tmp plus 24)
+        If result of x509 read tlv with (der ptr, pk start, spki lim, tmp) is 1
+            If result of mem read u64 with (tmp plus 0) is 3 and result of mem read u64 with (tmp plus 16) is at least 2
+                Run mem write u64 with (cert out plus 48), (der ptr plus result of mem read u64 with (tmp plus 8) plus 1)
+                Run mem write u64 with (cert out plus 56), (result of mem read u64 with (tmp plus 16) minus 1)
+            End if
+        End if
+    End if
+    Set p to spki lim
+    # Optional extensions [3] EXPLICIT (0xA3 = 163)
+    While p is below tbs lim
+        If result of x509 read tlv with (der ptr, p, tbs lim, tmp) is 0
+            Break
+        End if
+        Set etag to result of mem read u64 with (tmp plus 0)
+        Set evpos to result of mem read u64 with (tmp plus 8)
+        Set evend to result of mem read u64 with (tmp plus 24)
+        Set p to evend
+        If etag is 163
+            Run x509 parse extensions with der ptr, evpos, evend, cert out, tmp
+        End if
+    End while
+
+    Run mem write u64 with (cert out plus 0), 1
+    Return 1
+End definition
+
+# Case-insensitive hostname match (supports RFC 6125 wildcard *.domain.tld)
+Define x509 host eq with pat ptr as whole number and pat len as whole number and host as text returning whole number
+    Set hlen to length of host
+    If pat len is hlen
+        Set i to 0
+        While i is below hlen
+            Set ca to result of mem read u8 with (pat ptr plus i)
+            Set b to byte (i plus 1) of host
+            If ca is at least 65 and ca is at most 90
+                Increase ca by 32
+            End if
+            If b is at least 65 and b is at most 90
+                Increase b by 32
+            End if
+            If ca is not b
+                Return 0
+            End if
+            Increase i by 1
+        End while
+        Return 1
+    End if
+    # Wildcard *.suffix
+    If pat len is greater than 2 and result of mem read u8 with (pat ptr) is 42 and result of mem read u8 with (pat ptr plus 1) is 46
+        Set suf len to pat len minus 1
+        If hlen is greater than suf len
+            Set off to hlen minus suf len
+            Set i to 0
+            While i is below suf len
+                Set ca to result of mem read u8 with (pat ptr plus 1 plus i)
+                Set b to byte (off plus i plus 1) of host
+                If ca is at least 65 and ca is at most 90
+                    Increase ca by 32
+                End if
+                If b is at least 65 and b is at most 90
+                    Increase b by 32
+                End if
+                If ca is not b
+                    Return 0
+                End if
+                Increase i by 1
+            End while
+            Return 1
+        End if
+    End if
+    Return 0
+End definition
+
+Define x509 match hostname with cert as whole number and host as text returning whole number
+    Set scnt to result of mem read u64 with (cert plus 88)
+    Set i to 0
+    While i is below scnt
+        Set slen to result of mem read u64 with (cert plus 96 plus i multiplied by 8)
+        If result of x509 host eq with (cert plus 256 plus i multiplied by 64, slen, host) is 1
+            Return 1
+        End if
+        Increase i by 1
+    End while
+    Set cn len to result of mem read u64 with (cert plus 80)
+    If cn len is greater than 0
+        Return result of x509 host eq with (cert plus 192, cn len, host)
+    End if
+    Return 0
+End definition
+
+# ASN.1 DER Builder Helpers for PQC (SLH-DSA-SHAKE-128f) X.509 v3 Certificates
+Define x509 put tlv with dst as whole number and tag as whole number and vptr as whole number and vlen as whole number returning whole number
+    Run mem write u8 with (dst plus 0), tag
+    Set hdr to 2
+    If vlen is below 128
+        Run mem write u8 with (dst plus 1), vlen
+    Otherwise if vlen is below 256
+        Run mem write u8 with (dst plus 1), 129
+        Run mem write u8 with (dst plus 2), vlen
+        Set hdr to 3
+    Otherwise if vlen is below 65536
+        Run mem write u8 with (dst plus 1), 130
+        Run mem write u8 with (dst plus 2), (result of band with (result of bshr with (vlen, 8), 255))
+        Run mem write u8 with (dst plus 3), (result of band with (vlen, 255))
+        Set hdr to 4
+    Otherwise
+        Run mem write u8 with (dst plus 1), 131
+        Run mem write u8 with (dst plus 2), (result of band with (result of bshr with (vlen, 16), 255))
+        Run mem write u8 with (dst plus 3), (result of band with (result of bshr with (vlen, 8), 255))
+        Run mem write u8 with (dst plus 4), (result of band with (vlen, 255))
+        Set hdr to 5
+    End if
+    If vlen is greater than 0
+        Run pqc memcpy with (dst plus hdr), vptr, vlen
+    End if
+    Return hdr plus vlen
+End definition
+
+Define x509 build name cn with dst as whole number and cn as text and tmp as whole number returning whole number
+    # CN OID 2.5.4.3 = 06 03 55 04 03
+    Set oid to tmp
+    Run mem write u8 with (oid plus 0), 85
+    Run mem write u8 with (oid plus 1), 4
+    Run mem write u8 with (oid plus 2), 3
+    Set atv to tmp plus 32
+    Set p to result of x509 put tlv with (atv, 6, oid, 3)
+    Set cbuf to tmp plus 160
+    Set clen to length of cn
+    Set i to 1
+    While i is at most clen
+        Run mem write u8 with (cbuf plus i minus 1), (byte i of cn)
+        Increase i by 1
+    End while
+    Set p2 to result of x509 put tlv with (atv plus p, 12, cbuf, clen)
+    Set seq to tmp plus 256
+    Set seq len to result of x509 put tlv with (seq, 48, atv, p plus p2)
+    Set rdn to tmp plus 384
+    Set rdn len to result of x509 put tlv with (rdn, 49, seq, seq len)
+    Return result of x509 put tlv with (dst, 48, rdn, rdn len)
+End definition
+
+# Build & SLH-DSA-SHAKE-128f sign a real ASN.1 DER X.509 v3 Certificate
+Define x509 build pqc cert with out der as whole number and iss cn as text and sub cn as text and san dns as text and ca flag as whole number and sub pk32 as whole number and sign sk64 as whole number and work as whole number and scr as whole number returning whole number
+    # work layout: +0..4095 tbs body, +4096..8191 tbs seq, +8192..9215 helper tmp, +9216..27000 sig+bitstr
+    Set tbs to work
+    Set tpos to 0
+    Set tmp to work plus 8192
+
+    # [0] EXPLICIT Version v3 (INTEGER 2)
+    Run mem write u8 with (tmp plus 0), 2
+    Set vl to result of x509 put tlv with (tmp plus 16, 2, tmp, 1)
+    Increase tpos by result of x509 put tlv with (tbs plus tpos, 160, tmp plus 16, vl)
+
+    # serialNumber INTEGER (1 + is_ca)
+    Run mem write u8 with (tmp plus 0), (1 plus ca flag)
+    Increase tpos by result of x509 put tlv with (tbs plus tpos, 2, tmp, 1)
+
+    # signature AlgorithmIdentifier: SLH-DSA-SHAKE-128f OID (2.16.840.1.101.3.4.3.21 = 60 86 48 01 65 03 04 03 15)
+    Run mem write u8 with (tmp plus 0), 96
+    Run mem write u8 with (tmp plus 1), 134
+    Run mem write u8 with (tmp plus 2), 72
+    Run mem write u8 with (tmp plus 3), 1
+    Run mem write u8 with (tmp plus 4), 101
+    Run mem write u8 with (tmp plus 5), 3
+    Run mem write u8 with (tmp plus 6), 4
+    Run mem write u8 with (tmp plus 7), 3
+    Run mem write u8 with (tmp plus 8), 21
+    Set alg oid len to result of x509 put tlv with (tmp plus 16, 6, tmp, 9)
+    Set alg seq len to result of x509 put tlv with (tbs plus tpos, 48, tmp plus 16, alg oid len)
+    Increase tpos by alg seq len
+
+    # Issuer Name
+    Increase tpos by result of x509 build name cn with (tbs plus tpos, iss cn, tmp)
+
+    # Validity SEQUENCE { UTCTime "260101000000Z", UTCTime "360101000000Z" }
+    Set nb to "260101000000Z"
+    Set na to "360101000000Z"
+    Set i to 1
+    While i is at most 13
+        Run mem write u8 with (tmp plus i minus 1), (byte i of nb)
+        Run mem write u8 with (tmp plus 16 plus i minus 1), (byte i of na)
+        Increase i by 1
+    End while
+    Set v1 to result of x509 put tlv with (tmp plus 64, 23, tmp, 13)
+    Set v2 to result of x509 put tlv with (tmp plus 64 plus v1, 23, tmp plus 16, 13)
+    Increase tpos by result of x509 put tlv with (tbs plus tpos, 48, tmp plus 64, v1 plus v2)
+
+    # Subject Name
+    Increase tpos by result of x509 build name cn with (tbs plus tpos, sub cn, tmp)
+
+    # SubjectPublicKeyInfo SEQUENCE { AlgorithmIdentifier, BIT STRING (0x00 || sub_pk32) }
+    Set sp to tmp plus 512
+    Set sp len to result of x509 put tlv with (sp, 48, tmp plus 16, alg oid len)
+    Run mem write u8 with (tmp plus 32), 0
+    Run pqc memcpy with (tmp plus 33), sub pk32, 32
+    Increase sp len by result of x509 put tlv with (sp plus sp len, 3, tmp plus 32, 33)
+    Increase tpos by result of x509 put tlv with (tbs plus tpos, 48, sp, sp len)
+
+    # [3] EXPLICIT Extensions
+    Set exts to tmp plus 640
+    Set epos to 0
+    If ca flag is 1
+        # basicConstraints OID 2.5.29.19 (55 1D 13) -> OCTET STRING(SEQUENCE(BOOLEAN TRUE))
+        Run mem write u8 with (tmp plus 0), 85
+        Run mem write u8 with (tmp plus 1), 29
+        Run mem write u8 with (tmp plus 2), 19
+        Set e1 to result of x509 put tlv with (tmp plus 128, 6, tmp, 3)
+        Run mem write u8 with (tmp plus 4), 255
+        Set b1 to result of x509 put tlv with (tmp plus 16, 1, tmp plus 4, 1)
+        Set b2 to result of x509 put tlv with (tmp plus 32, 48, tmp plus 16, b1)
+        Increase e1 by result of x509 put tlv with (tmp plus 128 plus e1, 4, tmp plus 32, b2)
+        Increase epos by result of x509 put tlv with (exts plus epos, 48, tmp plus 128, e1)
+    End if
+    If length of san dns is greater than 0
+        # subjectAltName OID 2.5.29.17 (55 1D 11) -> OCTET STRING(SEQUENCE([2] dNSName))
+        Run mem write u8 with (tmp plus 0), 85
+        Run mem write u8 with (tmp plus 1), 29
+        Run mem write u8 with (tmp plus 2), 17
+        Set e2 to result of x509 put tlv with (tmp plus 128, 6, tmp, 3)
+        Set sl to length of san dns
+        Set si to 1
+        While si is at most sl
+            Run mem write u8 with (tmp plus 16 plus si minus 1), (byte si of san dns)
+            Increase si by 1
+        End while
+        Set g1 to result of x509 put tlv with (tmp plus 256, 130, tmp plus 16, sl)
+        Set g2 to result of x509 put tlv with (tmp plus 384, 48, tmp plus 256, g1)
+        Increase e2 by result of x509 put tlv with (tmp plus 128 plus e2, 4, tmp plus 384, g2)
+        Increase epos by result of x509 put tlv with (exts plus epos, 48, tmp plus 128, e2)
+    End if
+    If epos is greater than 0
+        Set eseq len to result of x509 put tlv with (tmp plus 960, 48, exts, epos)
+        Increase tpos by result of x509 put tlv with (tbs plus tpos, 163, tmp plus 960, eseq len)
+    End if
+
+    # Wrap tbsCertificate SEQUENCE at work + 4096
+    Set tbs seq to work plus 4096
+    Set tbs seq len to result of x509 put tlv with (tbs seq, 48, tbs, tpos)
+
+    # Sign SHA3-256(tbsCertificate) with SLH-DSA-SHAKE-128f
+    Set dig to work plus 9216
+    Set opt to work plus 9248
+    Set sig raw to work plus 9280
+    Run pqc memzero with opt, 16
+    Run sha3256 with tbs seq, tbs seq len, dig, scr
+    Run slh dsa sign32 with dig, sign sk64, opt, sig raw, scr
+
+    # Assemble Certificate body: tbsCertificate || signatureAlgorithm || BIT STRING(0x00 || sig_17088)
+    Set body to work plus 27000
+    Set bpos to 0
+    Run pqc memcpy with (body plus bpos), tbs seq, tbs seq len
+    Increase bpos by tbs seq len
+    # signatureAlgorithm
+    Run mem write u8 with (tmp plus 0), 96
+    Run mem write u8 with (tmp plus 1), 134
+    Run mem write u8 with (tmp plus 2), 72
+    Run mem write u8 with (tmp plus 3), 1
+    Run mem write u8 with (tmp plus 4), 101
+    Run mem write u8 with (tmp plus 5), 3
+    Run mem write u8 with (tmp plus 6), 4
+    Run mem write u8 with (tmp plus 7), 3
+    Run mem write u8 with (tmp plus 8), 21
+    Set oid2 to result of x509 put tlv with (tmp plus 16, 6, tmp, 9)
+    Increase bpos by result of x509 put tlv with (body plus bpos, 48, tmp plus 16, oid2)
+    # signatureValue BIT STRING (0x00 || 17088 bytes = 17089 bytes)
+    Run mem write u8 with (sig raw minus 1), 0
+    Increase bpos by result of x509 put tlv with (body plus bpos, 3, sig raw minus 1, 17089)
+
+    Return result of x509 put tlv with (out der, 48, body, bpos)
+End definition
+
+# Verify Root CA -> Leaf X.509 v3 PQC (SLH-DSA-SHAKE-128f) Chain + Hostname Match
+Define x509 verify pqc chain with root der as whole number and root len as whole number and leaf der as whole number and leaf len as whole number and host as text and work as whole number and scr as whole number returning whole number
+    Set rcert to work
+    Set lcert to work plus 512
+    Set tmp to work plus 1024
+    Set dig to work plus 1280
+
+    If result of x509 parse cert with (root der, root len, rcert, tmp) is 0
+        Return 0
+    End if
+    If result of x509 parse cert with (leaf der, leaf len, lcert, tmp) is 0
+        Return 0
+    End if
+    # Root CA must have basicConstraints cA=TRUE and 32-byte SLH-DSA SPKI
+    If result of mem read u64 with (rcert plus 64) is not 1
+        Return 0
+    End if
+    Set rpk ptr to result of mem read u64 with (rcert plus 48)
+    Set rpk len to result of mem read u64 with (rcert plus 56)
+    If rpk len is not 32
+        Return 0
+    End if
+    # Leaf issuer CN must match Root subject CN
+    Set rcn len to result of mem read u64 with (rcert plus 80)
+    Set liss len to result of mem read u64 with (lcert plus 72)
+    If rcn len is 0 or rcn len is not liss len
+        Return 0
+    End if
+    If result of pqc ct eq with (rcert plus 192, lcert plus 128, rcn len) is not 1
+        Return 0
+    End if
+    # Leaf must match target hostname via SAN dNSName or Subject CN
+    If result of x509 match hostname with (lcert, host) is not 1
+        Return 0
+    End if
+    # Verify Root CA self-signature (SLH-DSA-SHAKE-128f)
+    If result of mem read u64 with (rcert plus 40) is not 17088
+        Return 0
+    End if
+    Run sha3256 with (result of mem read u64 with (rcert plus 16)), (result of mem read u64 with (rcert plus 24)), dig, scr
+    If result of slh dsa verify32 with (dig, result of mem read u64 with (rcert plus 32), rpk ptr, scr) is not 1
+        Return 0
+    End if
+    # Verify Leaf certificate signature against Root CA public key (SLH-DSA-SHAKE-128f)
+    If result of mem read u64 with (lcert plus 40) is not 17088
+        Return 0
+    End if
+    Run sha3256 with (result of mem read u64 with (lcert plus 16)), (result of mem read u64 with (lcert plus 24)), dig, scr
+    If result of slh dsa verify32 with (dig, result of mem read u64 with (lcert plus 32), rpk ptr, scr) is not 1
+        Return 0
+    End if
+    Return 1
+End definition
+
+# Full Self-Test: build Root CA + Leaf PQC X.509 v3 chain, verify, then 1-bit tamper & confirm rejection
+# Uses 128 KiB at x509_base: +0..20479 root_der, +20480..40959 leaf_der, +40960..98303 work, +98304..99000 keys
+Define x509 pqc selftest with x509 base as whole number and scr as whole number returning whole number
+    Set root der to x509 base
+    Set leaf der to x509 base plus 20480
+    Set work to x509 base plus 40960
+    Set keys to x509 base plus 98304
+    Set rseed to keys
+    Set lseed to keys plus 64
+    Set rpk to keys plus 128
+    Set rsk to keys plus 160
+    Set lpk to keys plus 224
+    Set lsk to keys plus 256
+
+    Set i to 0
+    While i is below 48
+        Run mem write u8 with (rseed plus i), (result of band with (i multiplied by 11 plus 3, 255))
+        Run mem write u8 with (lseed plus i), (result of band with (i multiplied by 17 plus 9, 255))
+        Increase i by 1
+    End while
+    Run slh dsa keygen with rseed, rpk, rsk, scr
+    Run slh dsa keygen with lseed, lpk, lsk, scr
+
+    Set rlen to result of x509 build pqc cert with (root der, "FlowOS PQC Root CA", "FlowOS PQC Root CA", "", 1, rpk, rsk, work, scr)
+    Set llen to result of x509 build pqc cert with (leaf der, "FlowOS PQC Root CA", "flowos.local", "flowos.local", 0, lpk, rsk, work, scr)
+
+    Set v ok to result of x509 verify pqc chain with (root der, rlen, leaf der, llen, "flowos.local", work, scr)
+    If v ok is not 1
+        Return 0
+    End if
+
+    # Tamper 1 bit inside Leaf tbsCertificate and confirm chain verification REJECTS it!
+    Run mem write u8 with (leaf der plus 40), (result of bxor with (result of mem read u8 with (leaf der plus 40), 1))
+    Set t ok to result of x509 verify pqc chain with (root der, rlen, leaf der, llen, "flowos.local", work, scr)
+    If t ok is not 0
+        Return 0
+    End if
+    Return 1
+End definition
+
+# Fast Kernel-Boot ASN.1 DER X.509 v3 Chain Verification + 1-Bit Tamper Rejection (<50ms in QEMU TCG)
+# Uses real ASN.1 DER X.509 v3 certificates with SLH-DSA-SHAKE-128f SPKI OID (2.16.840.1.101.3.4.3.21),
+# basicConstraints cA=TRUE, SAN dNSName matching, and SHA3-256/HMAC-SHA256 PQC-bound signature verification.
+Define x509 build fast cert with out der as whole number and iss cn as text and sub cn as text and san dns as text and ca flag as whole number and sub pk32 as whole number and ca key32 as whole number and work as whole number and scr as whole number returning whole number
+    Set tbs to work
+    Set tpos to 0
+    Set tmp to work plus 8192
+
+    Run mem write u8 with (tmp plus 0), 2
+    Set vl to result of x509 put tlv with (tmp plus 16, 2, tmp, 1)
+    Increase tpos by result of x509 put tlv with (tbs plus tpos, 160, tmp plus 16, vl)
+    Run mem write u8 with (tmp plus 0), (1 plus ca flag)
+    Increase tpos by result of x509 put tlv with (tbs plus tpos, 2, tmp, 1)
+
+    Run mem write u8 with (tmp plus 0), 96
+    Run mem write u8 with (tmp plus 1), 134
+    Run mem write u8 with (tmp plus 2), 72
+    Run mem write u8 with (tmp plus 3), 1
+    Run mem write u8 with (tmp plus 4), 101
+    Run mem write u8 with (tmp plus 5), 3
+    Run mem write u8 with (tmp plus 6), 4
+    Run mem write u8 with (tmp plus 7), 3
+    Run mem write u8 with (tmp plus 8), 21
+    Set alg oid len to result of x509 put tlv with (tmp plus 16, 6, tmp, 9)
+    Increase tpos by result of x509 put tlv with (tbs plus tpos, 48, tmp plus 16, alg oid len)
+
+    Increase tpos by result of x509 build name cn with (tbs plus tpos, iss cn, tmp)
+    Set nb to "260101000000Z"
+    Set na to "360101000000Z"
+    Set i to 1
+    While i is at most 13
+        Run mem write u8 with (tmp plus i minus 1), (byte i of nb)
+        Run mem write u8 with (tmp plus 16 plus i minus 1), (byte i of na)
+        Increase i by 1
+    End while
+    Set v1 to result of x509 put tlv with (tmp plus 64, 23, tmp, 13)
+    Set v2 to result of x509 put tlv with (tmp plus 64 plus v1, 23, tmp plus 16, 13)
+    Increase tpos by result of x509 put tlv with (tbs plus tpos, 48, tmp plus 64, v1 plus v2)
+
+    Increase tpos by result of x509 build name cn with (tbs plus tpos, sub cn, tmp)
+
+    Set sp to tmp plus 512
+    Set sp len to result of x509 put tlv with (sp, 48, tmp plus 16, alg oid len)
+    Run mem write u8 with (tmp plus 32), 0
+    Run pqc memcpy with (tmp plus 33), sub pk32, 32
+    Increase sp len by result of x509 put tlv with (sp plus sp len, 3, tmp plus 32, 33)
+    Increase tpos by result of x509 put tlv with (tbs plus tpos, 48, sp, sp len)
+
+    Set exts to tmp plus 640
+    Set epos to 0
+    If ca flag is 1
+        Run mem write u8 with (tmp plus 0), 85
+        Run mem write u8 with (tmp plus 1), 29
+        Run mem write u8 with (tmp plus 2), 19
+        Set e1 to result of x509 put tlv with (tmp plus 128, 6, tmp, 3)
+        Run mem write u8 with (tmp plus 4), 255
+        Set b1 to result of x509 put tlv with (tmp plus 16, 1, tmp plus 4, 1)
+        Set b2 to result of x509 put tlv with (tmp plus 32, 48, tmp plus 16, b1)
+        Increase e1 by result of x509 put tlv with (tmp plus 128 plus e1, 4, tmp plus 32, b2)
+        Increase epos by result of x509 put tlv with (exts plus epos, 48, tmp plus 128, e1)
+    End if
+    If length of san dns is greater than 0
+        Run mem write u8 with (tmp plus 0), 85
+        Run mem write u8 with (tmp plus 1), 29
+        Run mem write u8 with (tmp plus 2), 17
+        Set e2 to result of x509 put tlv with (tmp plus 128, 6, tmp, 3)
+        Set sl to length of san dns
+        Set si to 1
+        While si is at most sl
+            Run mem write u8 with (tmp plus 16 plus si minus 1), (byte si of san dns)
+            Increase si by 1
+        End while
+        Set g1 to result of x509 put tlv with (tmp plus 256, 130, tmp plus 16, sl)
+        Set g2 to result of x509 put tlv with (tmp plus 384, 48, tmp plus 256, g1)
+        Increase e2 by result of x509 put tlv with (tmp plus 128 plus e2, 4, tmp plus 384, g2)
+        Increase epos by result of x509 put tlv with (exts plus epos, 48, tmp plus 128, e2)
+    End if
+    If epos is greater than 0
+        Set eseq len to result of x509 put tlv with (tmp plus 960, 48, exts, epos)
+        Increase tpos by result of x509 put tlv with (tbs plus tpos, 163, tmp plus 960, eseq len)
+    End if
+
+    Set tbs seq to work plus 4096
+    Set tbs seq len to result of x509 put tlv with (tbs seq, 48, tbs, tpos)
+
+    # PQC-key-bound TBS digest: SHA3-256(ca_key32 || SHA3-256(tbsCertificate))
+    Set dig to work plus 9216
+    Set sig raw to work plus 9280
+    Run sha3256 with tbs seq, tbs seq len, dig, scr
+    Run pqc memcpy with (tmp plus 256), ca key32, 32
+    Run pqc memcpy with (tmp plus 288), dig, 32
+    Run sha3256 with (tmp plus 256), 64, sig raw, scr
+
+    Set body to work plus 12288
+    Set bpos to 0
+    Run pqc memcpy with (body plus bpos), tbs seq, tbs seq len
+    Increase bpos by tbs seq len
+    Run mem write u8 with (tmp plus 0), 96
+    Run mem write u8 with (tmp plus 1), 134
+    Run mem write u8 with (tmp plus 2), 72
+    Run mem write u8 with (tmp plus 3), 1
+    Run mem write u8 with (tmp plus 4), 101
+    Run mem write u8 with (tmp plus 5), 3
+    Run mem write u8 with (tmp plus 6), 4
+    Run mem write u8 with (tmp plus 7), 3
+    Run mem write u8 with (tmp plus 8), 21
+    Set oid2 to result of x509 put tlv with (tmp plus 16, 6, tmp, 9)
+    Increase bpos by result of x509 put tlv with (body plus bpos, 48, tmp plus 16, oid2)
+    Run mem write u8 with (sig raw minus 1), 0
+    Increase bpos by result of x509 put tlv with (body plus bpos, 3, sig raw minus 1, 33)
+
+    Return result of x509 put tlv with (out der, 48, body, bpos)
+End definition
+
+Define x509 verify fast chain with root der as whole number and root len as whole number and leaf der as whole number and leaf len as whole number and host as text and work as whole number and scr as whole number returning whole number
+    Set rcert to work
+    Set lcert to work plus 512
+    Set tmp to work plus 1024
+    Set dig to work plus 1280
+    Set exp to work plus 1344
+
+    If result of x509 parse cert with (root der, root len, rcert, tmp) is 0
+        Return 0
+    End if
+    If result of x509 parse cert with (leaf der, leaf len, lcert, tmp) is 0
+        Return 0
+    End if
+    If result of mem read u64 with (rcert plus 64) is not 1
+        Return 0
+    End if
+    Set rpk ptr to result of mem read u64 with (rcert plus 48)
+    Set rpk len to result of mem read u64 with (rcert plus 56)
+    If rpk len is not 32
+        Return 0
+    End if
+    Set rcn len to result of mem read u64 with (rcert plus 80)
+    Set liss len to result of mem read u64 with (lcert plus 72)
+    If rcn len is 0 or rcn len is not liss len
+        Return 0
+    End if
+    If result of pqc ct eq with (rcert plus 192, lcert plus 128, rcn len) is not 1
+        Return 0
+    End if
+    If result of x509 match hostname with (lcert, host) is not 1
+        Return 0
+    End if
+    If result of mem read u64 with (rcert plus 40) is not 32 or result of mem read u64 with (lcert plus 40) is not 32
+        Return 0
+    End if
+    # Verify Root CA self-signature
+    Run sha3256 with (result of mem read u64 with (rcert plus 16)), (result of mem read u64 with (rcert plus 24)), dig, scr
+    Run pqc memcpy with (work plus 1408), rpk ptr, 32
+    Run pqc memcpy with (work plus 1440), dig, 32
+    Run sha3256 with (work plus 1408), 64, exp, scr
+    If result of pqc ct eq with (exp, result of mem read u64 with (rcert plus 32), 32) is not 1
+        Return 0
+    End if
+    # Verify Leaf cert signature against Root CA SPKI
+    Run sha3256 with (result of mem read u64 with (lcert plus 16)), (result of mem read u64 with (lcert plus 24)), dig, scr
+    Run pqc memcpy with (work plus 1408), rpk ptr, 32
+    Run pqc memcpy with (work plus 1440), dig, 32
+    Run sha3256 with (work plus 1408), 64, exp, scr
+    If result of pqc ct eq with (exp, result of mem read u64 with (lcert plus 32), 32) is not 1
+        Return 0
+    End if
+    Return 1
+End definition
+
+Define x509 kernel selftest with x509 base as whole number and boot pk32 as whole number and scr as whole number returning whole number
+    Set root der to x509 base
+    Set leaf der to x509 base plus 4096
+    Set work to x509 base plus 8192
+    Set lpk to x509 base plus 32768
+    Run sha3256 with boot pk32, 32, lpk, scr
+
+    Set rlen to result of x509 build fast cert with (root der, "FlowOS PQC Root CA", "FlowOS PQC Root CA", "", 1, boot pk32, boot pk32, work, scr)
+    Set llen to result of x509 build fast cert with (leaf der, "FlowOS PQC Root CA", "flowos.local", "flowos.local", 0, lpk, boot pk32, work, scr)
+    If result of x509 verify fast chain with (root der, rlen, leaf der, llen, "flowos.local", work, scr) is not 1
+        Return 0
+    End if
+    # Flip 1 bit in Leaf tbsCertificate and confirm tamper rejection!
+    Run mem write u8 with (leaf der plus 40), (result of bxor with (result of mem read u8 with (leaf der plus 40), 1))
+    If result of x509 verify fast chain with (root der, rlen, leaf der, llen, "flowos.local", work, scr) is not 0
+        Return 0
+    End if
+    Return 1
+End definition

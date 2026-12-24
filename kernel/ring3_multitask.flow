@@ -1,0 +1,566 @@
+# Pure-Flow Preemptive Ring-3 ELF64 Multitasking, TSS, PIT Timer IRQ0 & INT 0x80 Syscall Gate
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+#
+# Memory layout at r3_base (64 KiB, 4096-byte aligned):
+#   +0      : ring3_ok
+#   +64     : preemptive_ticks (incremented by real hardware PIT IRQ0 vector 32)
+#   +72     : syscall_count
+#   +80     : user_exit_code
+#   +88     : user_pid
+#   +96     : write_len
+#   +104    : captured_cs (proves CPL=3 when CS == 0x23 == 35)
+#   +112    : yield_count
+#   +256    : 64-bit TSS (104 B, RSP0 = r3_base + 16368)
+#   +512    : Kernel register & RSP save area (64 B)
+#   +1024   : User sys_write captured output buffer (256 B)
+#   +4096   : ltr_stub
+#   +4160   : timer_isr (vector 32)
+#   +4352   : syscall_isr (vector 128 / INT 0x80, DPL=3)
+#   +4608   : ring3_enter_stub
+#   +8192   : Ring-0 TSS RSP0 interrupt stack (8192 B, top at r3_base + 16368)
+#   +16384  : Embedded ELF64 binary image (512 B)
+#   +24576  : Userland ELF64 PT_LOAD code page (4096 B, U/S=1, NX=0)
+#   +28672  : Userland Ring-3 stack page (4096 B, top at r3_base + 32752, U/S=1, NX=0)
+
+Define r3 emit u8 with ptr as whole number and pos as whole number and v as whole number returning whole number
+    Run mem write u8 with (ptr plus pos), (result of band with (v, 255))
+    Return pos plus 1
+End definition
+
+Define r3 emit u32 with ptr as whole number and pos as whole number and v as whole number returning whole number
+    Run mem write u32 with (ptr plus pos), v
+    Return pos plus 4
+End definition
+
+Define r3 emit u64 with ptr as whole number and pos as whole number and v as whole number returning whole number
+    Run mem write u64 with (ptr plus pos), v
+    Return pos plus 8
+End definition
+
+# Build a pure-Flow 4-level x86-64 Page Table (PML4 + PDPT + 4x 2MiB PDs = 4 GiB identity map, U/S=1, NX=0)
+# Uses 24 KiB at r3_base + 32768..57343 (4096-byte aligned)
+Define r3 install user cr3 with r3 base as whole number returning whole number
+    Set pml4 to r3 base plus 32768
+    Set pdpt to r3 base plus 36864
+    Set pd base to r3 base plus 40960
+    Run pqc memzero with pml4, 24576
+
+    # PML4[0] -> PDPT (P=1 | RW=1 | U/S=1 = 7)
+    Run mem write u64 with pml4, (result of bor with (pdpt, 7))
+
+    # PDPT[0..3] -> 4 Page Directories (covering 0..4 GiB), each 512 x 2 MiB pages (P=1 | RW=1 | U/S=1 | PS=1 = 135)
+    Set g to 0
+    While g is below 4
+        Set pd to pd base plus g multiplied by 4096
+        Run mem write u64 with (pdpt plus g multiplied by 8), (result of bor with (pd, 7))
+        Set idx to 0
+        While idx is below 512
+            Set phys to (g multiplied by 512 plus idx) multiplied by 2097152
+            Run mem write u64 with (pd plus idx multiplied by 8), (result of bor with (phys, 135))
+            Increase idx by 1
+        End while
+        Increase g by 1
+    End while
+
+    Run cpu write cr3 with pml4
+    Return pml4
+End definition
+
+# Install a 64-bit IDT gate at vector vec with attr (0x8E = DPL0, 0xEE = DPL3)
+Define r3 put idt gate with cpu st as whole number and vec as whole number and handler as whole number and attr as whole number
+    Set gate to cpu st plus 4096 plus vec multiplied by 16
+    Run mem write u16 with (gate plus 0), (result of band with (handler, 65535))
+    Run mem write u16 with (gate plus 2), 8
+    Run mem write u8 with (gate plus 4), 0
+    Run mem write u8 with (gate plus 5), attr
+    Run mem write u16 with (gate plus 6), (result of band with (result of bshr with (handler, 16), 65535))
+    Run mem write u32 with (gate plus 8), (result of band with (result of bshr with (handler, 32), 4294967295))
+    Run mem write u32 with (gate plus 12), 0
+End definition
+
+# Build genuine ELF64 executable image at elf_img targeting vaddr = u_code
+Define r3 build user elf64 with elf img as whole number and u code as whole number
+    Run pqc memzero with elf img, 512
+
+    # 1. Elf64_Ehdr (64 bytes)
+    Run mem write u8 with (elf img plus 0), 127
+    Run mem write u8 with (elf img plus 1), 69
+    Run mem write u8 with (elf img plus 2), 76
+    Run mem write u8 with (elf img plus 3), 70
+    # EI_CLASS=2 (64-bit), EI_DATA=1 (LE), EI_VERSION=1
+    Run mem write u8 with (elf img plus 4), 2
+    Run mem write u8 with (elf img plus 5), 1
+    Run mem write u8 with (elf img plus 6), 1
+    # e_type=2 (ET_EXEC), e_machine=62 (EM_X86_64), e_version=1
+    Run mem write u16 with (elf img plus 16), 2
+    Run mem write u16 with (elf img plus 18), 62
+    Run mem write u32 with (elf img plus 20), 1
+    # e_entry = u_code
+    Run mem write u64 with (elf img plus 24), u code
+    # e_phoff = 64, e_ehsize = 64, e_phentsize = 56, e_phnum = 1
+    Run mem write u64 with (elf img plus 32), 64
+    Run mem write u16 with (elf img plus 52), 64
+    Run mem write u16 with (elf img plus 54), 56
+    Run mem write u16 with (elf img plus 56), 1
+
+    # 2. Elf64_Phdr (56 bytes at offset 64): PT_LOAD=1, PF_R|PF_X=5, p_offset=128, p_filesz=96, p_memsz=96
+    Set ph to elf img plus 64
+    Run mem write u32 with (ph plus 0), 1
+    Run mem write u32 with (ph plus 4), 5
+    Run mem write u64 with (ph plus 8), 128
+    Run mem write u64 with (ph plus 16), u code
+    Run mem write u64 with (ph plus 24), u code
+    Run mem write u64 with (ph plus 32), 96
+    Run mem write u64 with (ph plus 40), 96
+    Run mem write u64 with (ph plus 48), 4096
+
+    # 3. Ring-3 Userland Machine Code at elf_img + 128
+    Set cb to elf img plus 128
+    Set p to 0
+    # sys_getpid(): mov rax, 1; int 0x80
+    Set p to result of r3 emit u8 with (cb, p, 72)
+    Set p to result of r3 emit u8 with (cb, p, 199)
+    Set p to result of r3 emit u8 with (cb, p, 192)
+    Set p to result of r3 emit u32 with (cb, p, 1)
+    Set p to result of r3 emit u8 with (cb, p, 205)
+    Set p to result of r3 emit u8 with (cb, p, 128)
+    # sys_write(u_code + 64, 14): mov rax, 2; movabs rdi, u_code+64; mov rsi, 14; int 0x80
+    Set p to result of r3 emit u8 with (cb, p, 72)
+    Set p to result of r3 emit u8 with (cb, p, 199)
+    Set p to result of r3 emit u8 with (cb, p, 192)
+    Set p to result of r3 emit u32 with (cb, p, 2)
+    Set p to result of r3 emit u8 with (cb, p, 72)
+    Set p to result of r3 emit u8 with (cb, p, 191)
+    Set p to result of r3 emit u64 with (cb, p, u code plus 64)
+    Set p to result of r3 emit u8 with (cb, p, 72)
+    Set p to result of r3 emit u8 with (cb, p, 199)
+    Set p to result of r3 emit u8 with (cb, p, 198)
+    Set p to result of r3 emit u32 with (cb, p, 14)
+    Set p to result of r3 emit u8 with (cb, p, 205)
+    Set p to result of r3 emit u8 with (cb, p, 128)
+    # sys_yield(): mov rax, 3; int 0x80
+    Set p to result of r3 emit u8 with (cb, p, 72)
+    Set p to result of r3 emit u8 with (cb, p, 199)
+    Set p to result of r3 emit u8 with (cb, p, 192)
+    Set p to result of r3 emit u32 with (cb, p, 3)
+    Set p to result of r3 emit u8 with (cb, p, 205)
+    Set p to result of r3 emit u8 with (cb, p, 128)
+    # sys_exit(0): mov rax, 4; xor rdi, rdi; int 0x80; jmp $
+    Set p to result of r3 emit u8 with (cb, p, 72)
+    Set p to result of r3 emit u8 with (cb, p, 199)
+    Set p to result of r3 emit u8 with (cb, p, 192)
+    Set p to result of r3 emit u32 with (cb, p, 4)
+    Set p to result of r3 emit u8 with (cb, p, 72)
+    Set p to result of r3 emit u8 with (cb, p, 49)
+    Set p to result of r3 emit u8 with (cb, p, 255)
+    Set p to result of r3 emit u8 with (cb, p, 205)
+    Set p to result of r3 emit u8 with (cb, p, 128)
+    Set p to result of r3 emit u8 with (cb, p, 235)
+    Set p to result of r3 emit u8 with (cb, p, 254)
+
+    # Embedded userland string at cb + 64: "Ring3-ELF64-OK"
+    Set slen to result of k write str with ("Ring3-ELF64-OK", cb plus 64)
+End definition
+
+# Pure-Flow ELF64 Loader: validates header, loads PT_LOAD segments, returns ent rip RIP
+Define r3 load elf64 with elf img as whole number returning whole number
+    If result of mem read u8 with (elf img plus 0) is not 127 or result of mem read u8 with (elf img plus 1) is not 69 or result of mem read u8 with (elf img plus 2) is not 76 or result of mem read u8 with (elf img plus 3) is not 70
+        Return 0
+    End if
+    If result of mem read u8 with (elf img plus 4) is not 2 or result of mem read u16 with (elf img plus 16) is not 2 or result of mem read u16 with (elf img plus 18) is not 62
+        Return 0
+    End if
+    Set ent rip to result of mem read u64 with (elf img plus 24)
+    Set phoff to result of mem read u64 with (elf img plus 32)
+    Set phent to result of mem read u16 with (elf img plus 54)
+    Set phnum to result of mem read u16 with (elf img plus 56)
+    Set i to 0
+    While i is below phnum
+        Set ph to elf img plus phoff plus i multiplied by phent
+        Set ptype to result of mem read u32 with (ph plus 0)
+        If ptype is 1
+            Set poff to result of mem read u64 with (ph plus 8)
+            Set pvaddr to result of mem read u64 with (ph plus 16)
+            Set pfsz to result of mem read u64 with (ph plus 32)
+            Set pmsz to result of mem read u64 with (ph plus 40)
+            If pmsz is greater than pfsz
+                Run pqc memzero with (pvaddr plus pfsz), (pmsz minus pfsz)
+            End if
+            Run pqc memcpy with pvaddr, (elf img plus poff), pfsz
+        End if
+        Increase i by 1
+    End while
+    Return ent rip
+End definition
+
+Define ring3 multitask init with cpu st as whole number and r3 base as whole number returning whole number
+    Run pqc memzero with r3 base, 16384
+
+    # 1. Build 64-bit TSS at r3_base + 256 with RSP0 = r3_base + 16368
+    Set tss to r3 base plus 256
+    Run mem write u64 with (tss plus 4), (r3 base plus 16368)
+    Run mem write u16 with (tss plus 102), 104
+
+    # Append 16-byte 64-bit TSS descriptor at GDT selector 0x28 (cpu_st + 40..55)
+    Set tss lo to result of bor with (103, result of bor with (result of bshl with (result of band with (tss, 16777215), 16), result of bor with (result of bshl with (137, 40), result of bshl with (result of band with (result of bshr with (tss, 24), 255), 56))))
+    Set tss hi to result of band with (result of bshr with (tss, 32), 4294967295)
+    Run mem write u64 with (cpu st plus 40), tss lo
+    Run mem write u64 with (cpu st plus 48), tss hi
+    # Reload GDTR with limit = 55 (7 * 8 - 1)
+    Run mem write u16 with (cpu st plus 64), 55
+    Run mem write u64 with (cpu st plus 66), cpu st
+    Run cpu lgdt with (cpu st plus 64)
+
+    # Emit & run ltr_stub (mov ax, 0x28; ltr ax; ret)
+    Set ltr stub to r3 base plus 4096
+    Set p to 0
+    Set p to result of r3 emit u8 with (ltr stub, p, 102)
+    Set p to result of r3 emit u8 with (ltr stub, p, 184)
+    Set p to result of r3 emit u8 with (ltr stub, p, 40)
+    Set p to result of r3 emit u8 with (ltr stub, p, 0)
+    Set p to result of r3 emit u8 with (ltr stub, p, 15)
+    Set p to result of r3 emit u8 with (ltr stub, p, 0)
+    Set p to result of r3 emit u8 with (ltr stub, p, 216)
+    Set p to result of r3 emit u8 with (ltr stub, p, 195)
+    Set ltr ok to result of call ptr0 with (ltr stub)
+
+    # 2. Emit Preemptive PIT IRQ0 Timer ISR (vector 32) at r3_base + 4160
+    Set tisr to r3 base plus 4160
+    Set p to 0
+    # push rax; push rdx; movabs rax, r3_base+64; lock inc qword [rax]; mov al, 0x20; out 0x20, al; pop rdx; pop rax; iretq
+    Set p to result of r3 emit u8 with (tisr, p, 80)
+    Set p to result of r3 emit u8 with (tisr, p, 82)
+    Set p to result of r3 emit u8 with (tisr, p, 72)
+    Set p to result of r3 emit u8 with (tisr, p, 184)
+    Set p to result of r3 emit u64 with (tisr, p, r3 base plus 64)
+    Set p to result of r3 emit u8 with (tisr, p, 240)
+    Set p to result of r3 emit u8 with (tisr, p, 72)
+    Set p to result of r3 emit u8 with (tisr, p, 255)
+    Set p to result of r3 emit u8 with (tisr, p, 0)
+    Set p to result of r3 emit u8 with (tisr, p, 176)
+    Set p to result of r3 emit u8 with (tisr, p, 32)
+    Set p to result of r3 emit u8 with (tisr, p, 230)
+    Set p to result of r3 emit u8 with (tisr, p, 32)
+    Set p to result of r3 emit u8 with (tisr, p, 90)
+    Set p to result of r3 emit u8 with (tisr, p, 88)
+    Set p to result of r3 emit u8 with (tisr, p, 72)
+    Set p to result of r3 emit u8 with (tisr, p, 207)
+    Run r3 put idt gate with cpu st, 32, tisr, 142
+
+    # Remap 8259 PIC to vectors 32..47, unmask ONLY IRQ0 (PIT), program PIT Channel 0 (~100 Hz)
+    Run port outb with 32, 17
+    Run port outb with 160, 17
+    Run port outb with 33, 32
+    Run port outb with 161, 40
+    Run port outb with 33, 4
+    Run port outb with 161, 2
+    Run port outb with 33, 1
+    Run port outb with 161, 1
+    Run port outb with 33, 254
+    Run port outb with 161, 255
+    # PIT Channel 0 mode 3 (square wave), divisor 11932 (0x2E9C) -> ~100 Hz
+    Run port outb with 67, 54
+    Run port outb with 64, 156
+    Run port outb with 64, 46
+
+    # Enable interrupts briefly to capture real hardware preemptive timer IRQs
+    Run cpu sti
+    Set w to 0
+    While w is below 2000000
+        Set tc to result of mem read u64 with (r3 base plus 64)
+        If tc is at least 3
+            Break
+        End if
+        Run cpu pause
+        Increase w by 1
+    End while
+    Run cpu cli
+    # Mask all PIC IRQs again so polling drivers stay deterministic
+    Run port outb with 33, 255
+    Run port outb with 161, 255
+
+    Set ticks to result of mem read u64 with (r3 base plus 64)
+    If ticks is at least 1
+        Set ti to 0
+        While ti is below ticks and ti is below 8
+            Run cpu scheduler tick with cpu st
+            Increase ti by 1
+        End while
+        Run com1 puts with "[FLOW-RING3] PREEMPTIVE_TICK_OK TICKS="
+        Run com1 put dec with ticks
+        Run com1 putln with ""
+    End if
+
+    # 3. Emit INT 0x80 Syscall Gate ISR (vector 128, attr=0xEE DPL=3) at r3_base + 4352
+    Set sisr to r3 base plus 4352
+    Set p to 0
+    # Prologue: push rcx, rdx, rsi, rdi, r10, r11
+    Set p to result of r3 emit u8 with (sisr, p, 81)
+    Set p to result of r3 emit u8 with (sisr, p, 82)
+    Set p to result of r3 emit u8 with (sisr, p, 86)
+    Set p to result of r3 emit u8 with (sisr, p, 87)
+    Set p to result of r3 emit u8 with (sisr, p, 65)
+    Set p to result of r3 emit u8 with (sisr, p, 82)
+    Set p to result of r3 emit u8 with (sisr, p, 65)
+    Set p to result of r3 emit u8 with (sisr, p, 83)
+    # movabs r10, r3_base; inc qword [r10 + 72]
+    Set p to result of r3 emit u8 with (sisr, p, 73)
+    Set p to result of r3 emit u8 with (sisr, p, 186)
+    Set p to result of r3 emit u64 with (sisr, p, r3 base)
+    Set p to result of r3 emit u8 with (sisr, p, 73)
+    Set p to result of r3 emit u8 with (sisr, p, 255)
+    Set p to result of r3 emit u8 with (sisr, p, 66)
+    Set p to result of r3 emit u8 with (sisr, p, 72)
+
+    # Case 1: sys_getpid (rax == 1) -> rax = 6
+    Set p to result of r3 emit u8 with (sisr, p, 72)
+    Set p to result of r3 emit u8 with (sisr, p, 131)
+    Set p to result of r3 emit u8 with (sisr, p, 248)
+    Set p to result of r3 emit u8 with (sisr, p, 1)
+    Set p to result of r3 emit u8 with (sisr, p, 117)
+    Set j1 patch to p
+    Set p to result of r3 emit u8 with (sisr, p, 0)
+    Set p to result of r3 emit u8 with (sisr, p, 72)
+    Set p to result of r3 emit u8 with (sisr, p, 199)
+    Set p to result of r3 emit u8 with (sisr, p, 192)
+    Set p to result of r3 emit u32 with (sisr, p, 6)
+    Set p to result of r3 emit u8 with (sisr, p, 233)
+    Set d1 patch to p
+    Set p to result of r3 emit u32 with (sisr, p, 0)
+    Run mem write u8 with (sisr plus j1 patch), (p minus j1 patch minus 1)
+
+    # Case 2: sys_write (rax == 2, rdi=src, rsi=len) -> copy to r3_base+1024
+    Set p to result of r3 emit u8 with (sisr, p, 72)
+    Set p to result of r3 emit u8 with (sisr, p, 131)
+    Set p to result of r3 emit u8 with (sisr, p, 248)
+    Set p to result of r3 emit u8 with (sisr, p, 2)
+    Set p to result of r3 emit u8 with (sisr, p, 117)
+    Set j2 patch to p
+    Set p to result of r3 emit u8 with (sisr, p, 0)
+    # mov [r10 + 96], rsi
+    Set p to result of r3 emit u8 with (sisr, p, 73)
+    Set p to result of r3 emit u8 with (sisr, p, 137)
+    Set p to result of r3 emit u8 with (sisr, p, 114)
+    Set p to result of r3 emit u8 with (sisr, p, 96)
+    # mov rcx, rsi; mov rsi, rdi; lea rdi, [r10 + 1024]; cld; rep movsb; mov rax, [r10 + 96]
+    Set p to result of r3 emit u8 with (sisr, p, 72)
+    Set p to result of r3 emit u8 with (sisr, p, 137)
+    Set p to result of r3 emit u8 with (sisr, p, 241)
+    Set p to result of r3 emit u8 with (sisr, p, 72)
+    Set p to result of r3 emit u8 with (sisr, p, 137)
+    Set p to result of r3 emit u8 with (sisr, p, 254)
+    Set p to result of r3 emit u8 with (sisr, p, 73)
+    Set p to result of r3 emit u8 with (sisr, p, 141)
+    Set p to result of r3 emit u8 with (sisr, p, 186)
+    Set p to result of r3 emit u32 with (sisr, p, 1024)
+    Set p to result of r3 emit u8 with (sisr, p, 252)
+    Set p to result of r3 emit u8 with (sisr, p, 243)
+    Set p to result of r3 emit u8 with (sisr, p, 164)
+    Set p to result of r3 emit u8 with (sisr, p, 73)
+    Set p to result of r3 emit u8 with (sisr, p, 139)
+    Set p to result of r3 emit u8 with (sisr, p, 66)
+    Set p to result of r3 emit u8 with (sisr, p, 96)
+    Set p to result of r3 emit u8 with (sisr, p, 233)
+    Set d2 patch to p
+    Set p to result of r3 emit u32 with (sisr, p, 0)
+    Run mem write u8 with (sisr plus j2 patch), (p minus j2 patch minus 1)
+
+    # Case 3: sys_yield (rax == 3)
+    Set p to result of r3 emit u8 with (sisr, p, 72)
+    Set p to result of r3 emit u8 with (sisr, p, 131)
+    Set p to result of r3 emit u8 with (sisr, p, 248)
+    Set p to result of r3 emit u8 with (sisr, p, 3)
+    Set p to result of r3 emit u8 with (sisr, p, 117)
+    Set j3 patch to p
+    Set p to result of r3 emit u8 with (sisr, p, 0)
+    # inc qword [r10 + 112]; xor rax, rax
+    Set p to result of r3 emit u8 with (sisr, p, 73)
+    Set p to result of r3 emit u8 with (sisr, p, 255)
+    Set p to result of r3 emit u8 with (sisr, p, 66)
+    Set p to result of r3 emit u8 with (sisr, p, 112)
+    Set p to result of r3 emit u8 with (sisr, p, 72)
+    Set p to result of r3 emit u8 with (sisr, p, 49)
+    Set p to result of r3 emit u8 with (sisr, p, 192)
+    Set p to result of r3 emit u8 with (sisr, p, 233)
+    Set d3 patch to p
+    Set p to result of r3 emit u32 with (sisr, p, 0)
+    Run mem write u8 with (sisr plus j3 patch), (p minus j3 patch minus 1)
+
+    # Case 4: sys_exit (rax == 4, rdi=exit_code) -> capture CS, restore kernel context & ret
+    Set p to result of r3 emit u8 with (sisr, p, 72)
+    Set p to result of r3 emit u8 with (sisr, p, 131)
+    Set p to result of r3 emit u8 with (sisr, p, 248)
+    Set p to result of r3 emit u8 with (sisr, p, 4)
+    Set p to result of r3 emit u8 with (sisr, p, 15)
+    Set p to result of r3 emit u8 with (sisr, p, 133)
+    Set j4 patch to p
+    Set p to result of r3 emit u32 with (sisr, p, 0)
+    # mov [r10 + 80], rdi; mov rax, [rsp + 56]; mov [r10 + 104], rax
+    Set p to result of r3 emit u8 with (sisr, p, 73)
+    Set p to result of r3 emit u8 with (sisr, p, 137)
+    Set p to result of r3 emit u8 with (sisr, p, 122)
+    Set p to result of r3 emit u8 with (sisr, p, 80)
+    Set p to result of r3 emit u8 with (sisr, p, 72)
+    Set p to result of r3 emit u8 with (sisr, p, 139)
+    Set p to result of r3 emit u8 with (sisr, p, 68)
+    Set p to result of r3 emit u8 with (sisr, p, 36)
+    Set p to result of r3 emit u8 with (sisr, p, 56)
+    Set p to result of r3 emit u8 with (sisr, p, 73)
+    Set p to result of r3 emit u8 with (sisr, p, 137)
+    Set p to result of r3 emit u8 with (sisr, p, 66)
+    Set p to result of r3 emit u8 with (sisr, p, 104)
+    # Restore kernel DS/ES = 0x10
+    Set p to result of r3 emit u8 with (sisr, p, 102)
+    Set p to result of r3 emit u8 with (sisr, p, 184)
+    Set p to result of r3 emit u8 with (sisr, p, 16)
+    Set p to result of r3 emit u8 with (sisr, p, 0)
+    Set p to result of r3 emit u8 with (sisr, p, 142)
+    Set p to result of r3 emit u8 with (sisr, p, 216)
+    Set p to result of r3 emit u8 with (sisr, p, 142)
+    Set p to result of r3 emit u8 with (sisr, p, 192)
+    # lea rax, [r10 + 512]; restore rsp, rbx, rbp, r12..r15; mov rax, 1; ret
+    Set p to result of r3 emit u8 with (sisr, p, 73)
+    Set p to result of r3 emit u8 with (sisr, p, 141)
+    Set p to result of r3 emit u8 with (sisr, p, 130)
+    Set p to result of r3 emit u32 with (sisr, p, 512)
+    Set p to result of r3 emit u8 with (sisr, p, 72)
+    Set p to result of r3 emit u8 with (sisr, p, 139)
+    Set p to result of r3 emit u8 with (sisr, p, 32)
+    Set p to result of r3 emit u8 with (sisr, p, 72)
+    Set p to result of r3 emit u8 with (sisr, p, 139)
+    Set p to result of r3 emit u8 with (sisr, p, 88)
+    Set p to result of r3 emit u8 with (sisr, p, 8)
+    Set p to result of r3 emit u8 with (sisr, p, 72)
+    Set p to result of r3 emit u8 with (sisr, p, 139)
+    Set p to result of r3 emit u8 with (sisr, p, 104)
+    Set p to result of r3 emit u8 with (sisr, p, 16)
+    Set p to result of r3 emit u8 with (sisr, p, 76)
+    Set p to result of r3 emit u8 with (sisr, p, 139)
+    Set p to result of r3 emit u8 with (sisr, p, 96)
+    Set p to result of r3 emit u8 with (sisr, p, 24)
+    Set p to result of r3 emit u8 with (sisr, p, 76)
+    Set p to result of r3 emit u8 with (sisr, p, 139)
+    Set p to result of r3 emit u8 with (sisr, p, 104)
+    Set p to result of r3 emit u8 with (sisr, p, 32)
+    Set p to result of r3 emit u8 with (sisr, p, 76)
+    Set p to result of r3 emit u8 with (sisr, p, 139)
+    Set p to result of r3 emit u8 with (sisr, p, 112)
+    Set p to result of r3 emit u8 with (sisr, p, 40)
+    Set p to result of r3 emit u8 with (sisr, p, 76)
+    Set p to result of r3 emit u8 with (sisr, p, 139)
+    Set p to result of r3 emit u8 with (sisr, p, 120)
+    Set p to result of r3 emit u8 with (sisr, p, 48)
+    Set p to result of r3 emit u8 with (sisr, p, 72)
+    Set p to result of r3 emit u8 with (sisr, p, 199)
+    Set p to result of r3 emit u8 with (sisr, p, 192)
+    Set p to result of r3 emit u32 with (sisr, p, 1)
+    Set p to result of r3 emit u8 with (sisr, p, 195)
+
+    # done_iret: patch jumps d1, d2, d3, j4 to here
+    Set done pos to p
+    Run mem write u32 with (sisr plus d1 patch), (done pos minus d1 patch minus 4)
+    Run mem write u32 with (sisr plus d2 patch), (done pos minus d2 patch minus 4)
+    Run mem write u32 with (sisr plus d3 patch), (done pos minus d3 patch minus 4)
+    Run mem write u32 with (sisr plus j4 patch), (done pos minus j4 patch minus 4)
+    # Epilogue: pop r11, r10, rdi, rsi, rdx, rcx; iretq
+    Set p to result of r3 emit u8 with (sisr, p, 65)
+    Set p to result of r3 emit u8 with (sisr, p, 91)
+    Set p to result of r3 emit u8 with (sisr, p, 65)
+    Set p to result of r3 emit u8 with (sisr, p, 90)
+    Set p to result of r3 emit u8 with (sisr, p, 95)
+    Set p to result of r3 emit u8 with (sisr, p, 94)
+    Set p to result of r3 emit u8 with (sisr, p, 90)
+    Set p to result of r3 emit u8 with (sisr, p, 89)
+    Set p to result of r3 emit u8 with (sisr, p, 72)
+    Set p to result of r3 emit u8 with (sisr, p, 207)
+    # Install INT 0x80 (vector 128) with DPL=3 (0xEE = 238)
+    Run r3 put idt gate with cpu st, 128, sisr, 238
+
+    # 4. Emit ring3_enter_stub(rdi=u_entry, rsi=u_stack_top) at r3_base + 4608
+    Set enter to r3 base plus 4608
+    Set p to 0
+    Set p to result of r3 emit u8 with (enter, p, 72)
+    Set p to result of r3 emit u8 with (enter, p, 184)
+    Set p to result of r3 emit u64 with (enter, p, r3 base plus 512)
+    # Save rsp, rbx, rbp, r12..r15
+    Set p to result of r3 emit u8 with (enter, p, 72)
+    Set p to result of r3 emit u8 with (enter, p, 137)
+    Set p to result of r3 emit u8 with (enter, p, 32)
+    Set p to result of r3 emit u8 with (enter, p, 72)
+    Set p to result of r3 emit u8 with (enter, p, 137)
+    Set p to result of r3 emit u8 with (enter, p, 88)
+    Set p to result of r3 emit u8 with (enter, p, 8)
+    Set p to result of r3 emit u8 with (enter, p, 72)
+    Set p to result of r3 emit u8 with (enter, p, 137)
+    Set p to result of r3 emit u8 with (enter, p, 104)
+    Set p to result of r3 emit u8 with (enter, p, 16)
+    Set p to result of r3 emit u8 with (enter, p, 76)
+    Set p to result of r3 emit u8 with (enter, p, 137)
+    Set p to result of r3 emit u8 with (enter, p, 96)
+    Set p to result of r3 emit u8 with (enter, p, 24)
+    Set p to result of r3 emit u8 with (enter, p, 76)
+    Set p to result of r3 emit u8 with (enter, p, 137)
+    Set p to result of r3 emit u8 with (enter, p, 104)
+    Set p to result of r3 emit u8 with (enter, p, 32)
+    Set p to result of r3 emit u8 with (enter, p, 76)
+    Set p to result of r3 emit u8 with (enter, p, 137)
+    Set p to result of r3 emit u8 with (enter, p, 112)
+    Set p to result of r3 emit u8 with (enter, p, 40)
+    Set p to result of r3 emit u8 with (enter, p, 76)
+    Set p to result of r3 emit u8 with (enter, p, 137)
+    Set p to result of r3 emit u8 with (enter, p, 120)
+    Set p to result of r3 emit u8 with (enter, p, 48)
+    # Load User Data64 selector 0x1B into DS, ES
+    Set p to result of r3 emit u8 with (enter, p, 102)
+    Set p to result of r3 emit u8 with (enter, p, 184)
+    Set p to result of r3 emit u8 with (enter, p, 27)
+    Set p to result of r3 emit u8 with (enter, p, 0)
+    Set p to result of r3 emit u8 with (enter, p, 142)
+    Set p to result of r3 emit u8 with (enter, p, 216)
+    Set p to result of r3 emit u8 with (enter, p, 142)
+    Set p to result of r3 emit u8 with (enter, p, 192)
+    # Push Ring-3 IRETQ frame: SS=0x1B, RSP=rsi, RFLAGS=0x02, CS=0x23, RIP=rdi
+    Set p to result of r3 emit u8 with (enter, p, 106)
+    Set p to result of r3 emit u8 with (enter, p, 27)
+    Set p to result of r3 emit u8 with (enter, p, 86)
+    Set p to result of r3 emit u8 with (enter, p, 106)
+    Set p to result of r3 emit u8 with (enter, p, 2)
+    Set p to result of r3 emit u8 with (enter, p, 106)
+    Set p to result of r3 emit u8 with (enter, p, 35)
+    Set p to result of r3 emit u8 with (enter, p, 87)
+    Set p to result of r3 emit u8 with (enter, p, 72)
+    Set p to result of r3 emit u8 with (enter, p, 207)
+
+    # 5. Install pure-Flow 4-level User/Kernel CR3, load ELF64, execute in real hardware Ring-3 (CPL=3)!
+    Set orig cr3 to result of cpu read cr3
+    Set u code to r3 base plus 24576
+    Set u stack to r3 base plus 28672
+    Set cr3 now to result of r3 install user cr3 with (r3 base)
+
+    Set elf img to r3 base plus 16384
+    Run r3 build user elf64 with elf img, u code
+    Set u rip to result of r3 load elf64 with (elf img)
+    If u rip is 0 or cr3 now is 0
+        Return 0
+    End if
+
+    Set r3 ret to result of call ptr2 with (enter, u rip, u stack plus 4080)
+    Run cpu write cr3 with orig cr3
+    Set cap cs to result of mem read u64 with (r3 base plus 104)
+    Set sc cnt to result of mem read u64 with (r3 base plus 72)
+    Set wlen to result of mem read u64 with (r3 base plus 96)
+    Set ex code to result of mem read u64 with (r3 base plus 80)
+
+    If r3 ret is 1 and cap cs is 35 and sc cnt is 4 and ex code is 0 and result of k str eq mem with (r3 base plus 1024, wlen, "Ring3-ELF64-OK") is 1
+        Run mem write u64 with (r3 base plus 0), 1
+        Run cpu proc reg with cpu st, 6, 3, 1, cr3 now, "ring3-elf64"
+        Run com1 puts with "[FLOW-RING3] USER_ELF_EXEC_OK CS="
+        Run com1 put hex64 with cap cs
+        Run com1 puts with " SYSCALLS="
+        Run com1 put dec with sc cnt
+        Run com1 puts with " OUT=Ring3-ELF64-OK"
+        Run com1 putln with ""
+        Return 1
+    End if
+    Return 0
+End definition
