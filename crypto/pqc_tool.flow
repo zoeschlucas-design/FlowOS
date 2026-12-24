@@ -1,0 +1,284 @@
+# Pure-Flow Post-Quantum Cryptography Verification & Kernel Signing Tool
+# Compiled natively with flowc_native (zero C, zero Rust, zero Python).
+# Modes (stdin line 1):
+#   "test" -> runs NIST FIPS 202, RFC 8439, NIST FIPS 203, NIST FIPS 205 test suite
+#   "sign" -> line 2: kernel path, line 3: sig output path (pre-touched); signs KERNEL.ELF with SLH-DSA-SHAKE-128f
+
+Define hex u8str with v as whole number returning text
+    Set hi to result of bshr with (v, 4)
+    Set lo to result of band with (v, 15)
+    Set d to list of text ("0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f")
+    Return item (hi plus 1) of d followed by item (lo plus 1) of d
+End definition
+
+Define mem hex str with ptr as whole number and len as whole number returning text
+    Set out to ""
+    Set i to 0
+    While i is below len
+        Set out to out followed by result of hex u8str with (result of mem read u8 with (ptr plus i))
+        Increase i by 1
+    End while
+    Return out
+End definition
+
+Define hex nib with ch as whole number returning whole number
+    If ch is at least 48 and ch is at most 57
+        Return ch minus 48
+    End if
+    If ch is at least 97 and ch is at most 102
+        Return ch minus 87
+    End if
+    If ch is at least 65 and ch is at most 70
+        Return ch minus 55
+    End if
+    Return 0
+End definition
+
+Define parse hex mem with s as text and dst as whole number returning whole number
+    Set n to length of s
+    Set i to 1
+    Set o to 0
+    While i plus 1 is at most n
+        Set hi to result of hex nib with (byte i of s)
+        Set lo to result of hex nib with (byte (i plus 1) of s)
+        Run mem write u8 with (dst plus o), (result of bor with (result of bshl with (hi, 4), lo))
+        Increase i by 2
+        Increase o by 1
+    End while
+    Return o
+End definition
+
+Define write str mem with s as text and dst as whole number returning whole number
+    Set n to length of s
+    Set i to 1
+    While i is at most n
+        Run mem write u8 with (dst plus i minus 1), (byte i of s)
+        Increase i by 1
+    End while
+    Return n
+End definition
+
+Define exec pqc tests returning whole number
+    Set base to result of bss addr
+    Set scr to base
+    Set msg to base plus 65536
+    Set out to base plus 70000
+    Set fails to 0
+
+    # 1. NIST FIPS 202 SHA3-256("")
+    Run sha3256 with msg, 0, out, scr
+    Set h1 to result of mem hex str with (out, 32)
+    If h1 is "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"
+        Say "[PASS] NIST FIPS 202 SHA3-256 empty: " followed by h1
+    Otherwise
+        Say "[FAIL] SHA3-256 empty: " followed by h1
+        Increase fails by 1
+    End if
+
+    # 2. NIST FIPS 202 SHA3-256("abc")
+    Set l2 to result of write str mem with ("abc", msg)
+    Run sha3256 with msg, l2, out, scr
+    Set h2 to result of mem hex str with (out, 32)
+    If h2 is "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"
+        Say "[PASS] NIST FIPS 202 SHA3-256 abc  : " followed by h2
+    Otherwise
+        Say "[FAIL] SHA3-256 abc: " followed by h2
+        Increase fails by 1
+    End if
+
+    # 3. NIST FIPS 202 SHAKE256("abc", 32)
+    Run shake256 with msg, l2, out, 32, scr
+    Set h3 to result of mem hex str with (out, 32)
+    If h3 is "483366601360a8771c6863080cc4114d8db44530f8f1e1ee4f94ea37e78b5739"
+        Say "[PASS] NIST FIPS 202 SHAKE256 abc  : " followed by h3
+    Otherwise
+        Say "[FAIL] SHAKE256 abc: " followed by h3
+        Increase fails by 1
+    End if
+
+    # 4. RFC 8439 Section 2.8.2 ChaCha20-Poly1305 AEAD
+    Set key to base plus 72000
+    Set nonce to base plus 72064
+    Set aad to base plus 72128
+    Set pt to base plus 72256
+    Set ct to base plus 72512
+    Set tag to base plus 72768
+    Set dec to base plus 72832
+    Set kl to result of parse hex mem with ("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f", key)
+    Set nl to result of parse hex mem with ("070000004041424344454647", nonce)
+    Set al to result of parse hex mem with ("50515253c0c1c2c3c4c5c6c7", aad)
+    Set pl to result of write str mem with ("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.", pt)
+    Run aead chacha20 poly1305 seal with key, nonce, aad, al, pt, pl, ct, tag, scr
+    Set ct hex to result of mem hex str with (ct, pl)
+    Set tag hex to result of mem hex str with (tag, 16)
+    Set exp ct to "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116"
+    If ct hex is exp ct and tag hex is "1ae10b594f09e26a7e902ecbd0600691"
+        Say "[PASS] RFC 8439 ChaCha20-Poly1305 SEAL tag=" followed by tag hex
+    Otherwise
+        Say "[FAIL] RFC 8439 SEAL"
+        Increase fails by 1
+    End if
+    Set open ok to result of aead chacha20 poly1305 open with (key, nonce, aad, al, ct, pl, tag, dec, scr)
+    If open ok is 1 and result of pqc ct eq with (pt, dec, pl) is 1
+        Say "[PASS] RFC 8439 ChaCha20-Poly1305 OPEN verified"
+    Otherwise
+        Say "[FAIL] RFC 8439 OPEN"
+        Increase fails by 1
+    End if
+    Run mem write u8 with (ct plus 10), (result of bxor with (result of mem read u8 with (ct plus 10), 1))
+    If result of aead chacha20 poly1305 open with (key, nonce, aad, al, ct, pl, tag, dec, scr) is 0
+        Say "[PASS] RFC 8439 ChaCha20-Poly1305 tamper rejected"
+    Otherwise
+        Say "[FAIL] RFC 8439 tamper not rejected"
+        Increase fails by 1
+    End if
+
+    # 5. NIST FIPS 203 ML-KEM-768
+    Set seed64 to base plus 74000
+    Set rand32 to base plus 74064
+    Set ek to base plus 74240
+    Set dk to base plus 75520
+    Set kct to base plus 78080
+    Set ss1 to base plus 79232
+    Set ss2 to base plus 79296
+    Set ss3 to base plus 79360
+    Set i to 0
+    While i is below 64
+        Run mem write u8 with (seed64 plus i), (i multiplied by 3 plus 7)
+        Increase i by 1
+    End while
+    Set i to 0
+    While i is below 32
+        Run mem write u8 with (rand32 plus i), (i multiplied by 5 plus 11)
+        Increase i by 1
+    End while
+    Run mlkem768 keygen with seed64, ek, dk, scr
+    Run mlkem768 encaps with ek, rand32, kct, ss1, scr
+    Run mlkem768 decaps with dk, kct, ss2, scr
+    Set sh1 to result of mem hex str with (ss1, 32)
+    Set sh2 to result of mem hex str with (ss2, 32)
+    If sh1 is sh2
+        Say "[PASS] NIST FIPS 203 ML-KEM-768 KeyGen/Encaps/Decaps ss=" followed by sh1
+    Otherwise
+        Say "[FAIL] ML-KEM-768 mismatch"
+        Increase fails by 1
+    End if
+    Run mem write u8 with (kct plus 50), (result of bxor with (result of mem read u8 with (kct plus 50), 1))
+    Run mlkem768 decaps with dk, kct, ss3, scr
+    Set sh3 to result of mem hex str with (ss3, 32)
+    If sh3 is not sh1
+        Say "[PASS] NIST FIPS 203 ML-KEM-768 FO implicit rejection OK"
+    Otherwise
+        Say "[FAIL] ML-KEM-768 tamper not rejected"
+        Increase fails by 1
+    End if
+
+    # 6. NIST FIPS 205 SLH-DSA-SHAKE-128f
+    Set s48 to base plus 80000
+    Set opt16 to base plus 80064
+    Set pk to base plus 80128
+    Set sk to base plus 80192
+    Set m32 to base plus 80256
+    Set sig to base plus 80320
+    Set sl to result of write str mem with ("FLOWOS-PQC-BOOT-KEY-V1", msg)
+    Run shake256 with msg, sl, s48, 48, scr
+    Run shake256 with msg, sl, opt16, 16, scr
+    Run sha3256 with msg, sl, m32, scr
+    Run slh dsa keygen with s48, pk, sk, scr
+    Run slh dsa sign32 with m32, sk, opt16, sig, scr
+    If result of slh dsa verify32 with (m32, sig, pk, scr) is 1
+        Say "[PASS] NIST FIPS 205 SLH-DSA-SHAKE-128f Sign+Verify pk=" followed by result of mem hex str with (pk, 32)
+    Otherwise
+        Say "[FAIL] SLH-DSA Verify"
+        Increase fails by 1
+    End if
+    Run mem write u8 with (m32 plus 3), (result of bxor with (result of mem read u8 with (m32 plus 3), 1))
+    Set badm to result of slh dsa verify32 with (m32, sig, pk, scr)
+    Run mem write u8 with (m32 plus 3), (result of bxor with (result of mem read u8 with (m32 plus 3), 1))
+    Run mem write u8 with (sig plus 4096), (result of bxor with (result of mem read u8 with (sig plus 4096), 1))
+    Set bads to result of slh dsa verify32 with (m32, sig, pk, scr)
+    If badm is 0 and bads is 0
+        Say "[PASS] NIST FIPS 205 SLH-DSA-SHAKE-128f tamper rejection (msg + sig)"
+    Otherwise
+        Say "[FAIL] SLH-DSA tamper not rejected"
+        Increase fails by 1
+    End if
+
+    If fails is 0
+        Say "ALL_PQC_TESTS_PASSED"
+    Otherwise
+        Say "PQC_TESTS_FAILED"
+    End if
+    Return fails
+End definition
+
+Define exec kernel sign returning whole number
+    Set base to result of bss addr
+    Set scr to base
+    Set s48 to base plus 65536
+    Set opt16 to base plus 65600
+    Set pk to base plus 65664
+    Set sk to base plus 65728
+    Set m32 to base plus 65792
+    Set sig to base plus 65856
+    Set kbuf to base plus 131072
+
+    # Read KERNEL.ELF hex lines from stdin
+    Ask "" and save the answer as lcnt as whole number
+    Set total to 0
+    Repeat lcnt times
+        Ask "" and save the answer as hline as text
+        Set nbytes to result of parse hex mem with (hline, kbuf plus total)
+        Increase total by nbytes
+    End repeat
+
+    # Compute SHA3-256(KERNEL.ELF)
+    Run sha3256 with kbuf, total, m32, scr
+
+    # Derive deterministic FlowOS build signing keypair (SLH-DSA-SHAKE-128f)
+    Set klen to result of write str mem with ("FLOWOS-PQC-BOOT-KEY-V1", base plus 90000)
+    Run shake256 with (base plus 90000), klen, s48, 48, scr
+    Run shake256 with (base plus 90000), klen, opt16, 16, scr
+    Run slh dsa keygen with s48, pk, sk, scr
+    Run slh dsa sign32 with m32, sk, opt16, sig, scr
+
+    # Self-verify before emitting
+    Set vok to result of slh dsa verify32 with (m32, sig, pk, scr)
+    If vok is not 1
+        Say "SIGN_ERR: self-verify failed"
+        Return 2
+    End if
+
+    Say "FLOW_PQC_SIGNED_OK"
+    Say "KERNEL_SHA3_256=" followed by result of mem hex str with (m32, 32)
+    Say "SLH_DSA_PK=" followed by result of mem hex str with (pk, 32)
+    Say "FLOW_PQC_SIG_HEX_BEGIN"
+    Say result of mem hex str with (m32, 32)
+    Set off to 0
+    While off is below 17088
+        Set chunk to 64
+        If off plus chunk is greater than 17088
+            Set chunk to 17088 minus off
+        End if
+        Say result of mem hex str with (sig plus off, chunk)
+        Increase off by chunk
+    End while
+    Say "FLOW_PQC_SIG_HEX_END"
+    Return 0
+End definition
+
+Ask "" and save the answer as cmd as text
+If cmd is "test"
+    Set rc to result of exec pqc tests
+    If rc is not 0
+        Halt
+    End if
+Otherwise if cmd is "sign"
+    Set rc to result of exec kernel sign
+    If rc is not 0
+        Halt
+    End if
+Otherwise
+    Say "Usage: stdin 'test' or 'sign'"
+    Halt
+End if

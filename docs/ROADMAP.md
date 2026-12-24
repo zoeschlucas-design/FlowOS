@@ -1,42 +1,33 @@
-# Zoesch Technologies — Unified FlowOS Roadmap
+# FlowOS Roadmap
 
-Dependency-ordered roadmap spanning **Flow Compiler**, **Flow BIOS Portable**, **Flow Kernel**, and **FlowOS**. Every milestone is verified in QEMU/OVMF before moving to physical hardware.
+## Milestone 1 — Initial UEFI/Kernel Proof of Concept (Completed, Replaced)
+- Temporary C11 prototype proving OVMF GOP framebuffer, `ExitBootServices`, and ELF64 handoff.
+- **Status:** Replaced completely in Milestone 2 by 100% pure-Flow code (zero C, zero Rust).
 
----
+## Milestone 2 — 100% Pure-Flow FlowOS + Post-Quantum Security + FlowGuard v0.1 (Completed & Verified)
+- [x] Upgraded `flowc_bare` (`zoeschlucas-design/Flow` `c8cc89e`): 8 MiB `.bss`, `call sysv1`, logical `bshr`, `RDRAND64`/`RDSEED64`, and host `native_x64` parity.
+- [x] Built & verified 100% pure-Flow PQC suite (`crypto/*.flow`): NIST FIPS 202 `SHA3-256`/`SHAKE256`, RFC 8439 `ChaCha20-Poly1305`, NIST FIPS 203 `ML-KEM-768`, NIST FIPS 205 `SLH-DSA-SHAKE-128f`.
+- [x] Replaced all C/ASM with 100% pure-Flow `BOOTX64.EFI` (Flow BIOS Portable v0.2) and `KERNEL.ELF` (Flow Kernel v0.2).
+- [x] Live QEMU/OVMF verified: `SLH-DSA-SHAKE-128f` Signed Boot + 1-byte tamper rejection (`PQC_SIG_FAILED`).
+- [x] Encrypted in-memory **VaultFS** (`ML-KEM-768` + `ChaCha20-Poly1305`).
+- [x] Modern 1024x768 double-buffered Desktop UI: Top Bar (`PQC SHIELD: ACTIVE`), PQC Security Center, interactive PS/2 + COM1 Flow Terminal, FlowBrowser v0.1 (local engine), and Dock with **FlowGuard**.
+- [x] **FlowGuard v0.1**: live `scan` command verifying SHA-3-256 + Poly1305 AEAD integrity of all VaultFS files + PQC boot attestation.
 
-## Milestone 1 — Foundation, Private Repo, & Verified Graphical UEFI Boot (**COMPLETE**)
-- Audit Flow compiler (`docs/COMPILER-CAPABILITY-MATRIX.md`) and define `FlowBootInfo` v1 (`docs/BOOT-ABI.md`).
-- Integrate Flow into the build pipeline (`flow/theme.flow` -> `shared/include/flow_theme_gen.h`).
-- Build shared zero-libc anti-aliased graphics & TrueType glyph renderer (`shared/graphics/`).
-- Build **Flow BIOS Portable** (`EFI/BOOT/BOOTX64.EFI`): read-only hardware/UEFI discovery, 8-section graphical interface, keyboard navigation, and integrated **Flow Boot** ELF64 loader.
-- Build freestanding **Flow Kernel** (`EFI/FLOWOS/KERNEL.ELF`): post-`ExitBootServices` boot splash, subsystem verification card, graphical panic screen, private `COM1` serial telemetry.
-- Reproducible GPT + FAT32 UEFI disk image (`build/flowos.img`) and automated QEMU/OVMF boot regression test with real verified screenshots.
+## Milestone 3 — Networking, Real Web FlowBrowser & Persistent Storage (Next Pass)
+- [ ] Pure-Flow `virtio-net` PCI network driver + ARP/IPv4/UDP/TCP stack.
+- [ ] Pure-Flow PQC-hybrid TLS 1.3 client (`X25519`/`ML-KEM-768` + `ChaCha20-Poly1305`) + HTTP/1.1 fetcher for **FlowBrowser v0.2**.
+- [ ] HTML/CSS layout engine upgrade for FlowBrowser (links, scrolling, live web pages).
+- [ ] Pure-Flow `virtio-blk` / AHCI disk driver for persistent encrypted VaultFS across reboots.
+- [ ] PS/2 / USB mouse cursor, window dragging/focusing, and interactive dock launching.
 
-## Milestone 2 — Memory Management, Interrupts, & Timers
-- **Kernel:** GDT, IDT, CPU exception handlers (Page Fault, GPF, Double Fault -> graphical kernel panic), PIC/APIC + PIT/HPET timer, physical frame allocator (from UEFI memory map), 4-level paging & virtual memory manager, kernel heap allocator.
-- **Compiler (FC-1, FC-4, FC-5):** Add freestanding ELF64 target, fixed-width integer types, raw pointers, and `layout(C)` structs to Flow so kernel subsystems can migrate progressively from bootstrap C to Flow.
+## Milestone 4 — FlowGuard Native Antivirus & Runtime Integrity Suite (Full Build)
+- [ ] **Heuristic Threat Engine:** static & behavioral anomaly detection for binaries and scripts.
+- [ ] **Encrypted Quarantine Vault:** isolated `ML-KEM-768` + `ChaCha20-Poly1305` quarantine store with forensic metadata.
+- [ ] **Real-Time Execution Guard:** mandatory kernel pre-exec `SLH-DSA` signature + `SHA3-256` verification before any process spawns.
+- [ ] **Network Threat Filter:** DNS/IP reputation & payload inspection integrated with FlowOS TCP/IP stack.
+- [ ] **FlowGuard GUI App:** dedicated desktop window with live threat telemetry, quarantine manager, and scan scheduler.
 
-## Milestone 3 — Native Input, Graphics Compositing, & UI Controls
-- **Kernel / Flow HAL:** Native PS/2 + USB HID keyboard and mouse drivers (post-`ExitBootServices`), double-buffered framebuffer blitting, damage rects.
-- **Flow BIOS Portable:** Add UEFI SimplePointerProtocol mouse support, SMBIOS Type 17 DIMM parsing, and EFI boot target discovery (`LoadImage`/`StartImage`) for multi-OS USB booting.
-- **Flow UI:** Shared reusable controls (buttons, lists, scrollbars, focus states, text inputs, light/dark themes).
-
-## Milestone 4 — Scheduling, Process Isolation, Syscalls, & User Space
-- **Kernel:** Preemptive multitasking scheduler, Ring-3 user-space execution, per-process address spaces, documented **FlowOS System Call ABI** (`SYSCALL`/`SYSRET`), IPC channels, and native Flow executable loader.
-
-## Milestone 5 — Interactive User-Space Desktop (**Initial FlowOS Acceptance Target**)
-- **Flow Desktop (user space):** Window manager/compositor, movable & resizable windows, taskbar, app launcher, system overview/monitor, settings, and graphical error/recovery screens.
-- **Acceptance verification:** Automated QEMU test demonstrating UEFI boot -> Flow Kernel -> interactive user-space desktop -> keyboard/mouse input -> window open/close -> launching a native Flow application.
-
-## Milestone 6 — Persistent Storage, Filesystem, & Core Native Apps
-- **Kernel / Services:** AHCI/NVMe + VirtIO-blk drivers tested strictly on disposable virtual disks, FAT32/FlowFS filesystem, File Manager, and Flow SDK.
-- **Core Native Applications:** **FlowPad** (text editor), **FlowCalc** (calculator using Flow's exact `decimal` math), and **FlowMonitor** (live CPU/RAM/process monitor).
-
-## Milestone 7 — Networking, Security, Package Management, & **FlowBrowser**
-- **Networking & Security:** VirtIO-net / Intel e1000e NIC drivers, TCP/IP stack, DNS, TLS 1.3, per-app permissions, signed package management, and recovery mode.
-- **FlowBrowser (Native FlowOS Web Browser):**
-  - **v1 Scope (honest & clean):** Native user-space graphical browser built on Flow UI and FlowOS networking/TLS, supporting HTTP/HTTPS requests, HTML5 parsing, core CSS layout/styling, tabs, back/forward/reload navigation, clickable links, basic forms, and local bookmarks.
-  - **Future Evolution:** Incremental expansion toward richer web standards (DOM scripting/JavaScript engine, modern CSS Grid/Flexbox, media playback, and sandboxed tab processes) once the v1 native browser is stable and tested.
-
-## Milestone 8 — Hardware Acceleration, Broader Hardware Support, & Live USB Release
-- GPU acceleration (VirtIO-GPU, Intel/AMD modesetting), audio, Wi-Fi/USB-C hardware compatibility matrix, and verified read-only USB live media + explicit-confirmation installer.
+## Milestone 5 — Multitasking, Ring-3 Isolation & Native App Ecosystem
+- [ ] Full x86-64 GDT/IDT/APIC preemptive scheduler and per-process 4-level paging (strict Ring-0 / Ring-3 isolation).
+- [ ] FlowOS native syscall ABI and pure-Flow userspace SDK.
+- [ ] Full desktop app roster: FlowBrowser, Flow Terminal, VaultFS Explorer, FlowGuard, System Monitor, Settings, and Flow Studio.

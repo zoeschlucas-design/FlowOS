@@ -1,0 +1,312 @@
+# Pure-Flow RFC 8439 ChaCha20-Poly1305 AEAD
+# 100% freestanding pure Flow (zero C, zero Rust, zero heap allocation).
+# Poly1305 uses exact five 26-bit limb arithmetic mod (2^130 - 5), zero 64-bit overflow.
+# Scratch layout (512 bytes at scratch ptr):
+#   +0..63    : ChaCha20 initial state (16 x u32)
+#   +64..127  : ChaCha20 working state (16 x u32)
+#   +128..191 : ChaCha20 keystream block (64 bytes)
+#   +192..255 : Poly1305 one-time key block (64 bytes, first 32 used)
+#   +256..271 : Poly1305 16-byte block buffer
+#   +272..311 : Poly1305 h[0..4] (5 x u64)
+#   +312..351 : Poly1305 r[0..4] (5 x u64)
+#   +352..391 : Poly1305 s[1..4] = r[i]*5 (4 x u64)
+#   +392..423 : Poly1305 pad[0..3] (4 x u64)
+#   +424..439 : AEAD computed tag (16 bytes)
+
+Define u32 mask with x as whole number returning whole number
+    Return result of band with (x, 4294967295)
+End definition
+
+Define u32 rotl with x as whole number and n as whole number returning whole number
+    Set v to result of band with (x, 4294967295)
+    Set lo to result of band with (result of bshl with (v, n), 4294967295)
+    Set hi to result of bshr with (v, 32 minus n)
+    Return result of bor with (lo, hi)
+End definition
+
+Define chacha qr with st as whole number and ia as whole number and ib as whole number and ic as whole number and id as whole number
+    Set va to result of mem read u32 with (st plus ia multiplied by 4)
+    Set vb to result of mem read u32 with (st plus ib multiplied by 4)
+    Set vc to result of mem read u32 with (st plus ic multiplied by 4)
+    Set vd to result of mem read u32 with (st plus id multiplied by 4)
+
+    Set va to result of band with (va plus vb, 4294967295)
+    Set vd to result of u32 rotl with (result of bxor with (vd, va), 16)
+    Set vc to result of band with (vc plus vd, 4294967295)
+    Set vb to result of u32 rotl with (result of bxor with (vb, vc), 12)
+    Set va to result of band with (va plus vb, 4294967295)
+    Set vd to result of u32 rotl with (result of bxor with (vd, va), 8)
+    Set vc to result of band with (vc plus vd, 4294967295)
+    Set vb to result of u32 rotl with (result of bxor with (vb, vc), 7)
+
+    Run mem write u32 with (st plus ia multiplied by 4), va
+    Run mem write u32 with (st plus ib multiplied by 4), vb
+    Run mem write u32 with (st plus ic multiplied by 4), vc
+    Run mem write u32 with (st plus id multiplied by 4), vd
+End definition
+
+Define chacha20 block with key as whole number and counter as whole number and nonce as whole number and out as whole number and scratch as whole number
+    Set init to scratch
+    Set work to scratch plus 64
+    # "expand 32-byte k"
+    Run mem write u32 with (init plus 0), 1634760805
+    Run mem write u32 with (init plus 4), 857760878
+    Run mem write u32 with (init plus 8), 2036477234
+    Run mem write u32 with (init plus 12), 1797285236
+    Set i to 0
+    While i is below 8
+        Run mem write u32 with (init plus 16 plus i multiplied by 4), (result of mem read u32 with (key plus i multiplied by 4))
+        Increase i by 1
+    End while
+    Run mem write u32 with (init plus 48), (result of band with (counter, 4294967295))
+    Run mem write u32 with (init plus 52), (result of mem read u32 with (nonce plus 0))
+    Run mem write u32 with (init plus 56), (result of mem read u32 with (nonce plus 4))
+    Run mem write u32 with (init plus 60), (result of mem read u32 with (nonce plus 8))
+
+    Run pqc memcpy with work, init, 64
+    Set r to 0
+    While r is below 10
+        Run chacha qr with work, 0, 4, 8, 12
+        Run chacha qr with work, 1, 5, 9, 13
+        Run chacha qr with work, 2, 6, 10, 14
+        Run chacha qr with work, 3, 7, 11, 15
+        Run chacha qr with work, 0, 5, 10, 15
+        Run chacha qr with work, 1, 6, 11, 12
+        Run chacha qr with work, 2, 7, 8, 13
+        Run chacha qr with work, 3, 4, 9, 14
+        Increase r by 1
+    End while
+
+    Set i to 0
+    While i is below 16
+        Set wv to result of mem read u32 with (work plus i multiplied by 4)
+        Set iv to result of mem read u32 with (init plus i multiplied by 4)
+        Run mem write u32 with (out plus i multiplied by 4), (result of band with (wv plus iv, 4294967295))
+        Increase i by 1
+    End while
+End definition
+
+Define chacha20 xor with key as whole number and counter as whole number and nonce as whole number and src ptr as whole number and dst ptr as whole number and len as whole number and scratch as whole number
+    Set ks to scratch plus 128
+    Set pos to 0
+    Set ctr to counter
+    While pos is below len
+        Run chacha20 block with key, ctr, nonce, ks, scratch
+        Increase ctr by 1
+        Set i to 0
+        While i is below 64 and pos is below len
+            Set vb to result of mem read u8 with (src ptr plus pos)
+            Set vk to result of mem read u8 with (ks plus i)
+            Run mem write u8 with (dst ptr plus pos), (result of bxor with (vb, vk))
+            Increase i by 1
+            Increase pos by 1
+        End while
+    End while
+End definition
+
+Define poly1305 init with key32 as whole number and scratch as whole number
+    Set hp to scratch plus 272
+    Set rp to scratch plus 312
+    Set sp to scratch plus 352
+    Set pp to scratch plus 392
+    # Clear h[0..4]
+    Set i to 0
+    While i is below 5
+        Run mem write u64 with (hp plus i multiplied by 8), 0
+        Increase i by 1
+    End while
+    # Clamp r into five 26-bit limbs (RFC 8439 Section 2.5)
+    Set t0 to result of mem read u32 with (key32 plus 0)
+    Set t1 to result of mem read u32 with (key32 plus 4)
+    Set t2 to result of mem read u32 with (key32 plus 8)
+    Set t3 to result of mem read u32 with (key32 plus 12)
+
+    Set r0 to result of band with (t0, 67108863)
+    Set r1 to result of band with (result of bor with (result of bshr with (t0, 26), result of bshl with (t1, 6)), 67108611)
+    Set r2 to result of band with (result of bor with (result of bshr with (t1, 20), result of bshl with (t2, 12)), 67092735)
+    Set r3 to result of band with (result of bor with (result of bshr with (t2, 14), result of bshl with (t3, 18)), 66076671)
+    Set r4 to result of band with (result of bshr with (t3, 8), 1048575)
+
+    Run mem write u64 with (rp plus 0), r0
+    Run mem write u64 with (rp plus 8), r1
+    Run mem write u64 with (rp plus 16), r2
+    Run mem write u64 with (rp plus 24), r3
+    Run mem write u64 with (rp plus 32), r4
+
+    Run mem write u64 with (sp plus 0), (r1 multiplied by 5)
+    Run mem write u64 with (sp plus 8), (r2 multiplied by 5)
+    Run mem write u64 with (sp plus 16), (r3 multiplied by 5)
+    Run mem write u64 with (sp plus 24), (r4 multiplied by 5)
+
+    Run mem write u64 with (pp plus 0), (result of mem read u32 with (key32 plus 16))
+    Run mem write u64 with (pp plus 8), (result of mem read u32 with (key32 plus 20))
+    Run mem write u64 with (pp plus 16), (result of mem read u32 with (key32 plus 24))
+    Run mem write u64 with (pp plus 24), (result of mem read u32 with (key32 plus 28))
+End definition
+
+Define poly1305 block with blk as whole number and hibit as whole number and scratch as whole number
+    Set hp to scratch plus 272
+    Set rp to scratch plus 312
+    Set sp to scratch plus 352
+
+    Set t0 to result of mem read u32 with (blk plus 0)
+    Set t1 to result of mem read u32 with (blk plus 4)
+    Set t2 to result of mem read u32 with (blk plus 8)
+    Set t3 to result of mem read u32 with (blk plus 12)
+
+    Set h0 to result of mem read u64 with (hp plus 0) plus result of band with (t0, 67108863)
+    Set h1 to result of mem read u64 with (hp plus 8) plus result of band with (result of bor with (result of bshr with (t0, 26), result of bshl with (t1, 6)), 67108863)
+    Set h2 to result of mem read u64 with (hp plus 16) plus result of band with (result of bor with (result of bshr with (t1, 20), result of bshl with (t2, 12)), 67108863)
+    Set h3 to result of mem read u64 with (hp plus 24) plus result of band with (result of bor with (result of bshr with (t2, 14), result of bshl with (t3, 18)), 67108863)
+    Set h4 to result of mem read u64 with (hp plus 32) plus result of bshr with (t3, 8) plus hibit
+
+    Set r0 to result of mem read u64 with (rp plus 0)
+    Set r1 to result of mem read u64 with (rp plus 8)
+    Set r2 to result of mem read u64 with (rp plus 16)
+    Set r3 to result of mem read u64 with (rp plus 24)
+    Set r4 to result of mem read u64 with (rp plus 32)
+
+    Set s1 to result of mem read u64 with (sp plus 0)
+    Set s2 to result of mem read u64 with (sp plus 8)
+    Set s3 to result of mem read u64 with (sp plus 16)
+    Set s4 to result of mem read u64 with (sp plus 24)
+
+    Set d0 to h0 multiplied by r0 plus h1 multiplied by s4 plus h2 multiplied by s3 plus h3 multiplied by s2 plus h4 multiplied by s1
+    Set d1 to h0 multiplied by r1 plus h1 multiplied by r0 plus h2 multiplied by s4 plus h3 multiplied by s3 plus h4 multiplied by s2
+    Set d2 to h0 multiplied by r2 plus h1 multiplied by r1 plus h2 multiplied by r0 plus h3 multiplied by s4 plus h4 multiplied by s3
+    Set d3 to h0 multiplied by r3 plus h1 multiplied by r2 plus h2 multiplied by r1 plus h3 multiplied by r0 plus h4 multiplied by s4
+    Set d4 to h0 multiplied by r4 plus h1 multiplied by r3 plus h2 multiplied by r2 plus h3 multiplied by r1 plus h4 multiplied by r0
+
+    Set vc to result of bshr with (d0, 26)
+    Set h0 to result of band with (d0, 67108863)
+    Set d1 to d1 plus vc
+    Set vc to result of bshr with (d1, 26)
+    Set h1 to result of band with (d1, 67108863)
+    Set d2 to d2 plus vc
+    Set vc to result of bshr with (d2, 26)
+    Set h2 to result of band with (d2, 67108863)
+    Set d3 to d3 plus vc
+    Set vc to result of bshr with (d3, 26)
+    Set h3 to result of band with (d3, 67108863)
+    Set d4 to d4 plus vc
+    Set vc to result of bshr with (d4, 26)
+    Set h4 to result of band with (d4, 67108863)
+    Set h0 to h0 plus vc multiplied by 5
+    Set vc to result of bshr with (h0, 26)
+    Set h0 to result of band with (h0, 67108863)
+    Set h1 to h1 plus vc
+
+    Run mem write u64 with (hp plus 0), h0
+    Run mem write u64 with (hp plus 8), h1
+    Run mem write u64 with (hp plus 16), h2
+    Run mem write u64 with (hp plus 24), h3
+    Run mem write u64 with (hp plus 32), h4
+End definition
+
+Define poly1305 feed padded with data as whole number and len as whole number and scratch as whole number
+    Set blk to scratch plus 256
+    Set pos to 0
+    While pos plus 16 is at most len
+        Run poly1305 block with (data plus pos), 16777216, scratch
+        Increase pos by 16
+    End while
+    If pos is below len
+        Run pqc memzero with blk, 16
+        Run pqc memcpy with blk, (data plus pos), (len minus pos)
+        Run poly1305 block with blk, 16777216, scratch
+    End if
+End definition
+
+Define poly1305 finish with tag out as whole number and scratch as whole number
+    Set hp to scratch plus 272
+    Set pp to scratch plus 392
+
+    Set h0 to result of mem read u64 with (hp plus 0)
+    Set h1 to result of mem read u64 with (hp plus 8)
+    Set h2 to result of mem read u64 with (hp plus 16)
+    Set h3 to result of mem read u64 with (hp plus 24)
+    Set h4 to result of mem read u64 with (hp plus 32)
+
+    Set vc to result of bshr with (h1, 26)
+    Set h1 to result of band with (h1, 67108863)
+    Set h2 to h2 plus vc
+    Set vc to result of bshr with (h2, 26)
+    Set h2 to result of band with (h2, 67108863)
+    Set h3 to h3 plus vc
+    Set vc to result of bshr with (h3, 26)
+    Set h3 to result of band with (h3, 67108863)
+    Set h4 to h4 plus vc
+    Set vc to result of bshr with (h4, 26)
+    Set h4 to result of band with (h4, 67108863)
+    Set h0 to h0 plus vc multiplied by 5
+    Set vc to result of bshr with (h0, 26)
+    Set h0 to result of band with (h0, 67108863)
+    Set h1 to h1 plus vc
+
+    # Compute h - p = h + 5 - 2^130
+    Set g0 to h0 plus 5
+    Set vc to result of bshr with (g0, 26)
+    Set g0 to result of band with (g0, 67108863)
+    Set g1 to h1 plus vc
+    Set vc to result of bshr with (g1, 26)
+    Set g1 to result of band with (g1, 67108863)
+    Set g2 to h2 plus vc
+    Set vc to result of bshr with (g2, 26)
+    Set g2 to result of band with (g2, 67108863)
+    Set g3 to h3 plus vc
+    Set vc to result of bshr with (g3, 26)
+    Set g3 to result of band with (g3, 67108863)
+    Set g4 to h4 plus vc minus 67108864
+
+    # Constant-time select h if g4 < 0 else g
+    Set mask to result of bshr with (g4, 63)
+    # mask is 1 if g4 < 0 (sel h), 0 if g4 >= 0 (sel g)
+    Set sel h to 0 minus mask
+    Set sel g to result of bnot with (sel h)
+    Set h0 to result of bor with (result of band with (h0, sel h), result of band with (g0, sel g))
+    Set h1 to result of bor with (result of band with (h1, sel h), result of band with (g1, sel g))
+    Set h2 to result of bor with (result of band with (h2, sel h), result of band with (g2, sel g))
+    Set h3 to result of bor with (result of band with (h3, sel h), result of band with (g3, sel g))
+    Set h4 to result of bor with (result of band with (h4, sel h), result of band with (g4, sel g))
+
+    # Pack h into four 32-bit words and add pad
+    Set f0 to result of band with (result of bor with (h0, result of bshl with (h1, 26)), 4294967295) plus result of mem read u64 with (pp plus 0)
+    Set f1 to result of band with (result of bor with (result of bshr with (h1, 6), result of bshl with (h2, 20)), 4294967295) plus result of mem read u64 with (pp plus 8) plus result of bshr with (f0, 32)
+    Set f2 to result of band with (result of bor with (result of bshr with (h2, 12), result of bshl with (h3, 14)), 4294967295) plus result of mem read u64 with (pp plus 16) plus result of bshr with (f1, 32)
+    Set f3 to result of band with (result of bor with (result of bshr with (h3, 18), result of bshl with (h4, 8)), 4294967295) plus result of mem read u64 with (pp plus 24) plus result of bshr with (f2, 32)
+
+    Run mem write u32 with (tag out plus 0), (result of band with (f0, 4294967295))
+    Run mem write u32 with (tag out plus 4), (result of band with (f1, 4294967295))
+    Run mem write u32 with (tag out plus 8), (result of band with (f2, 4294967295))
+    Run mem write u32 with (tag out plus 12), (result of band with (f3, 4294967295))
+End definition
+
+Define aead compute tag with key as whole number and nonce as whole number and aad as whole number and aad len as whole number and ct as whole number and ct len as whole number and tag out as whole number and scratch as whole number
+    Set otk to scratch plus 192
+    Set blk to scratch plus 256
+    Run chacha20 block with key, 0, nonce, otk, scratch
+    Run poly1305 init with otk, scratch
+    Run poly1305 feed padded with aad, aad len, scratch
+    Run poly1305 feed padded with ct, ct len, scratch
+    Run mem write u64 with (blk plus 0), aad len
+    Run mem write u64 with (blk plus 8), ct len
+    Run poly1305 block with blk, 16777216, scratch
+    Run poly1305 finish with tag out, scratch
+End definition
+
+Define aead chacha20 poly1305 seal with key as whole number and nonce as whole number and aad as whole number and aad len as whole number and pt as whole number and pt len as whole number and ct as whole number and tag out as whole number and scratch as whole number
+    Run chacha20 xor with key, 1, nonce, pt, ct, pt len, scratch
+    Run aead compute tag with key, nonce, aad, aad len, ct, pt len, tag out, scratch
+End definition
+
+Define aead chacha20 poly1305 open with key as whole number and nonce as whole number and aad as whole number and aad len as whole number and ct as whole number and ct len as whole number and tag ptr as whole number and pt out as whole number and scratch as whole number returning whole number
+    Set calc tag to scratch plus 424
+    Run aead compute tag with key, nonce, aad, aad len, ct, ct len, calc tag, scratch
+    Set ok to result of pqc ct eq with (calc tag, tag ptr, 16)
+    If ok is 0
+        Run pqc memzero with pt out, ct len
+        Return 0
+    End if
+    Run chacha20 xor with key, 1, nonce, ct, pt out, ct len, scratch
+    Return 1
+End definition

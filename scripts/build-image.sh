@@ -1,64 +1,72 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export PATH="$PATH:/usr/sbin:/sbin"
 
-ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT_DIR"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+FLOW_DIR="${FLOW_DIR:-/workspace/flow-clean}"
+FLOWC_NATIVE="$FLOW_DIR/bootstrap/linux-x86_64/flowc_native"
+FLOWC_BARE="$FLOW_DIR/build/bin/flowc_bare"
+HEX2BIN="$FLOW_DIR/build/hex2bin"
 
-FLOW_REPO="${FLOW_REPO:-/workspace/flow-clean}"
-mkdir -p build/obj build/esp/EFI/BOOT build/esp/EFI/FLOWOS
-
-echo "==> [0/4] Generating Flow theme tokens & anti-aliased font atlas"
-if [ -x "$FLOW_REPO/build/bin/flowc" ] && [ -f "$FLOW_REPO/docs/course/run-example.sh" ]; then
-    sh "$FLOW_REPO/docs/course/run-example.sh" flow/theme.flow > shared/include/flow_theme_gen.h
+if [ ! -x "$FLOWC_BARE" ] || [ ! -x "$HEX2BIN" ]; then
+    echo "ERROR: Missing flowc_bare or hex2bin in $FLOW_DIR/build. Run 'sh scripts/build-and-test.sh' in $FLOW_DIR first." >&2
+    exit 1
 fi
-python3 scripts/gen-font-atlas.py shared/graphics/flow_font_data.h
 
-echo "==> [1/4] Building Flow BIOS Portable (PE32+ EFI/BOOT/BOOTX64.EFI)"
-clang --target=x86_64-unknown-windows \
-    -ffreestanding -fno-stack-protector -fshort-wchar -mno-red-zone -O2 -Wall -Wextra \
-    -c bios/main.c -o build/obj/bios_main.obj
-clang --target=x86_64-unknown-windows \
-    -ffreestanding -fno-stack-protector -fshort-wchar -mno-red-zone -O2 -Wall -Wextra \
-    -c shared/graphics/flow_gfx.c -o build/obj/bios_gfx.obj
-lld-link /subsystem:efi_application /entry:efi_main /nodefaultlib \
-    /out:build/BOOTX64.EFI build/obj/bios_main.obj build/obj/bios_gfx.obj
+cd "$ROOT"
+mkdir -p build/pure build/pqc build/esp/EFI/BOOT build/esp/EFI/FLOWOS
 
-echo "==> [2/4] Building freestanding Flow Kernel (ELF64 EFI/FLOWOS/KERNEL.ELF)"
-clang --target=x86_64-unknown-none-elf \
-    -ffreestanding -fno-stack-protector -fno-pic -fno-pie -mno-red-zone -mcmodel=small -O2 -Wall -Wextra \
-    -c kernel/entry.S -o build/obj/kernel_entry.o
-clang --target=x86_64-unknown-none-elf \
-    -ffreestanding -fno-stack-protector -fno-pic -fno-pie -mno-red-zone -mcmodel=small -O2 -Wall -Wextra \
-    -c kernel/main.c -o build/obj/kernel_main.o
-clang --target=x86_64-unknown-none-elf \
-    -ffreestanding -fno-stack-protector -fno-pic -fno-pie -mno-red-zone -mcmodel=small -O2 -Wall -Wextra \
-    -c shared/graphics/flow_gfx.c -o build/obj/kernel_gfx.o
-ld.lld -nostdlib -static -T kernel/linker.ld \
-    -o build/KERNEL.ELF build/obj/kernel_entry.o build/obj/kernel_main.o build/obj/kernel_gfx.o
+echo "=== [1/5] Building & verifying pure-Flow PQC tool (pqc_tool) ==="
+cat crypto/sha3.flow crypto/chacha20_poly1305.flow crypto/ml_kem768.flow crypto/slh_dsa.flow crypto/pqc_tool.flow > build/pqc/pqc_tool_all.flow
+{ printf 'native-x64
+1
+'; wc -l < build/pqc/pqc_tool_all.flow | tr -d ' '; cat build/pqc/pqc_tool_all.flow; } > build/pqc/pqc_tool.in
+env -i PATH="" "$FLOWC_NATIVE" < build/pqc/pqc_tool.in > build/pqc/pqc_tool.hex
+grep -q '^FLOW_ELF_HEX_BEGIN$' build/pqc/pqc_tool.hex || { grep -v '^$' build/pqc/pqc_tool.hex | head -20 >&2; exit 1; }
+"$HEX2BIN" FLOW_ELF_HEX_BEGIN FLOW_ELF_HEX_END < build/pqc/pqc_tool.hex > build/pqc/pqc_tool
+chmod +x build/pqc/pqc_tool
+printf 'test
+' | build/pqc/pqc_tool | tee build/pqc/pqc_test.log
+grep -q '^ALL_PQC_TESTS_PASSED$' build/pqc/pqc_test.log
 
-echo "==> [3/4] Populating FAT32 ESP directory layout (build/esp)"
+echo "=== [2/5] Compiling 100% pure-Flow BOOTX64.EFI (uefi-pe64, zero C) ==="
+cat crypto/sha3.flow crypto/slh_dsa.flow shared/flow_font.flow shared/flow_gfx.flow bios/flow_bios.flow > build/pure/bios_all.flow
+{ printf 'uefi-pe64
+1
+'; wc -l < build/pure/bios_all.flow | tr -d ' '; cat build/pure/bios_all.flow; } > build/pure/bios.in
+env -i PATH="" "$FLOWC_BARE" < build/pure/bios.in > build/pure/bios.hex
+grep -q '^FLOW_UEFI_HEX_BEGIN$' build/pure/bios.hex || { grep -v '^$' build/pure/bios.hex | head -20 >&2; exit 1; }
+"$HEX2BIN" FLOW_UEFI_HEX_BEGIN FLOW_UEFI_HEX_END < build/pure/bios.hex > build/BOOTX64.EFI
+
+echo "=== [3/5] Compiling 100% pure-Flow KERNEL.ELF (bare-elf64, zero C) ==="
+cat crypto/sha3.flow crypto/chacha20_poly1305.flow crypto/ml_kem768.flow shared/flow_font.flow shared/flow_gfx.flow kernel/flow_kernel.flow > build/pure/kernel_all.flow
+{ printf 'bare-elf64
+1
+'; wc -l < build/pure/kernel_all.flow | tr -d ' '; cat build/pure/kernel_all.flow; } > build/pure/kernel.in
+env -i PATH="" "$FLOWC_BARE" < build/pure/kernel.in > build/pure/kernel.hex
+grep -q '^FLOW_BARE_ELF_HEX_BEGIN$' build/pure/kernel.hex || { grep -v '^$' build/pure/kernel.hex | head -20 >&2; exit 1; }
+"$HEX2BIN" FLOW_BARE_ELF_HEX_BEGIN FLOW_BARE_ELF_HEX_END < build/pure/kernel.hex > build/KERNEL.ELF
+
+echo "=== [4/5] Signing KERNEL.ELF -> KERNEL.SIG with pure-Flow SLH-DSA-SHAKE-128f ==="
+od -An -v -tx1 build/KERNEL.ELF | tr -d ' 	' | awk 'NF > 0 { print }' > build/pqc/kernel.hexlines
+{ printf 'sign
+'; wc -l < build/pqc/kernel.hexlines | tr -d ' '; cat build/pqc/kernel.hexlines; } > build/pqc/sign.in
+build/pqc/pqc_tool < build/pqc/sign.in > build/pqc/sign.out
+grep -q '^FLOW_PQC_SIGNED_OK$' build/pqc/sign.out || { head -20 build/pqc/sign.out >&2; exit 1; }
+grep -E '^(KERNEL_SHA3_256|SLH_DSA_PK)=' build/pqc/sign.out
+"$HEX2BIN" FLOW_PQC_SIG_HEX_BEGIN FLOW_PQC_SIG_HEX_END < build/pqc/sign.out > build/KERNEL.SIG
+[ "$(wc -c < build/KERNEL.SIG | tr -d ' ')" = "17120" ] || { echo "ERROR: KERNEL.SIG size != 17120" >&2; exit 1; }
+
+echo "=== [5/5] Packaging bootable UEFI FAT32 image (build/flowos.img) ==="
 cp build/BOOTX64.EFI build/esp/EFI/BOOT/BOOTX64.EFI
 cp build/KERNEL.ELF  build/esp/EFI/FLOWOS/KERNEL.ELF
+cp build/KERNEL.SIG  build/esp/EFI/FLOWOS/KERNEL.SIG
 
-echo "==> [4/4] Creating bootable GPT + FAT32 UEFI disk image (build/flowos.img)"
-IMG="build/flowos.img"
-ESP_PART="build/esp.fat32"
-rm -f "$IMG" "$ESP_PART"
-dd if=/dev/zero of="$ESP_PART" bs=1M count=60 status=none
-mkfs.fat -F 32 -n "FLOWOS_ESP" "$ESP_PART" >/dev/null
-mmd -i "$ESP_PART" ::/EFI ::/EFI/BOOT ::/EFI/FLOWOS
-mcopy -i "$ESP_PART" build/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
-mcopy -i "$ESP_PART" build/KERNEL.ELF  ::/EFI/FLOWOS/KERNEL.ELF
+dd if=/dev/zero of=build/flowos.img bs=1M count=64 status=none
+mformat -i build/flowos.img -F -v FLOWOS ::
+mmd -i build/flowos.img ::/EFI ::/EFI/BOOT ::/EFI/FLOWOS
+mcopy -i build/flowos.img build/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
+mcopy -i build/flowos.img build/KERNEL.ELF  ::/EFI/FLOWOS/KERNEL.ELF
+mcopy -i build/flowos.img build/KERNEL.SIG  ::/EFI/FLOWOS/KERNEL.SIG
 
-dd if=/dev/zero of="$IMG" bs=1M count=64 status=none
-sgdisk --clear \
-    --new=1:2048:+60M \
-    --typecode=1:EF00 \
-    --change-name=1:"FLOWOS_ESP" \
-    "$IMG" >/dev/null
-dd if="$ESP_PART" of="$IMG" bs=512 seek=2048 conv=notrunc status=none
-rm -f "$ESP_PART"
-
-echo "Build complete:"
-ls -lh build/BOOTX64.EFI build/KERNEL.ELF build/flowos.img
+echo "BUILD COMPLETE (100% Pure Flow — ZERO C, ZERO Rust):"
+ls -lh build/BOOTX64.EFI build/KERNEL.ELF build/KERNEL.SIG build/flowos.img

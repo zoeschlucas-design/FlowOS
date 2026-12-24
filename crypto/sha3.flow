@@ -1,0 +1,264 @@
+# Pure-Flow NIST FIPS 202: Keccak-f[1600], SHA3-256, SHA3-512, SHAKE128, SHAKE256
+# 100% freestanding pure Flow (zero C, zero Rust, zero heap allocation).
+# Scratch layout (512 bytes at scratch ptr):
+#   +0..199   : 25 x u64 Keccak state (200 bytes)
+#   +200..239 : 5 x u64 C[5] / B[5] temp (40 bytes)
+#   +240..431 : 24 x u64 round constants RC[24] (192 bytes)
+#   +432..455 : 24 x u8 RHO[24]
+#   +456..479 : 24 x u8 PI[24]
+
+Define pqc rotl64 with x as whole number and n as whole number returning whole number
+    If n is 0
+        Return x
+    End if
+    Return result of bor with (result of bshl with (x, n), result of bshr with (x, 64 minus n))
+End definition
+
+Define pqc ct eq with pa as whole number and pb as whole number and len as whole number returning whole number
+    Set diff to 0
+    Set i to 0
+    While i is below len
+        Set av to result of mem read u8 with (pa plus i)
+        Set bv to result of mem read u8 with (pb plus i)
+        Set diff to result of bor with (diff, result of bxor with (av, bv))
+        Increase i by 1
+    End while
+    If diff is 0
+        Return 1
+    End if
+    Return 0
+End definition
+
+Define pqc memzero with dst as whole number and len as whole number
+    Set i to 0
+    While i plus 8 is at most len
+        Run mem write u64 with (dst plus i), 0
+        Increase i by 8
+    End while
+    While i is below len
+        Run mem write u8 with (dst plus i), 0
+        Increase i by 1
+    End while
+End definition
+
+Define pqc memcpy with dst as whole number and src as whole number and len as whole number
+    Set i to 0
+    While i plus 8 is at most len
+        Run mem write u64 with (dst plus i), (result of mem read u64 with (src plus i))
+        Increase i by 8
+    End while
+    While i is below len
+        Run mem write u8 with (dst plus i), (result of mem read u8 with (src plus i))
+        Increase i by 1
+    End while
+End definition
+
+Define keccak init tables with scratch as whole number
+    Set rc ptr to scratch plus 240
+    Set rho ptr to scratch plus 432
+    Set pi ptr to scratch plus 456
+    Run mem write u64 with (rc ptr plus 0), 1
+    Run mem write u64 with (rc ptr plus 8), 32898
+    Run mem write u64 with (rc ptr plus 16), (result of bor with (result of bshl with (1, 63), 32906))
+    Run mem write u64 with (rc ptr plus 24), (result of bor with (result of bshl with (1, 63), 2147516416))
+    Run mem write u64 with (rc ptr plus 32), 32907
+    Run mem write u64 with (rc ptr plus 40), 2147483649
+    Run mem write u64 with (rc ptr plus 48), (result of bor with (result of bshl with (1, 63), 2147516545))
+    Run mem write u64 with (rc ptr plus 56), (result of bor with (result of bshl with (1, 63), 32777))
+    Run mem write u64 with (rc ptr plus 64), 138
+    Run mem write u64 with (rc ptr plus 72), 136
+    Run mem write u64 with (rc ptr plus 80), 2147516425
+    Run mem write u64 with (rc ptr plus 88), 2147483658
+    Run mem write u64 with (rc ptr plus 96), 2147516555
+    Run mem write u64 with (rc ptr plus 104), (result of bor with (result of bshl with (1, 63), 139))
+    Run mem write u64 with (rc ptr plus 112), (result of bor with (result of bshl with (1, 63), 32905))
+    Run mem write u64 with (rc ptr plus 120), (result of bor with (result of bshl with (1, 63), 32771))
+    Run mem write u64 with (rc ptr plus 128), (result of bor with (result of bshl with (1, 63), 32770))
+    Run mem write u64 with (rc ptr plus 136), (result of bor with (result of bshl with (1, 63), 128))
+    Run mem write u64 with (rc ptr plus 144), 32778
+    Run mem write u64 with (rc ptr plus 152), (result of bor with (result of bshl with (1, 63), 2147483658))
+    Run mem write u64 with (rc ptr plus 160), (result of bor with (result of bshl with (1, 63), 2147516545))
+    Run mem write u64 with (rc ptr plus 168), (result of bor with (result of bshl with (1, 63), 32896))
+    Run mem write u64 with (rc ptr plus 176), 2147483649
+    Run mem write u64 with (rc ptr plus 184), (result of bor with (result of bshl with (1, 63), 2147516424))
+    Run mem write u8 with (rho ptr plus 0), 1
+    Run mem write u8 with (rho ptr plus 1), 3
+    Run mem write u8 with (rho ptr plus 2), 6
+    Run mem write u8 with (rho ptr plus 3), 10
+    Run mem write u8 with (rho ptr plus 4), 15
+    Run mem write u8 with (rho ptr plus 5), 21
+    Run mem write u8 with (rho ptr plus 6), 28
+    Run mem write u8 with (rho ptr plus 7), 36
+    Run mem write u8 with (rho ptr plus 8), 45
+    Run mem write u8 with (rho ptr plus 9), 55
+    Run mem write u8 with (rho ptr plus 10), 2
+    Run mem write u8 with (rho ptr plus 11), 14
+    Run mem write u8 with (rho ptr plus 12), 27
+    Run mem write u8 with (rho ptr plus 13), 41
+    Run mem write u8 with (rho ptr plus 14), 56
+    Run mem write u8 with (rho ptr plus 15), 8
+    Run mem write u8 with (rho ptr plus 16), 25
+    Run mem write u8 with (rho ptr plus 17), 43
+    Run mem write u8 with (rho ptr plus 18), 62
+    Run mem write u8 with (rho ptr plus 19), 18
+    Run mem write u8 with (rho ptr plus 20), 39
+    Run mem write u8 with (rho ptr plus 21), 61
+    Run mem write u8 with (rho ptr plus 22), 20
+    Run mem write u8 with (rho ptr plus 23), 44
+    Run mem write u8 with (pi ptr plus 0), 10
+    Run mem write u8 with (pi ptr plus 1), 7
+    Run mem write u8 with (pi ptr plus 2), 11
+    Run mem write u8 with (pi ptr plus 3), 17
+    Run mem write u8 with (pi ptr plus 4), 18
+    Run mem write u8 with (pi ptr plus 5), 3
+    Run mem write u8 with (pi ptr plus 6), 5
+    Run mem write u8 with (pi ptr plus 7), 16
+    Run mem write u8 with (pi ptr plus 8), 8
+    Run mem write u8 with (pi ptr plus 9), 21
+    Run mem write u8 with (pi ptr plus 10), 24
+    Run mem write u8 with (pi ptr plus 11), 4
+    Run mem write u8 with (pi ptr plus 12), 15
+    Run mem write u8 with (pi ptr plus 13), 23
+    Run mem write u8 with (pi ptr plus 14), 19
+    Run mem write u8 with (pi ptr plus 15), 13
+    Run mem write u8 with (pi ptr plus 16), 12
+    Run mem write u8 with (pi ptr plus 17), 2
+    Run mem write u8 with (pi ptr plus 18), 20
+    Run mem write u8 with (pi ptr plus 19), 14
+    Run mem write u8 with (pi ptr plus 20), 22
+    Run mem write u8 with (pi ptr plus 21), 9
+    Run mem write u8 with (pi ptr plus 22), 6
+    Run mem write u8 with (pi ptr plus 23), 1
+End definition
+
+Define keccak f1600 with scratch as whole number
+    Set st to scratch
+    Set bc to scratch plus 200
+    Set rc ptr to scratch plus 240
+    Set rho ptr to scratch plus 432
+    Set pi ptr to scratch plus 456
+    Set round to 0
+    While round is below 24
+        # Theta step
+        Set i to 0
+        While i is below 5
+            Set v0 to result of mem read u64 with (st plus i multiplied by 8)
+            Set v1 to result of mem read u64 with (st plus (i plus 5) multiplied by 8)
+            Set v2 to result of mem read u64 with (st plus (i plus 10) multiplied by 8)
+            Set v3 to result of mem read u64 with (st plus (i plus 15) multiplied by 8)
+            Set v4 to result of mem read u64 with (st plus (i plus 20) multiplied by 8)
+            Set x01 to result of bxor with (v0, v1)
+            Set x23 to result of bxor with (v2, v3)
+            Set cval to result of bxor with (result of bxor with (x01, x23), v4)
+            Run mem write u64 with (bc plus i multiplied by 8), cval
+            Increase i by 1
+        End while
+        Set i to 0
+        While i is below 5
+            Set im1 to result of bmod with (i plus 4, 5)
+            Set ip1 to result of bmod with (i plus 1, 5)
+            Set cm1 to result of mem read u64 with (bc plus im1 multiplied by 8)
+            Set cp1 to result of mem read u64 with (bc plus ip1 multiplied by 8)
+            Set t to result of bxor with (cm1, result of pqc rotl64 with (cp1, 1))
+            Set j to 0
+            While j is below 25
+                Set addr to st plus (j plus i) multiplied by 8
+                Run mem write u64 with addr, (result of bxor with (result of mem read u64 with (addr), t))
+                Increase j by 5
+            End while
+            Increase i by 1
+        End while
+
+        # Rho and Pi steps
+        Set t to result of mem read u64 with (st plus 8)
+        Set i to 0
+        While i is below 24
+            Set j to result of mem read u8 with (pi ptr plus i)
+            Set r to result of mem read u8 with (rho ptr plus i)
+            Set jaddr to st plus j multiplied by 8
+            Set nxt to result of mem read u64 with (jaddr)
+            Run mem write u64 with jaddr, (result of pqc rotl64 with (t, r))
+            Set t to nxt
+            Increase i by 1
+        End while
+
+        # Chi step
+        Set j to 0
+        While j is below 25
+            Set i to 0
+            While i is below 5
+                Run mem write u64 with (bc plus i multiplied by 8), (result of mem read u64 with (st plus (j plus i) multiplied by 8))
+                Increase i by 1
+            End while
+            Set i to 0
+            While i is below 5
+                Set bi to result of mem read u64 with (bc plus i multiplied by 8)
+                Set bi1 to result of mem read u64 with (bc plus (result of bmod with (i plus 1, 5)) multiplied by 8)
+                Set bi2 to result of mem read u64 with (bc plus (result of bmod with (i plus 2, 5)) multiplied by 8)
+                Set nv to result of bxor with (bi, result of band with (result of bnot with (bi1), bi2))
+                Run mem write u64 with (st plus (j plus i) multiplied by 8), nv
+                Increase i by 1
+            End while
+            Increase j by 5
+        End while
+
+        # Iota step
+        Set rcv to result of mem read u64 with (rc ptr plus round multiplied by 8)
+        Run mem write u64 with st, (result of bxor with (result of mem read u64 with (st), rcv))
+        Increase round by 1
+    End while
+End definition
+
+Define keccak sponge with src ptr as whole number and src len as whole number and rate as whole number and domain as whole number and dst ptr as whole number and dst len as whole number and scratch as whole number
+    Run pqc memzero with scratch, 200
+    Run keccak init tables with scratch
+    Set pos to 0
+    Set offset to 0
+    While offset is below src len
+        Set b to result of mem read u8 with (src ptr plus offset)
+        Set cur to result of mem read u8 with (scratch plus pos)
+        Run mem write u8 with (scratch plus pos), (result of bxor with (cur, b))
+        Increase pos by 1
+        Increase offset by 1
+        If pos is rate
+            Run keccak f1600 with scratch
+            Set pos to 0
+        End if
+    End while
+    # Domain separation + pad10*1
+    Set cur to result of mem read u8 with (scratch plus pos)
+    Run mem write u8 with (scratch plus pos), (result of bxor with (cur, domain))
+    Set last to result of mem read u8 with (scratch plus rate minus 1)
+    Run mem write u8 with (scratch plus rate minus 1), (result of bxor with (last, 128))
+    Run keccak f1600 with scratch
+
+    # Squeeze
+    Set dst pos to 0
+    While dst pos is below dst len
+        Set chunk to dst len minus dst pos
+        If chunk is greater than rate
+            Set chunk to rate
+        End if
+        Run pqc memcpy with (dst ptr plus dst pos), scratch, chunk
+        Increase dst pos by chunk
+        If dst pos is below dst len
+            Run keccak f1600 with scratch
+        End if
+    End while
+End definition
+
+Define sha3256 with src ptr as whole number and src len as whole number and dst ptr as whole number and scratch as whole number
+    Run keccak sponge with src ptr, src len, 136, 6, dst ptr, 32, scratch
+End definition
+
+Define sha3512 with src ptr as whole number and src len as whole number and dst ptr as whole number and scratch as whole number
+    Run keccak sponge with src ptr, src len, 72, 6, dst ptr, 64, scratch
+End definition
+
+Define shake256 with src ptr as whole number and src len as whole number and dst ptr as whole number and dst len as whole number and scratch as whole number
+    Run keccak sponge with src ptr, src len, 136, 31, dst ptr, dst len, scratch
+End definition
+
+Define shake128 with src ptr as whole number and src len as whole number and dst ptr as whole number and dst len as whole number and scratch as whole number
+    Run keccak sponge with src ptr, src len, 168, 31, dst ptr, dst len, scratch
+End definition

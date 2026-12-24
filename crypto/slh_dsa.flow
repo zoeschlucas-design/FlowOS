@@ -1,0 +1,544 @@
+# Pure-Flow NIST FIPS 205 SLH-DSA-SHAKE-128f (SPHINCS+-SHAKE-128f-simple)
+# 100% freestanding pure Flow (zero C, zero Rust, zero heap allocation).
+# Parameters: n=16, h=66, d=22, h'=3, a=6, k=33, w=16, len=35, m=34
+# Sizes: PK=32 B, SK=64 B, SIG=17088 B (HashSLH-DSA over 32-byte SHA3-256 message digest)
+# Scratch layout (16384 bytes at scratch ptr):
+#   +0..511      : SHA3/SHAKE scratch (512 B)
+#   +512..543    : ADRS working copy (32 B)
+#   +544..1151   : hash_in buffer (608 B — holds PK.seed(16) + ADRS(32) + 35*16(560) = 608 B!)
+#   +1152..1759  : wots_tmp (35 * 16 = 560 B)
+#   +1760..1919  : wots_msg_nibbles (35 bytes) + misc (160 B)
+#   +1920..2175  : xmss_leaves[8] (8 * 16 = 128 B) + tree nodes (128 B)
+#   +2176..4223  : fors_leaves[64] (64 * 16 = 1024 B) + fors_nodes[128] (1024 B)
+#   +4224..4799  : fors_roots[33] (33 * 16 = 528 B) + digest (34 B)
+#   +4800..4927  : cur_root / cur_pk / R / msg_digest (128 B)
+
+Define slh put be32 with dst as whole number and val as whole number
+    Run mem write u8 with (dst plus 0), (result of band with (result of bshr with (val, 24), 255))
+    Run mem write u8 with (dst plus 1), (result of band with (result of bshr with (val, 16), 255))
+    Run mem write u8 with (dst plus 2), (result of band with (result of bshr with (val, 8), 255))
+    Run mem write u8 with (dst plus 3), (result of band with (val, 255))
+End definition
+
+Define slh put be64 with dst as whole number and val as whole number
+    Run slh put be32 with dst, (result of bshr with (val, 32))
+    Run slh put be32 with (dst plus 4), (result of band with (val, 4294967295))
+End definition
+
+Define slh adrs put layer with adrs as whole number and layer as whole number
+    Run slh put be32 with (adrs plus 0), layer
+End definition
+
+Define slh adrs put tree with adrs as whole number and tree as whole number
+    Run slh put be32 with (adrs plus 4), 0
+    Run slh put be64 with (adrs plus 8), tree
+End definition
+
+Define slh adrs put type with adrs as whole number and ty as whole number
+    Run slh put be32 with (adrs plus 16), ty
+    Run slh put be32 with (adrs plus 20), 0
+    Run slh put be32 with (adrs plus 24), 0
+    Run slh put be32 with (adrs plus 28), 0
+End definition
+
+Define slh adrs put kp with adrs as whole number and kp as whole number
+    Run slh put be32 with (adrs plus 20), kp
+End definition
+
+Define slh adrs put chain with adrs as whole number and ch as whole number
+    Run slh put be32 with (adrs plus 24), ch
+End definition
+
+Define slh adrs put hash with adrs as whole number and hidx as whole number
+    Run slh put be32 with (adrs plus 28), hidx
+End definition
+
+# PRF(PK.seed, SK.seed, ADRS) -> 16 bytes
+Define slh prf with pk seed as whole number and sk seed as whole number and adrs as whole number and dst as whole number and scratch as whole number
+    Set hin to scratch plus 544
+    Run pqc memcpy with hin, pk seed, 16
+    Run pqc memcpy with (hin plus 16), adrs, 32
+    Run pqc memcpy with (hin plus 48), sk seed, 16
+    Run shake256 with hin, 64, dst, 16, scratch
+End definition
+
+# F(PK.seed, ADRS, M1) -> 16 bytes
+Define slh f hash with pk seed as whole number and adrs as whole number and m1 as whole number and dst as whole number and scratch as whole number
+    Set hin to scratch plus 544
+    Run pqc memcpy with hin, pk seed, 16
+    Run pqc memcpy with (hin plus 16), adrs, 32
+    Run pqc memcpy with (hin plus 48), m1, 16
+    Run shake256 with hin, 64, dst, 16, scratch
+End definition
+
+# H(PK.seed, ADRS, left16, right16) -> 16 bytes
+Define slh h hash with pk seed as whole number and adrs as whole number and left16 as whole number and right16 as whole number and dst as whole number and scratch as whole number
+    Set hin to scratch plus 544
+    Run pqc memcpy with hin, pk seed, 16
+    Run pqc memcpy with (hin plus 16), adrs, 32
+    Run pqc memcpy with (hin plus 48), left16, 16
+    Run pqc memcpy with (hin plus 64), right16, 16
+    Run shake256 with hin, 80, dst, 16, scratch
+End definition
+
+# T_l(PK.seed, ADRS, in_ptr, in_len) -> 16 bytes
+Define slh tl hash with pk seed as whole number and adrs as whole number and src ptr as whole number and src len as whole number and dst as whole number and scratch as whole number
+    Set hin to scratch plus 544
+    Run pqc memcpy with hin, pk seed, 16
+    Run pqc memcpy with (hin plus 16), adrs, 32
+    Run pqc memcpy with (hin plus 48), src ptr, src len
+    Run shake256 with hin, (48 plus src len), dst, 16, scratch
+End definition
+
+# WOTS+ chain(X, start, steps, PK.seed, ADRS) -> dst(16)
+Define slh wots chain with x16 as whole number and start as whole number and steps as whole number and pk seed as whole number and adrs as whole number and dst as whole number and scratch as whole number
+    Run pqc memcpy with dst, x16, 16
+    Set i to start
+    Set limit to start plus steps
+    While i is below limit
+        Run slh adrs put hash with adrs, i
+        Run slh f hash with pk seed, adrs, dst, dst, scratch
+        Increase i by 1
+    End while
+End definition
+
+# Convert 16-byte message into 35 base-16 digits (32 msg nibbles + 3 checksum nibbles)
+Define slh wots base16 with msg16 as whole number and out35 as whole number
+    Set csum to 0
+    Set i to 0
+    While i is below 16
+        Set bv to result of mem read u8 with (msg16 plus i)
+        Set hi to result of bshr with (bv, 4)
+        Set lo to result of band with (bv, 15)
+        Run mem write u8 with (out35 plus i multiplied by 2), hi
+        Run mem write u8 with (out35 plus i multiplied by 2 plus 1), lo
+        Increase csum by (15 minus hi) plus (15 minus lo)
+        Increase i by 1
+    End while
+    # 3 checksum nibbles (12 bits, big-endian)
+    Run mem write u8 with (out35 plus 32), (result of band with (result of bshr with (csum, 8), 15))
+    Run mem write u8 with (out35 plus 33), (result of band with (result of bshr with (csum, 4), 15))
+    Run mem write u8 with (out35 plus 34), (result of band with (csum, 15))
+End definition
+
+# WOTS+ pkGen at (layer, tree, kp) -> dst(16)
+Define slh wots pkgen with sk seed as whole number and pk seed as whole number and layer as whole number and tree as whole number and kp as whole number and dst as whole number and scratch as whole number
+    Set adrs to scratch plus 512
+    Set wtmp to scratch plus 1152
+    Set skbuf to scratch plus 1760
+    Set i to 0
+    While i is below 35
+        Run slh adrs put layer with adrs, layer
+        Run slh adrs put tree with adrs, tree
+        Run slh adrs put type with adrs, 5
+        Run slh adrs put kp with adrs, kp
+        Run slh adrs put chain with adrs, i
+        Run slh adrs put hash with adrs, 0
+        Run slh prf with pk seed, sk seed, adrs, skbuf, scratch
+
+        Run slh adrs put type with adrs, 0
+        Run slh adrs put kp with adrs, kp
+        Run slh adrs put chain with adrs, i
+        Run slh wots chain with skbuf, 0, 15, pk seed, adrs, (wtmp plus i multiplied by 16), scratch
+        Increase i by 1
+    End while
+    Run slh adrs put layer with adrs, layer
+    Run slh adrs put tree with adrs, tree
+    Run slh adrs put type with adrs, 1
+    Run slh adrs put kp with adrs, kp
+    Run slh tl hash with pk seed, adrs, wtmp, 560, dst, scratch
+End definition
+
+# WOTS+ sign(msg16) at (layer, tree, kp) -> sig_out(35*16 = 560 B)
+Define slh wots sign with msg16 as whole number and sk seed as whole number and pk seed as whole number and layer as whole number and tree as whole number and kp as whole number and sig out as whole number and scratch as whole number
+    Set adrs to scratch plus 512
+    Set nibs to scratch plus 1760
+    Set skbuf to scratch plus 1808
+    Run slh wots base16 with msg16, nibs
+    Set i to 0
+    While i is below 35
+        Set step to result of mem read u8 with (nibs plus i)
+        Run slh adrs put layer with adrs, layer
+        Run slh adrs put tree with adrs, tree
+        Run slh adrs put type with adrs, 5
+        Run slh adrs put kp with adrs, kp
+        Run slh adrs put chain with adrs, i
+        Run slh adrs put hash with adrs, 0
+        Run slh prf with pk seed, sk seed, adrs, skbuf, scratch
+
+        Run slh adrs put type with adrs, 0
+        Run slh adrs put kp with adrs, kp
+        Run slh adrs put chain with adrs, i
+        Run slh wots chain with skbuf, 0, step, pk seed, adrs, (sig out plus i multiplied by 16), scratch
+        Increase i by 1
+    End while
+End definition
+
+# WOTS+ pkFromSig(sig560, msg16) at (layer, tree, kp) -> pk_out(16)
+Define slh wots pk sig with sig560 as whole number and msg16 as whole number and pk seed as whole number and layer as whole number and tree as whole number and kp as whole number and pk out as whole number and scratch as whole number
+    Set adrs to scratch plus 512
+    Set wtmp to scratch plus 1152
+    Set nibs to scratch plus 1760
+    Run slh wots base16 with msg16, nibs
+    Set i to 0
+    While i is below 35
+        Set step to result of mem read u8 with (nibs plus i)
+        Run slh adrs put layer with adrs, layer
+        Run slh adrs put tree with adrs, tree
+        Run slh adrs put type with adrs, 0
+        Run slh adrs put kp with adrs, kp
+        Run slh adrs put chain with adrs, i
+        Run slh wots chain with (sig560 plus i multiplied by 16), step, (15 minus step), pk seed, adrs, (wtmp plus i multiplied by 16), scratch
+        Increase i by 1
+    End while
+    Run slh adrs put layer with adrs, layer
+    Run slh adrs put tree with adrs, tree
+    Run slh adrs put type with adrs, 1
+    Run slh adrs put kp with adrs, kp
+    Run slh tl hash with pk seed, adrs, wtmp, 560, pk out, scratch
+End definition
+
+# Build 8-leaf XMSS tree (h'=3) at (layer, tree): stores 15 nodes in scratch+1920..2159
+# Level 0 (8 leaves): idx 0..7 at +0..112
+# Level 1 (4 nodes) : idx 0..3 at +128..176
+# Level 2 (2 nodes) : idx 0..1 at +192..208
+# Level 3 (1 root)  : idx 0    at +224
+Define slh xmss build with sk seed as whole number and pk seed as whole number and layer as whole number and tree as whole number and scratch as whole number
+    Set adrs to scratch plus 512
+    Set l0 to scratch plus 1920
+    Set l1 to scratch plus 2048
+    Set l2 to scratch plus 2112
+    Set l3 to scratch plus 2144
+
+    Set i to 0
+    While i is below 8
+        Run slh wots pkgen with sk seed, pk seed, layer, tree, i, (l0 plus i multiplied by 16), scratch
+        Increase i by 1
+    End while
+    # Level 1
+    Set i to 0
+    While i is below 4
+        Run slh adrs put layer with adrs, layer
+        Run slh adrs put tree with adrs, tree
+        Run slh adrs put type with adrs, 2
+        Run slh adrs put chain with adrs, 1
+        Run slh adrs put hash with adrs, i
+        Run slh h hash with pk seed, adrs, (l0 plus (i multiplied by 2) multiplied by 16), (l0 plus (i multiplied by 2 plus 1) multiplied by 16), (l1 plus i multiplied by 16), scratch
+        Increase i by 1
+    End while
+    # Level 2
+    Set i to 0
+    While i is below 2
+        Run slh adrs put layer with adrs, layer
+        Run slh adrs put tree with adrs, tree
+        Run slh adrs put type with adrs, 2
+        Run slh adrs put chain with adrs, 2
+        Run slh adrs put hash with adrs, i
+        Run slh h hash with pk seed, adrs, (l1 plus (i multiplied by 2) multiplied by 16), (l1 plus (i multiplied by 2 plus 1) multiplied by 16), (l2 plus i multiplied by 16), scratch
+        Increase i by 1
+    End while
+    # Level 3 (root)
+    Run slh adrs put layer with adrs, layer
+    Run slh adrs put tree with adrs, tree
+    Run slh adrs put type with adrs, 2
+    Run slh adrs put chain with adrs, 3
+    Run slh adrs put hash with adrs, 0
+    Run slh h hash with pk seed, adrs, l2, (l2 plus 16), l3, scratch
+End definition
+
+# XMSS sign(msg16, idx_leaf 0..7) -> sig_out(608 B = 560 WOTS + 48 auth) and root_out(16)
+Define slh xmss sign with msg16 as whole number and sk seed as whole number and pk seed as whole number and layer as whole number and tree as whole number and leaf as whole number and sig out as whole number and root out as whole number and scratch as whole number
+    Run slh wots sign with msg16, sk seed, pk seed, layer, tree, leaf, sig out, scratch
+    Run slh xmss build with sk seed, pk seed, layer, tree, scratch
+    Set l0 to scratch plus 1920
+    Set l1 to scratch plus 2048
+    Set l2 to scratch plus 2112
+    Set l3 to scratch plus 2144
+    Set sib0 to result of bxor with (leaf, 1)
+    Set sib1 to result of bxor with (result of bshr with (leaf, 1), 1)
+    Set sib2 to result of bxor with (result of bshr with (leaf, 2), 1)
+    Run pqc memcpy with (sig out plus 560), (l0 plus sib0 multiplied by 16), 16
+    Run pqc memcpy with (sig out plus 576), (l1 plus sib1 multiplied by 16), 16
+    Run pqc memcpy with (sig out plus 592), (l2 plus sib2 multiplied by 16), 16
+    Run pqc memcpy with root out, l3, 16
+End definition
+
+# XMSS pkFromSig(sig608, msg16, leaf 0..7) -> root_out(16)
+Define slh xmss pk sig with sig608 as whole number and msg16 as whole number and pk seed as whole number and layer as whole number and tree as whole number and leaf as whole number and root out as whole number and scratch as whole number
+    Set adrs to scratch plus 512
+    Run slh wots pk sig with sig608, msg16, pk seed, layer, tree, leaf, root out, scratch
+    Set idx to leaf
+    Set h to 0
+    While h is below 3
+        Set auth to sig608 plus 560 plus h multiplied by 16
+        Set parent to result of bshr with (idx, 1)
+        Run slh adrs put layer with adrs, layer
+        Run slh adrs put tree with adrs, tree
+        Run slh adrs put type with adrs, 2
+        Run slh adrs put chain with adrs, (h plus 1)
+        Run slh adrs put hash with adrs, parent
+        If result of band with (idx, 1) is 0
+            Run slh h hash with pk seed, adrs, root out, auth, root out, scratch
+        Otherwise
+            Run slh h hash with pk seed, adrs, auth, root out, root out, scratch
+        End if
+        Set idx to parent
+        Increase h by 1
+    End while
+End definition
+
+# Extract 6-bit FORS index t (0..32) from 25-byte md buffer (MSB-first per FIPS 205 base_2b)
+Define slh fors read idx with md as whole number and t as whole number returning whole number
+    Set bit off to t multiplied by 6
+    Set val to 0
+    Set j to 0
+    While j is below 6
+        Set bpos to bit off plus j
+        Set bval to result of mem read u8 with (md plus result of bshr with (bpos, 3))
+        Set bi to 7 minus result of band with (bpos, 7)
+        Set bit to result of band with (result of bshr with (bval, bi), 1)
+        Set val to result of bor with (result of bshl with (val, 1), bit)
+        Increase j by 1
+    End while
+    Return val
+End definition
+
+# Build one 64-leaf FORS tree (a=6) for tree_idx t (0..32) at (tree, kp)
+# Stores 64 leaves at scratch+2176, internal levels in scratch+3200..4223, returns root in root_out
+Define slh fors tree build with sk seed as whole number and pk seed as whole number and tree as whole number and kp as whole number and tidx as whole number and root out as whole number and scratch as whole number
+    Set adrs to scratch plus 512
+    Set leaves to scratch plus 2176
+    Set nodes to scratch plus 3200
+    Set skbuf to scratch plus 1808
+    Set base leaf to tidx multiplied by 64
+
+    Set i to 0
+    While i is below 64
+        Run slh adrs put layer with adrs, 0
+        Run slh adrs put tree with adrs, tree
+        Run slh adrs put type with adrs, 6
+        Run slh adrs put kp with adrs, kp
+        Run slh adrs put chain with adrs, 0
+        Run slh adrs put hash with adrs, (base leaf plus i)
+        Run slh prf with pk seed, sk seed, adrs, skbuf, scratch
+
+        Run slh adrs put type with adrs, 3
+        Run slh adrs put kp with adrs, kp
+        Run slh adrs put chain with adrs, 0
+        Run slh adrs put hash with adrs, (base leaf plus i)
+        Run slh f hash with pk seed, adrs, skbuf, (leaves plus i multiplied by 16), scratch
+        Increase i by 1
+    End while
+
+    # Level 1 (32 nodes at nodes+0)
+    Set cur src to leaves
+    Set cur dst to nodes
+    Set cnt to 32
+    Set lvl to 1
+    While lvl is at most 6
+        Set i to 0
+        While i is below cnt
+            Set gidx to result of bshl with (tidx, 6 minus lvl) plus i
+            Run slh adrs put layer with adrs, 0
+            Run slh adrs put tree with adrs, tree
+            Run slh adrs put type with adrs, 3
+            Run slh adrs put kp with adrs, kp
+            Run slh adrs put chain with adrs, lvl
+            Run slh adrs put hash with adrs, gidx
+            Run slh h hash with pk seed, adrs, (cur src plus (i multiplied by 2) multiplied by 16), (cur src plus (i multiplied by 2 plus 1) multiplied by 16), (cur dst plus i multiplied by 16), scratch
+            Increase i by 1
+        End while
+        Set cur src to cur dst
+        Set cur dst to cur dst plus cnt multiplied by 16
+        Set cnt to result of bshr with (cnt, 1)
+        Increase lvl by 1
+    End while
+    Run pqc memcpy with root out, cur src, 16
+End definition
+
+# FORS sign(md25) -> sig_fors_out(33 * 112 = 3696 B) and fors_pk_out(16)
+Define slh fors sign with md as whole number and sk seed as whole number and pk seed as whole number and tree as whole number and kp as whole number and sig out as whole number and pk out as whole number and scratch as whole number
+    Set adrs to scratch plus 512
+    Set leaves to scratch plus 2176
+    Set nodes to scratch plus 3200
+    Set roots to scratch plus 4224
+    Set t to 0
+    While t is below 33
+        Set idx to result of slh fors read idx with (md, t)
+        Set sig t to sig out plus t multiplied by 112
+        # Secret value for leaf (t*64 + idx)
+        Run slh adrs put layer with adrs, 0
+        Run slh adrs put tree with adrs, tree
+        Run slh adrs put type with adrs, 6
+        Run slh adrs put kp with adrs, kp
+        Run slh adrs put chain with adrs, 0
+        Run slh adrs put hash with adrs, (t multiplied by 64 plus idx)
+        Run slh prf with pk seed, sk seed, adrs, sig t, scratch
+
+        # Build tree and extract 6-node auth path
+        Run slh fors tree build with sk seed, pk seed, tree, kp, t, (roots plus t multiplied by 16), scratch
+        # Level 0 sibling in leaves
+        Run pqc memcpy with (sig t plus 16), (leaves plus (result of bxor with (idx, 1)) multiplied by 16), 16
+        # Levels 1..5 siblings in nodes (offsets: L1=0, L2=512, L3=768, L4=896, L5=960)
+        Run pqc memcpy with (sig t plus 32), (nodes plus 0 plus (result of bxor with (result of bshr with (idx, 1), 1)) multiplied by 16), 16
+        Run pqc memcpy with (sig t plus 48), (nodes plus 512 plus (result of bxor with (result of bshr with (idx, 2), 1)) multiplied by 16), 16
+        Run pqc memcpy with (sig t plus 64), (nodes plus 768 plus (result of bxor with (result of bshr with (idx, 3), 1)) multiplied by 16), 16
+        Run pqc memcpy with (sig t plus 80), (nodes plus 896 plus (result of bxor with (result of bshr with (idx, 4), 1)) multiplied by 16), 16
+        Run pqc memcpy with (sig t plus 96), (nodes plus 960 plus (result of bxor with (result of bshr with (idx, 5), 1)) multiplied by 16), 16
+        Increase t by 1
+    End while
+    Run slh adrs put layer with adrs, 0
+    Run slh adrs put tree with adrs, tree
+    Run slh adrs put type with adrs, 4
+    Run slh adrs put kp with adrs, kp
+    Run slh tl hash with pk seed, adrs, roots, 528, pk out, scratch
+End definition
+
+# FORS pkFromSig(sig_fors 3696 B, md25) -> pk_out(16)
+Define slh fors pk sig with sig fors as whole number and md as whole number and pk seed as whole number and tree as whole number and kp as whole number and pk out as whole number and scratch as whole number
+    Set adrs to scratch plus 512
+    Set roots to scratch plus 4224
+    Set t to 0
+    While t is below 33
+        Set idx to result of slh fors read idx with (md, t)
+        Set sig t to sig fors plus t multiplied by 112
+        Set cur to roots plus t multiplied by 16
+        Run slh adrs put layer with adrs, 0
+        Run slh adrs put tree with adrs, tree
+        Run slh adrs put type with adrs, 3
+        Run slh adrs put kp with adrs, kp
+        Run slh adrs put chain with adrs, 0
+        Run slh adrs put hash with adrs, (t multiplied by 64 plus idx)
+        Run slh f hash with pk seed, adrs, sig t, cur, scratch
+
+        Set gidx to t multiplied by 64 plus idx
+        Set h to 0
+        While h is below 6
+            Set auth to sig t plus 16 plus h multiplied by 16
+            Set parent to result of bshr with (gidx, 1)
+            Run slh adrs put layer with adrs, 0
+            Run slh adrs put tree with adrs, tree
+            Run slh adrs put type with adrs, 3
+            Run slh adrs put kp with adrs, kp
+            Run slh adrs put chain with adrs, (h plus 1)
+            Run slh adrs put hash with adrs, parent
+            If result of band with (gidx, 1) is 0
+                Run slh h hash with pk seed, adrs, cur, auth, cur, scratch
+            Otherwise
+                Run slh h hash with pk seed, adrs, auth, cur, cur, scratch
+            End if
+            Set gidx to parent
+            Increase h by 1
+        End while
+        Increase t by 1
+    End while
+    Run slh adrs put layer with adrs, 0
+    Run slh adrs put tree with adrs, tree
+    Run slh adrs put type with adrs, 4
+    Run slh adrs put kp with adrs, kp
+    Run slh tl hash with pk seed, adrs, roots, 528, pk out, scratch
+End definition
+
+# SLH-DSA-SHAKE-128f KeyGen: seed48 = SK.seed(16) || SK.prf(16) || PK.seed(16) -> pk(32), sk(64)
+Define slh dsa keygen with seed48 as whole number and pk out as whole number and sk out as whole number and scratch as whole number
+    Set sk seed to seed48
+    Set sk prf to seed48 plus 16
+    Set pk seed to seed48 plus 32
+    # Top XMSS tree at layer = 21, tree = 0
+    Run slh xmss build with sk seed, pk seed, 21, 0, scratch
+    Set root to scratch plus 2144
+    Run pqc memcpy with pk out, pk seed, 16
+    Run pqc memcpy with (pk out plus 16), root, 16
+    Run pqc memcpy with sk out, sk seed, 16
+    Run pqc memcpy with (sk out plus 16), sk prf, 16
+    Run pqc memcpy with (sk out plus 32), pk seed, 16
+    Run pqc memcpy with (sk out plus 48), root, 16
+End definition
+
+# SLH-DSA-SHAKE-128f Sign (over 32-byte message digest msg32): -> sig_out(17088 B)
+Define slh dsa sign32 with msg32 as whole number and sk64 as whole number and opt16 as whole number and sig out as whole number and scratch as whole number
+    Set sk seed to sk64
+    Set sk prf to sk64 plus 16
+    Set pk seed to sk64 plus 32
+    Set pk root to sk64 plus 48
+    Set hin to scratch plus 544
+    Set dig to scratch plus 4752
+    Set cur msg to scratch plus 4800
+
+    # R = PRF_msg(SK.prf, OptRand, msg32)
+    Run pqc memcpy with hin, sk prf, 16
+    Run pqc memcpy with (hin plus 16), opt16, 16
+    Run pqc memcpy with (hin plus 32), msg32, 32
+    Run shake256 with hin, 64, sig out, 16, scratch
+
+    # digest(34) = H_msg(R, PK.seed, PK.root, msg32)
+    Run pqc memcpy with hin, sig out, 16
+    Run pqc memcpy with (hin plus 16), pk seed, 16
+    Run pqc memcpy with (hin plus 32), pk root, 16
+    Run pqc memcpy with (hin plus 48), msg32, 32
+    Run shake256 with hin, 80, dig, 34, scratch
+
+    # Parse idx_tree (63 bits from dig[25..32]) and idx_leaf (3 bits from dig[33])
+    Set idx tree to 0
+    Set i to 0
+    While i is below 8
+        Set idx tree to result of bor with (result of bshl with (idx tree, 8), result of mem read u8 with (dig plus 25 plus i))
+        Increase i by 1
+    End while
+    Set idx tree to result of band with (idx tree, 9223372036854775807)
+    Set idx leaf to result of band with (result of mem read u8 with (dig plus 33), 7)
+
+    # FORS signature -> sig_out+16 (3696 B), FORS PK -> cur_msg (16 B)
+    Run slh fors sign with dig, sk seed, pk seed, idx tree, idx leaf, (sig out plus 16), cur msg, scratch
+
+    # Hypertree signature (22 layers * 608 B = 13376 B at sig_out+3712)
+    Set layer to 0
+    While layer is below 22
+        Set sig layer to sig out plus 3712 plus layer multiplied by 608
+        Run slh xmss sign with cur msg, sk seed, pk seed, layer, idx tree, idx leaf, sig layer, cur msg, scratch
+        Set idx leaf to result of band with (idx tree, 7)
+        Set idx tree to result of bshr with (idx tree, 3)
+        Increase layer by 1
+    End while
+End definition
+
+# SLH-DSA-SHAKE-128f Verify (over 32-byte message digest msg32): returns 1 if valid, 0 if invalid
+Define slh dsa verify32 with msg32 as whole number and sig as whole number and pk32 as whole number and scratch as whole number returning whole number
+    Set pk seed to pk32
+    Set pk root to pk32 plus 16
+    Set hin to scratch plus 544
+    Set dig to scratch plus 4752
+    Set cur root to scratch plus 4800
+
+    # digest(34) = H_msg(R, PK.seed, PK.root, msg32)
+    Run pqc memcpy with hin, sig, 16
+    Run pqc memcpy with (hin plus 16), pk seed, 16
+    Run pqc memcpy with (hin plus 32), pk root, 16
+    Run pqc memcpy with (hin plus 48), msg32, 32
+    Run shake256 with hin, 80, dig, 34, scratch
+
+    # Parse idx_tree (63 bits) and idx_leaf (3 bits)
+    Set idx tree to 0
+    Set i to 0
+    While i is below 8
+        Set idx tree to result of bor with (result of bshl with (idx tree, 8), result of mem read u8 with (dig plus 25 plus i))
+        Increase i by 1
+    End while
+    Set idx tree to result of band with (idx tree, 9223372036854775807)
+    Set idx leaf to result of band with (result of mem read u8 with (dig plus 33), 7)
+
+    # Reconstruct FORS PK
+    Run slh fors pk sig with (sig plus 16), dig, pk seed, idx tree, idx leaf, cur root, scratch
+
+    # Walk 22-layer Hypertree to top root
+    Set layer to 0
+    While layer is below 22
+        Set sig layer to sig plus 3712 plus layer multiplied by 608
+        Run slh xmss pk sig with sig layer, cur root, pk seed, layer, idx tree, idx leaf, cur root, scratch
+        Set idx leaf to result of band with (idx tree, 7)
+        Set idx tree to result of bshr with (idx tree, 3)
+        Increase layer by 1
+    End while
+
+    Return result of pqc ct eq with (cur root, pk root, 16)
+End definition

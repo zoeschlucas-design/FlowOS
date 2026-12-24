@@ -1,0 +1,461 @@
+# Pure-Flow Flow BIOS Portable v0.2 (BOOTX64.EFI)
+# 100% Pure Flow — compiled directly by flowc_bare (uefi-pe64), zero C, zero Rust, zero external ASM.
+# Responsibilities:
+#   1. Locate UEFI GOP and set 1024x768 32-bit BGRA framebuffer
+#   2. Read live CPUID vendor, hardware RDRAND/RDSEED entropy, and UEFI memory map
+#   3. Load /EFI/FLOWOS/KERNEL.ELF and /EFI/FLOWOS/KERNEL.SIG from ESP
+#   4. Verify real NIST FIPS 205 SLH-DSA-SHAKE-128f post-quantum signature + SHA3-256 digest
+#   5. Render modern Flow BIOS Portable UI (or red PQC Secure Boot Alert on tamper)
+#   6. Parse ELF64 PT_LOAD segments -> 0x00201000, zero .bss, ExitBootServices, SysV jump to kernel_main(boot_info)
+
+Define bios load pqc pk with dst as whole number
+    Run mem write u64 with (dst plus 0), 1396527739312174103
+    Run mem write u64 with (dst plus 8), 5515992783954807102
+    Run mem write u64 with (dst plus 16), (result of bor with (result of bshl with (1, 63), 4300898471305650022))
+    Run mem write u64 with (dst plus 24), 1249326659088316990
+End definition
+
+Define bios write guid with dst as whole number and lo as whole number and hi as whole number
+    Run mem write u64 with (dst plus 0), lo
+    Run mem write u64 with (dst plus 8), hi
+End definition
+
+Define bios write utf16 with s as text and dst as whole number
+    Set n to length of s
+    Set i to 1
+    While i is at most n
+        Set ch to byte i of s
+        If ch is 47
+            Set ch to 92
+        End if
+        Run mem write u16 with (dst plus (i minus 1) multiplied by 2), ch
+        Increase i by 1
+    End while
+    Run mem write u16 with (dst plus n multiplied by 2), 0
+End definition
+
+Define bios read esp file with root as whole number and path as text and buf as whole number and max sz as whole number and tmp as whole number returning whole number
+    Set u16 path to tmp
+    Set fh slot to tmp plus 256
+    Set sz slot to tmp plus 264
+    Run bios write utf16 with path, u16 path
+    Run mem write u64 with fh slot, 0
+    Set open fn to result of mem read u64 with (root plus 8)
+    # Open(Root, &FileHandle, Path, EFI_FILE_MODE_READ=1, 0)
+    Set st to result of call ptr5 with (open fn, root, fh slot, u16 path, 1, 0)
+    If st is not 0
+        Return 0 minus 1
+    End if
+    Set fh to result of mem read u64 with (fh slot)
+    Set read fn to result of mem read u64 with (fh plus 32)
+    Set close fn to result of mem read u64 with (fh plus 16)
+    Run mem write u64 with sz slot, max sz
+    Set rst to result of call ptr3 with (read fn, fh, sz slot, buf)
+    Set cst to result of call ptr1 with (close fn, fh)
+    If rst is not 0
+        Return 0 minus 2
+    End if
+    Return result of mem read u64 with (sz slot)
+End definition
+
+Define bios render ui with ctx as whole number and ram mb as whole number and ksize as whole number and has rng as whole number and sig ok as whole number and ksha as whole number
+    Set w to result of mem read u64 with (ctx plus 16)
+    Set h to result of mem read u64 with (ctx plus 24)
+    Set bg dark to result of gfx rgb with (11, 18, 32)
+    Set top bar to result of gfx rgb with (18, 29, 48)
+    Set card bg to result of gfx rgb with (24, 36, 56)
+    Set card bdr to result of gfx rgb with (42, 60, 88)
+    Set blue pill to result of gfx rgb with (38, 88, 138)
+    Set blue btn to result of gfx rgb with (36, 110, 168)
+    Set cyan to result of gfx rgb with (96, 186, 245)
+    Set white to result of gfx rgb with (241, 245, 249)
+    Set muted to result of gfx rgb with (148, 163, 184)
+    Set green to result of gfx rgb with (52, 211, 153)
+    Set red to result of gfx rgb with (248, 113, 113)
+    Set red bg to result of gfx rgb with (69, 20, 28)
+
+    # Full background + top header bar
+    Run gfx fill rect with ctx, 0, 0, w, h, bg dark
+    Run gfx fill rect with ctx, 0, 0, w, 72, top bar
+    Run gfx fill rect with ctx, 0, 72, w, 1, card bdr
+
+    # Header branding (matching Flow-BIOS-reference.png!)
+    Run gfx draw str2x with ctx, 32, 20, "FLOW BIOS", cyan
+    Run gfx draw str with ctx, (w minus 296), 28, "PORTABLE v0.2  |  PQC SECURE BOOT", white
+
+    # Left navigation sidebar
+    Run gfx fill rrect with ctx, 20, 96, 210, 44, blue pill
+    Run gfx draw str with ctx, 38, 110, "Overview", white
+    Run gfx draw str with ctx, 38, 160, "Hardware", muted
+    Run gfx draw str with ctx, 38, 204, "Memory", muted
+    Run gfx draw str with ctx, 38, 248, "Storage", muted
+    Run gfx draw str with ctx, 38, 292, "Boot Manager", muted
+    Run gfx draw str with ctx, 38, 336, "PQC Security", cyan
+    Run gfx draw str with ctx, 38, 380, "Diagnostics", muted
+    Run gfx draw str with ctx, 38, 424, "Settings", muted
+
+    # Main content area (x=276..992)
+    Run gfx draw str2x with ctx, 276, 98, "System overview", white
+
+    # Card 1: Processor
+    Run gfx fill rrect with ctx, 276, 156, 336, 108, card bg
+    Run gfx stroke rrect with ctx, 276, 156, 336, 108, card bdr
+    Run gfx draw str with ctx, 296, 174, "Processor", muted
+    Run gfx draw str2x with ctx, 296, 204, "x86-64 CPU", white
+
+    # Card 2: Memory
+    Run gfx fill rrect with ctx, 636, 156, 344, 108, card bg
+    Run gfx stroke rrect with ctx, 636, 156, 344, 108, card bdr
+    Run gfx draw str with ctx, 656, 174, "Memory", muted
+    Set nx to result of gfx draw dec with (ctx, 656, 212, ram mb, white)
+    Run gfx draw str with ctx, (nx plus 8), 212, "MB Conventional RAM", white
+
+    # Card 3: Firmware & PQC
+    Run gfx fill rrect with ctx, 276, 286, 336, 108, card bg
+    Run gfx stroke rrect with ctx, 276, 286, 336, 108, card bdr
+    Run gfx draw str with ctx, 296, 304, "Firmware & Entropy", muted
+    If has rng is 1
+        Run gfx draw str with ctx, 296, 336, "UEFI 2.x  |  RDRAND64 Active", white
+    Otherwise
+        Run gfx draw str with ctx, 296, 336, "UEFI 2.x  |  RDTSC Fallback", white
+    End if
+    Run gfx draw str with ctx, 296, 360, "100% Pure-Flow BOOTX64.EFI", cyan
+
+    # Card 4: Graphics
+    Run gfx fill rrect with ctx, 636, 286, 344, 108, card bg
+    Run gfx stroke rrect with ctx, 636, 286, 344, 108, card bdr
+    Run gfx draw str with ctx, 656, 304, "Graphics", muted
+    Run gfx draw str with ctx, 656, 336, "UEFI GOP 1024x768 BGRA32", white
+    Run gfx draw str with ctx, 656, 360, "KERNEL.ELF: ", muted
+    Set kx2 to result of gfx draw dec with (ctx, 752, 360, ksize, cyan)
+    Run gfx draw str with ctx, (kx2 plus 8), 360, "bytes", muted
+
+    # PQC Signed Boot Verification Banner
+    If sig ok is 1
+        Run gfx fill rrect with ctx, 276, 418, 704, 104, card bg
+        Run gfx stroke rrect with ctx, 276, 418, 704, 104, green
+        Run gfx fill circle with ctx, 302, 446, 6, green
+        Run gfx draw str with ctx, 320, 438, "POST-QUANTUM SECURE BOOT: SLH-DSA-SHAKE-128f VERIFIED", green
+        Run gfx draw str with ctx, 296, 468, "KERNEL.ELF SHA3-256: ", muted
+        Run gfx draw mem hex with ctx, 464, 468, ksha, 16, white
+        Run gfx draw str with ctx, 296, 492, "NIST FIPS 205 (17,088 B sig)  |  Zero C  |  Zero Rust", muted
+
+        # Launch FlowOS primary button
+        Run gfx fill rrect with ctx, 276, 548, 704, 68, blue btn
+        Run gfx draw str2x with ctx, 512, 566, "Launch FlowOS", white
+    Otherwise
+        Run gfx fill rrect with ctx, 276, 418, 704, 148, red bg
+        Run gfx stroke rrect with ctx, 276, 418, 704, 148, red
+        Run gfx fill circle with ctx, 302, 446, 6, red
+        Run gfx draw str with ctx, 320, 438, "PQC SECURE BOOT ALERT: KERNEL SIGNATURE INVALID!", red
+        Run gfx draw str with ctx, 296, 474, "SLH-DSA-SHAKE-128f verification failed for KERNEL.ELF.", white
+        Run gfx draw str with ctx, 296, 502, "Boot halted to protect system integrity (tamper detected).", white
+        Run gfx draw str with ctx, 296, 530, "Computed SHA3-256: ", muted
+        Run gfx draw mem hex with ctx, 448, 530, ksha, 16, red
+    End if
+
+    # Bottom status bar
+    Run gfx fill rect with ctx, 0, (h minus 48), w, 1, card bdr
+    If sig ok is 1
+        Run gfx fill circle with ctx, 32, (h minus 24), 5, green
+        Run gfx draw str with ctx, 48, (h minus 32), "System ready  |  PQC Verified  |  Pure Flow", green
+    Otherwise
+        Run gfx fill circle with ctx, 32, (h minus 24), 5, red
+        Run gfx draw str with ctx, 48, (h minus 32), "BOOT HALTED  |  PQC SIGNATURE REJECTED", red
+    End if
+    Run gfx draw str with ctx, (w minus 196), (h minus 32), "ZOESCH TECHNOLOGIES", white
+
+    Run gfx present with ctx
+End definition
+
+Define efi main with image handle as whole number and system table as whole number returning whole number
+    Run com1 putln with "[FLOW-BIOS] INIT"
+    Set bss to result of bss addr
+    Set scr to bss
+    Set font ptr to bss plus 16384
+    Set gfx ctx to bss plus 18000
+    Set vars to bss plus 18432
+    Set boot info to bss plus 19456
+    Set sig buf to bss plus 20480
+    Set mmap buf to bss plus 40960
+    Set kern buf to bss plus 131072
+    Set bbuf to bss plus 1310720
+
+    # Verify UEFI System Table signature ("IBI SYST")
+    Set bs to result of mem read u64 with (system table plus 96)
+    If bs is 0
+        Run com1 putln with "[FLOW-BIOS] ERR_NO_BOOT_SERVICES"
+        Return 1
+    End if
+
+    # Disable UEFI watchdog timer: SetWatchdogTimer(0, 0, 0, NULL) at BS+256
+    Set wd fn to result of mem read u64 with (bs plus 256)
+    If wd fn is not 0
+        Set wdst to result of call ptr4 with (wd fn, 0, 0, 0, 0)
+    End if
+
+    # 1. Locate GOP protocol (BS->LocateProtocol at BS+320)
+    Set guid ptr to vars
+    Set out iface to vars plus 64
+    Run bios write guid with guid ptr, 5348063987722529246, 7661046075708078998
+    Run mem write u64 with out iface, 0
+    Set loc fn to result of mem read u64 with (bs plus 320)
+    Set st to result of call ptr3 with (loc fn, guid ptr, 0, out iface)
+    If st is not 0
+        Run com1 putln with "[FLOW-BIOS] ERR_NO_GOP"
+        Return 2
+    End if
+    Set gop to result of mem read u64 with (out iface)
+    Set gop mode to result of mem read u64 with (gop plus 24)
+    Set max mode to result of mem read u32 with (gop mode plus 0)
+
+    # Search for 1024x768 BGRA32 (PixelFormat == 1) mode
+    Set qm fn to result of mem read u64 with (gop plus 0)
+    Set sm fn to result of mem read u64 with (gop plus 8)
+    Set best mode to 0 minus 1
+    Set sz slot to vars plus 72
+    Set info slot to vars plus 80
+    Set mi to 0
+    While mi is below max mode
+        Run mem write u64 with sz slot, 0
+        Run mem write u64 with info slot, 0
+        Set qst to result of call ptr4 with (qm fn, gop, mi, sz slot, info slot)
+        If qst is 0
+            Set minfo to result of mem read u64 with (info slot)
+            Set mw to result of mem read u32 with (minfo plus 4)
+            Set mh to result of mem read u32 with (minfo plus 8)
+            Set pf to result of mem read u32 with (minfo plus 12)
+            If mw is 1024 and mh is 768 and pf is at most 1
+                Set best mode to mi
+                Break
+            End if
+        End if
+        Increase mi by 1
+    End while
+    If best mode is at least 0
+        Set sst to result of call ptr2 with (sm fn, gop, best mode)
+    End if
+
+    # Re-read active GOP mode parameters
+    Set gop mode to result of mem read u64 with (gop plus 24)
+    Set gop info to result of mem read u64 with (gop mode plus 8)
+    Set fb base to result of mem read u64 with (gop mode plus 24)
+    Set fb w to result of mem read u32 with (gop info plus 4)
+    Set fb h to result of mem read u32 with (gop info plus 8)
+    Set fb ppsl to result of mem read u32 with (gop info plus 32)
+    Set fb pitch to fb ppsl multiplied by 4
+    Run com1 puts with "[FLOW-BIOS] GOP="
+    Run com1 put dec with fb w
+    Run com1 puts with "x"
+    Run com1 put dec with fb h
+    Run com1 putln with ""
+
+    Run gfx init with gfx ctx, bbuf, fb base, fb w, fb h, fb pitch, font ptr
+
+    # 2. Query approximate total RAM from GetMemoryMap
+    Set gmm fn to result of mem read u64 with (bs plus 56)
+    Set mm sz slot to vars plus 88
+    Set mm key slot to vars plus 96
+    Set mm dsz slot to vars plus 104
+    Set mm dver slot to vars plus 112
+    Run mem write u64 with mm sz slot, 65536
+    Set gmst to result of call ptr5 with (gmm fn, mm sz slot, mmap buf, mm key slot, mm dsz slot, mm dver slot)
+    Set ram pages to 0
+    If gmst is 0
+        Set msz to result of mem read u64 with (mm sz slot)
+        Set dsz to result of mem read u64 with (mm dsz slot)
+        Set off to 0
+        While off plus dsz is at most msz
+            Set mty to result of mem read u32 with (mmap buf plus off)
+            Set npg to result of mem read u64 with (mmap buf plus off plus 24)
+            If mty is 7 or mty is 1 or mty is 2 or mty is 3 or mty is 4
+                Increase ram pages by npg
+            End if
+            Increase off by dsz
+        End while
+    End if
+    Set ram mb to result of bshr with (ram pages, 8)
+    If ram mb is below 64
+        Set ram mb to 512
+    End if
+
+    # 3. Open ESP via LoadedImage -> DeviceHandle -> SimpleFileSystem -> OpenVolume
+    Set hp fn to result of mem read u64 with (bs plus 152)
+    Run bios write guid with guid ptr, 1284253093421855137, 4283602510276476814
+    Run mem write u64 with out iface, 0
+    Set lst to result of call ptr3 with (hp fn, image handle, guid ptr, out iface)
+    If lst is not 0
+        Run com1 putln with "[FLOW-BIOS] ERR_LOADED_IMAGE"
+        Return 3
+    End if
+    Set lip to result of mem read u64 with (out iface)
+    Set dev handle to result of mem read u64 with (lip plus 24)
+
+    Run bios write guid with guid ptr, 1284199179690597154, 4283602510276475278
+    Run mem write u64 with out iface, 0
+    Set fsst to result of call ptr3 with (hp fn, dev handle, guid ptr, out iface)
+    If fsst is not 0
+        Run com1 putln with "[FLOW-BIOS] ERR_SIMPLE_FS"
+        Return 4
+    End if
+    Set sfs to result of mem read u64 with (out iface)
+    Set ov fn to result of mem read u64 with (sfs plus 8)
+    Set root slot to vars plus 120
+    Run mem write u64 with root slot, 0
+    Set ovst to result of call ptr2 with (ov fn, sfs, root slot)
+    If ovst is not 0
+        Run com1 putln with "[FLOW-BIOS] ERR_OPEN_VOLUME"
+        Return 5
+    End if
+    Set root to result of mem read u64 with (root slot)
+
+    # 4. Load KERNEL.ELF and KERNEL.SIG
+    Run com1 putln with "[FLOW-BIOS] LOADING_KERNEL"
+    Set ksize to result of bios read esp file with (root, "/EFI/FLOWOS/KERNEL.ELF", kern buf, 1048576, vars plus 256)
+    If ksize is at most 64
+        Run com1 putln with "[FLOW-BIOS] ERR_READ_KERNEL"
+        Return 6
+    End if
+    Set ssize to result of bios read esp file with (root, "/EFI/FLOWOS/KERNEL.SIG", sig buf, 17120, vars plus 256)
+    If ssize is not 17120
+        Run com1 putln with "[FLOW-BIOS] PQC_SIG_FAILED"
+        Set ksha to vars plus 160
+        Run sha3256 with kern buf, ksize, ksha, scr
+        Run bios render ui with gfx ctx, ram mb, ksize, (result of cpu has rdrand), 0, ksha
+        Run cpu cli
+        While true
+            Run cpu hlt
+        End while
+    End if
+
+    # 5. Compute SHA3-256(KERNEL.ELF) and verify NIST FIPS 205 SLH-DSA-SHAKE-128f signature!
+    Set ksha to vars plus 160
+    Set pk32 to vars plus 192
+    Run sha3256 with kern buf, ksize, ksha, scr
+    Run bios load pqc pk with pk32
+
+    Set dig match to result of pqc ct eq with (ksha, sig buf, 32)
+    Set sig ok to 0
+    If dig match is 1
+        Set sig ok to result of slh dsa verify32 with (ksha, (sig buf plus 32), pk32, scr)
+    End if
+
+    Set has rng to result of cpu has rdrand
+    Run bios render ui with gfx ctx, ram mb, ksize, has rng, sig ok, ksha
+    Run com1 putln with "[FLOW-BIOS] UI_READY"
+
+    If sig ok is not 1
+        Run com1 putln with "[FLOW-BIOS] PQC_SIG_FAILED"
+        Run cpu cli
+        While true
+            Run cpu hlt
+        End while
+    End if
+    Run com1 putln with "[FLOW-BIOS] PQC_SIG_VERIFIED"
+
+    # Brief pause (~1.0s via UEFI Stall) so Flow BIOS Portable screen is clearly visible & captured
+    Set stall fn to result of mem read u64 with (bs plus 248)
+    If stall fn is not 0
+        Set stst to result of call ptr1 with (stall fn, 1000000)
+    End if
+
+    # 6. Parse KERNEL.ELF ELF64 program headers and load PT_LOAD segments
+    Set elf magic to result of mem read u32 with (kern buf)
+    If elf magic is not 1179403647
+        Run com1 putln with "[FLOW-BIOS] ERR_BAD_ELF_MAGIC"
+        Return 7
+    End if
+    Set e entry to result of mem read u64 with (kern buf plus 24)
+    Set e phoff to result of mem read u64 with (kern buf plus 32)
+    Set e phentsize to result of mem read u16 with (kern buf plus 54)
+    Set e phnum to result of mem read u16 with (kern buf plus 56)
+
+    Set pi to 0
+    While pi is below e phnum
+        Set ph to kern buf plus e phoff plus pi multiplied by e phentsize
+        Set p type to result of mem read u32 with (ph plus 0)
+        If p type is 1
+            Set p off to result of mem read u64 with (ph plus 8)
+            Set p vaddr to result of mem read u64 with (ph plus 16)
+            Set p filesz to result of mem read u64 with (ph plus 32)
+            Set p memsz to result of mem read u64 with (ph plus 40)
+            If p filesz is greater than 0
+                Run pqc memcpy with p vaddr, (kern buf plus p off), p filesz
+            End if
+            If p memsz is greater than p filesz
+                Run pqc memzero with (p vaddr plus p filesz), (p memsz minus p filesz)
+            End if
+        End if
+        Increase pi by 1
+    End while
+
+    # 7. Populate FlowBootInfo v2
+    Run pqc memzero with boot info, 256
+    # Magic "FLOWBOOT" = 0x464C4F57424F4F54 = 5065502579647335252
+    Run mem write u64 with (boot info plus 0), 5065502579647335252
+    Run mem write u64 with (boot info plus 8), 2
+    Run mem write u64 with (boot info plus 16), fb base
+    Run mem write u64 with (boot info plus 24), fb w
+    Run mem write u64 with (boot info plus 32), fb h
+    Run mem write u64 with (boot info plus 40), fb pitch
+    Run mem write u64 with (boot info plus 48), ram mb
+    Run mem write u64 with (boot info plus 56), 1
+    # CPUID vendor string (ebx, edx, ecx of leaf 0)
+    Set v ebx to result of cpu cpuid ebx with (0)
+    Set v edx to result of cpu cpuid edx with (0)
+    Set v ecx to result of cpu cpuid ecx with (0)
+    Run mem write u32 with (boot info plus 64), v ebx
+    Run mem write u32 with (boot info plus 68), v edx
+    Run mem write u32 with (boot info plus 72), v ecx
+    Run mem write u32 with (boot info plus 76), 0
+    # Hardware entropy seeds
+    Set r0 to result of cpu rdrand64
+    Set r1 to result of cpu rdseed64
+    If r0 is 0
+        Set r0 to result of cpu rdtsc
+    End if
+    If r1 is 0
+        Set r1 to result of bxor with (result of cpu rdtsc, r0)
+    End if
+    Run mem write u64 with (boot info plus 80), r0
+    Run mem write u64 with (boot info plus 88), r1
+    # Boot attestation: SHA3-256(KERNEL.ELF) + verified SLH-DSA PK
+    Run pqc memcpy with (boot info plus 96), ksha, 32
+    Run pqc memcpy with (boot info plus 128), pk32, 32
+
+    # 8. ExitBootServices (retry up to 4 times per UEFI spec)
+    Set ebs fn to result of mem read u64 with (bs plus 232)
+    Set ebs ok to 0
+    Set tries to 0
+    While tries is below 4
+        Run mem write u64 with mm sz slot, 65536
+        Set gm2 to result of call ptr5 with (gmm fn, mm sz slot, mmap buf, mm key slot, mm dsz slot, mm dver slot)
+        If gm2 is 0
+            Set mkey to result of mem read u64 with (mm key slot)
+            Set est to result of call ptr2 with (ebs fn, image handle, mkey)
+            If est is 0
+                Set ebs ok to 1
+                Break
+            End if
+        End if
+        Increase tries by 1
+    End while
+
+    If ebs ok is not 1
+        Run com1 putln with "[FLOW-BIOS] ERR_EXIT_BOOT_SERVICES"
+        Return 8
+    End if
+
+    Run com1 putln with "[FLOW-BIOS] EXIT_BOOT_SERVICES_OK"
+    Run com1 putln with "[FLOW-BIOS] JUMP_KERNEL"
+
+    # 9. Jump to KERNEL.ELF entry point using SysV AMD64 ABI (rdi = boot_info)
+    Set kret to result of call sysv1 with (e entry, boot info)
+    Run cpu cli
+    While true
+        Run cpu hlt
+    End while
+    Return 0
+End definition
+
+Set unused to 0

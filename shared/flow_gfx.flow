@@ -1,0 +1,381 @@
+# Pure-Flow Freestanding Serial & 32-bit BGRA Graphics Engine
+# Shared by both BOOTX64.EFI (Flow BIOS Portable) and KERNEL.ELF (FlowOS Kernel).
+# Context struct (64 bytes at ctx):
+#   +0  : draw_buf (backbuffer or direct fb)
+#   +8  : fb_base  (real GOP MMIO framebuffer)
+#   +16 : width    (pixels)
+#   +24 : height   (pixels)
+#   +32 : pitch    (bytes per scanline of draw_buf = width * 4)
+#   +40 : fb_pitch (bytes per scanline of real GOP fb)
+#   +48 : font_ptr (1520-byte 8x16 bitmap font in .bss)
+
+Define com1 putc with ch as whole number
+    Set tries to 0
+    While tries is below 100000
+        Set lsr to result of port inb with (1021)
+        If result of band with (lsr, 32) is not 0
+            Break
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+    Run port outb with 1016, ch
+End definition
+
+Define com1 puts with msg as text
+    Set n to length of msg
+    Set i to 1
+    While i is at most n
+        Run com1 putc with byte i of msg
+        Increase i by 1
+    End while
+End definition
+
+Define com1 putln with msg as text
+    Run com1 puts with msg
+    Run com1 putc with 13
+    Run com1 putc with 10
+End definition
+
+Define com1 put hex64 with v as whole number
+    Set hx to "0123456789ABCDEF"
+    Set sh to 60
+    While sh is at least 0
+        Set nib to result of band with (result of bshr with (v, sh), 15)
+        Run com1 putc with byte (nib plus 1) of hx
+        Decrease sh by 4
+    End while
+End definition
+
+Define com1 put dec with v as whole number
+    If v is 0
+        Run com1 putc with 48
+        Return
+    End if
+    Set cur to v
+    If cur is below 0
+        Run com1 putc with 45
+        Set cur to 0 minus cur
+    End if
+    # Extract digits using powers of 10
+    Set div to 1
+    While div multiplied by 10 is at most cur and div is at most 100000000000000000
+        Set div to div multiplied by 10
+    End while
+    While div is at least 1
+        Set dig to 0
+        While cur is at least div
+            Decrease cur by div
+            Increase dig by 1
+        End while
+        Run com1 putc with (48 plus dig)
+        # Integer divide div by 10 via reciprocal (exact for powers of 10)
+        If div is 1
+            Set div to 0
+        Otherwise
+            Set nd to 1
+            While nd multiplied by 10 is below div
+                Set nd to nd multiplied by 10
+            End while
+            Set div to nd
+        End if
+    End while
+End definition
+
+Define gfx rgb with r as whole number and g as whole number and b as whole number returning whole number
+    Return result of bor with (result of bor with (result of bshl with (r, 16), result of bshl with (g, 8)), b)
+End definition
+
+Define gfx init with ctx as whole number and draw buf as whole number and fb base as whole number and w as whole number and h as whole number and fb pitch as whole number and font ptr as whole number
+    Run mem write u64 with (ctx plus 0), draw buf
+    Run mem write u64 with (ctx plus 8), fb base
+    Run mem write u64 with (ctx plus 16), w
+    Run mem write u64 with (ctx plus 24), h
+    Run mem write u64 with (ctx plus 32), (w multiplied by 4)
+    Run mem write u64 with (ctx plus 40), fb pitch
+    Run mem write u64 with (ctx plus 48), font ptr
+    Run flow font init with font ptr
+End definition
+
+Define gfx putpx with ctx as whole number and x as whole number and y as whole number and col as whole number
+    Set w to result of mem read u64 with (ctx plus 16)
+    Set h to result of mem read u64 with (ctx plus 24)
+    If x is below 0 or y is below 0 or x is at least w or y is at least h
+        Return
+    End if
+    Set buf to result of mem read u64 with (ctx plus 0)
+    Set pitch to result of mem read u64 with (ctx plus 32)
+    Run mem write u32 with (buf plus y multiplied by pitch plus x multiplied by 4), col
+End definition
+
+Define gfx fill rect with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and col as whole number
+    Set w to result of mem read u64 with (ctx plus 16)
+    Set h to result of mem read u64 with (ctx plus 24)
+    Set buf to result of mem read u64 with (ctx plus 0)
+    Set pitch to result of mem read u64 with (ctx plus 32)
+    Set x0 to x
+    Set y0 to y
+    Set x1 to x plus rw
+    Set y1 to y plus rh
+    If x0 is below 0
+        Set x0 to 0
+    End if
+    If y0 is below 0
+        Set y0 to 0
+    End if
+    If x1 is greater than w
+        Set x1 to w
+    End if
+    If y1 is greater than h
+        Set y1 to h
+    End if
+    Set col64 to result of bor with (col, result of bshl with (col, 32))
+    Set cy to y0
+    While cy is below y1
+        Set row to buf plus cy multiplied by pitch
+        Set cx to x0
+        While cx plus 2 is at most x1
+            Run mem write u64 with (row plus cx multiplied by 4), col64
+            Increase cx by 2
+        End while
+        While cx is below x1
+            Run mem write u32 with (row plus cx multiplied by 4), col
+            Increase cx by 1
+        End while
+        Increase cy by 1
+    End while
+End definition
+
+Define gfx fill vgrad with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and r0 as whole number and g0 as whole number and b0 as whole number and r1 as whole number and g1 as whole number and b1 as whole number
+    Set cy to 0
+    While cy is below rh
+        # Linear interpolation using 256-step fixed point (shift right 10 for rh <= 1024)
+        Set t to result of bshl with (cy, 8)
+        Set rr to r0 plus result of bshr with ((r1 minus r0) multiplied by cy, 9)
+        Set gg to g0 plus result of bshr with ((g1 minus g0) multiplied by cy, 9)
+        Set bb to b0 plus result of bshr with ((b1 minus b0) multiplied by cy, 9)
+        If rr is below 0
+            Set rr to 0
+        End if
+        If rr is greater than 255
+            Set rr to 255
+        End if
+        If gg is below 0
+            Set gg to 0
+        End if
+        If gg is greater than 255
+            Set gg to 255
+        End if
+        If bb is below 0
+            Set bb to 0
+        End if
+        If bb is greater than 255
+            Set bb to 255
+        End if
+        Set col to result of gfx rgb with (rr, gg, bb)
+        Run gfx fill rect with ctx, x, (y plus cy), rw, 1, col
+        Increase cy by 1
+    End while
+End definition
+
+# Rounded rectangle (radius 6px)
+Define gfx fill rrect with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and col as whole number
+    If rw is below 14 or rh is below 14
+        Run gfx fill rect with ctx, x, y, rw, rh, col
+        Return
+    End if
+    Run gfx fill rect with ctx, (x plus 4), y, (rw minus 8), 1, col
+    Run gfx fill rect with ctx, (x plus 2), (y plus 1), (rw minus 4), 1, col
+    Run gfx fill rect with ctx, (x plus 1), (y plus 2), (rw minus 2), 2, col
+    Run gfx fill rect with ctx, x, (y plus 4), rw, (rh minus 8), col
+    Run gfx fill rect with ctx, (x plus 1), (y plus rh minus 4), (rw minus 2), 2, col
+    Run gfx fill rect with ctx, (x plus 2), (y plus rh minus 2), (rw minus 4), 1, col
+    Run gfx fill rect with ctx, (x plus 4), (y plus rh minus 1), (rw minus 8), 1, col
+End definition
+
+Define gfx stroke rrect with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and col as whole number
+    Run gfx fill rect with ctx, (x plus 4), y, (rw minus 8), 1, col
+    Run gfx fill rect with ctx, (x plus 4), (y plus rh minus 1), (rw minus 8), 1, col
+    Run gfx fill rect with ctx, x, (y plus 4), 1, (rh minus 8), col
+    Run gfx fill rect with ctx, (x plus rw minus 1), (y plus 4), 1, (rh minus 8), col
+    # Corner pixels
+    Run gfx putpx with ctx, (x plus 2), (y plus 1), col
+    Run gfx putpx with ctx, (x plus 3), (y plus 1), col
+    Run gfx putpx with ctx, (x plus 1), (y plus 2), col
+    Run gfx putpx with ctx, (x plus 1), (y plus 3), col
+    Run gfx putpx with ctx, (x plus rw minus 3), (y plus 1), col
+    Run gfx putpx with ctx, (x plus rw minus 4), (y plus 1), col
+    Run gfx putpx with ctx, (x plus rw minus 2), (y plus 2), col
+    Run gfx putpx with ctx, (x plus rw minus 2), (y plus 3), col
+    Run gfx putpx with ctx, (x plus 2), (y plus rh minus 2), col
+    Run gfx putpx with ctx, (x plus 3), (y plus rh minus 2), col
+    Run gfx putpx with ctx, (x plus 1), (y plus rh minus 3), col
+    Run gfx putpx with ctx, (x plus 1), (y plus rh minus 4), col
+    Run gfx putpx with ctx, (x plus rw minus 3), (y plus rh minus 2), col
+    Run gfx putpx with ctx, (x plus rw minus 4), (y plus rh minus 2), col
+    Run gfx putpx with ctx, (x plus rw minus 2), (y plus rh minus 3), col
+    Run gfx putpx with ctx, (x plus rw minus 2), (y plus rh minus 4), col
+End definition
+
+Define gfx fill circle with ctx as whole number and cx as whole number and cy as whole number and rad as whole number and col as whole number
+    Set dy to 0 minus rad
+    Set r2 to rad multiplied by rad
+    While dy is at most rad
+        Set dx to 0 minus rad
+        While dx is at most rad
+            If dx multiplied by dx plus dy multiplied by dy is at most r2
+                Run gfx putpx with ctx, (cx plus dx), (cy plus dy), col
+            End if
+            Increase dx by 1
+        End while
+        Increase dy by 1
+    End while
+End definition
+
+Define gfx draw char with ctx as whole number and x as whole number and y as whole number and ch as whole number and col as whole number and scale as whole number
+    If ch is below 32 or ch is greater than 126
+        Return
+    End if
+    Set fptr to result of mem read u64 with (ctx plus 48)
+    Set gptr to fptr plus (ch minus 32) multiplied by 16
+    Set gy to 0
+    While gy is below 16
+        Set bits to result of mem read u8 with (gptr plus gy)
+        If bits is not 0
+            Set gx to 0
+            While gx is below 8
+                If result of band with (result of bshr with (bits, 7 minus gx), 1) is not 0
+                    If scale is 1
+                        Run gfx putpx with ctx, (x plus gx), (y plus gy), col
+                    Otherwise
+                        Run gfx fill rect with ctx, (x plus gx multiplied by scale), (y plus gy multiplied by scale), scale, scale, col
+                    End if
+                End if
+                Increase gx by 1
+            End while
+        End if
+        Increase gy by 1
+    End while
+End definition
+
+Define gfx draw str with ctx as whole number and x as whole number and y as whole number and msg as text and col as whole number
+    Set n to length of msg
+    Set i to 1
+    Set cx to x
+    While i is at most n
+        Run gfx draw char with ctx, cx, y, (byte i of msg), col, 1
+        Increase cx by 8
+        Increase i by 1
+    End while
+End definition
+
+Define gfx draw str2x with ctx as whole number and x as whole number and y as whole number and msg as text and col as whole number
+    Set n to length of msg
+    Set i to 1
+    Set cx to x
+    While i is at most n
+        Run gfx draw char with ctx, cx, y, (byte i of msg), col, 2
+        Increase cx by 16
+        Increase i by 1
+    End while
+End definition
+
+Define gfx draw hex64 with ctx as whole number and x as whole number and y as whole number and v as whole number and col as whole number
+    Set hx to "0123456789ABCDEF"
+    Set sh to 60
+    Set cx to x
+    While sh is at least 0
+        Set nib to result of band with (result of bshr with (v, sh), 15)
+        Run gfx draw char with ctx, cx, y, (byte (nib plus 1) of hx), col, 1
+        Increase cx by 8
+        Decrease sh by 4
+    End while
+End definition
+
+Define gfx draw mem hex with ctx as whole number and x as whole number and y as whole number and ptr as whole number and nbytes as whole number and col as whole number
+    Set hx to "0123456789abcdef"
+    Set i to 0
+    Set cx to x
+    While i is below nbytes
+        Set bv to result of mem read u8 with (ptr plus i)
+        Run gfx draw char with ctx, cx, y, (byte (result of bshr with (bv, 4) plus 1) of hx), col, 1
+        Run gfx draw char with ctx, (cx plus 8), y, (byte (result of band with (bv, 15) plus 1) of hx), col, 1
+        Increase cx by 16
+        Increase i by 1
+    End while
+End definition
+
+Define gfx draw mem str with ctx as whole number and x as whole number and y as whole number and ptr as whole number and len as whole number and col as whole number
+    Set i to 0
+    Set cx to x
+    While i is below len
+        Set ch to result of mem read u8 with (ptr plus i)
+        If ch is 0
+            Break
+        End if
+        Run gfx draw char with ctx, cx, y, ch, col, 1
+        Increase cx by 8
+        Increase i by 1
+    End while
+End definition
+
+Define gfx draw dec with ctx as whole number and x as whole number and y as whole number and v as whole number and col as whole number returning whole number
+    If v is 0
+        Run gfx draw char with ctx, x, y, 48, col, 1
+        Return x plus 8
+    End if
+    Set cur to v
+    Set cx to x
+    If cur is below 0
+        Run gfx draw char with ctx, cx, y, 45, col, 1
+        Increase cx by 8
+        Set cur to 0 minus cur
+    End if
+    Set div to 1
+    While div multiplied by 10 is at most cur and div is at most 100000000000000000
+        Set div to div multiplied by 10
+    End while
+    While div is at least 1
+        Set dig to 0
+        While cur is at least div
+            Decrease cur by div
+            Increase dig by 1
+        End while
+        Run gfx draw char with ctx, cx, y, (48 plus dig), col, 1
+        Increase cx by 8
+        If div is 1
+            Set div to 0
+        Otherwise
+            Set nd to 1
+            While nd multiplied by 10 is below div
+                Set nd to nd multiplied by 10
+            End while
+            Set div to nd
+        End if
+    End while
+    Return cx
+End definition
+
+Define gfx present with ctx as whole number
+    Set src to result of mem read u64 with (ctx plus 0)
+    Set dst to result of mem read u64 with (ctx plus 8)
+    If src is dst
+        Return
+    End if
+    Set w to result of mem read u64 with (ctx plus 16)
+    Set h to result of mem read u64 with (ctx plus 24)
+    Set spitch to result of mem read u64 with (ctx plus 32)
+    Set dpitch to result of mem read u64 with (ctx plus 40)
+    Set row bytes to w multiplied by 4
+    Set y to 0
+    While y is below h
+        Set srow to src plus y multiplied by spitch
+        Set drow to dst plus y multiplied by dpitch
+        Set off to 0
+        While off plus 8 is at most row bytes
+            Run mem write u64 with (drow plus off), (result of mem read u64 with (srow plus off))
+            Increase off by 8
+        End while
+        Increase y by 1
+    End while
+End definition

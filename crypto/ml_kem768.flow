@@ -1,0 +1,787 @@
+# Pure-Flow NIST FIPS 203 ML-KEM-768 (Kyber-768)
+# 100% freestanding pure Flow (zero C, zero Rust, zero heap allocation).
+# Parameters: n=256, k=3, q=3329, eta1=2, eta2=2, du=10, dv=4
+# Sizes: ek=1184 B, dk=2400 B, ct=1088 B, ss=32 B
+# Scratch layout (32768 bytes at scratch ptr):
+#   +0..511       : SHA3/SHAKE scratch (512 B)
+#   +512..767     : zetas[128] u16 (256 B)
+#   +768..1023    : gammas[128] u16 (256 B)
+#   +1024..2559   : s_hat / y_hat / u_hat vec[3] (3 * 512 B = 1536 B)
+#   +2560..4095   : e_hat / e1 vec[3] (1536 B)
+#   +4096..5631   : t_hat / u_vec vec[3] (1536 B)
+#   +5632..6143   : poly_tmp0 (512 B)
+#   +6144..6655   : poly_tmp1 (512 B)
+#   +6656..7167   : poly_tmp2 (512 B)
+#   +7168..8191   : xof_buf (1024 B, holds up to 840 B SHAKE128 / 128 B SHAKE256)
+#   +8192..9215   : hash_in (1024 B)
+#   +9216..10239  : tmp_keys (d/rho/sigma/K/r/H(ek)/ct_cmp, 1024 B)
+#   +10240..12287 : ct_prime (2048 B)
+#   +12288..16895 : A_hat matrix[3][3] (9 * 512 B = 4608 B)
+
+Define mlkem div3329 with x as whole number returning whole number
+    Return result of bshr with (x multiplied by 20642679, 36)
+End definition
+
+Define mlkem modq with x as whole number returning whole number
+    Set r to result of bmod with (x, 3329)
+    If r is below 0
+        Set r to r plus 3329
+    End if
+    Return r
+End definition
+
+Define mlkem init tables with scratch as whole number
+    Set zp to scratch plus 512
+    Set gp to scratch plus 768
+    Run mem write u16 with (zp plus 0), 1
+    Run mem write u16 with (zp plus 2), 1729
+    Run mem write u16 with (zp plus 4), 2580
+    Run mem write u16 with (zp plus 6), 3289
+    Run mem write u16 with (zp plus 8), 2642
+    Run mem write u16 with (zp plus 10), 630
+    Run mem write u16 with (zp plus 12), 1897
+    Run mem write u16 with (zp plus 14), 848
+    Run mem write u16 with (zp plus 16), 1062
+    Run mem write u16 with (zp plus 18), 1919
+    Run mem write u16 with (zp plus 20), 193
+    Run mem write u16 with (zp plus 22), 797
+    Run mem write u16 with (zp plus 24), 2786
+    Run mem write u16 with (zp plus 26), 3260
+    Run mem write u16 with (zp plus 28), 569
+    Run mem write u16 with (zp plus 30), 1746
+    Run mem write u16 with (zp plus 32), 296
+    Run mem write u16 with (zp plus 34), 2447
+    Run mem write u16 with (zp plus 36), 1339
+    Run mem write u16 with (zp plus 38), 1476
+    Run mem write u16 with (zp plus 40), 3046
+    Run mem write u16 with (zp plus 42), 56
+    Run mem write u16 with (zp plus 44), 2240
+    Run mem write u16 with (zp plus 46), 1333
+    Run mem write u16 with (zp plus 48), 1426
+    Run mem write u16 with (zp plus 50), 2094
+    Run mem write u16 with (zp plus 52), 535
+    Run mem write u16 with (zp plus 54), 2882
+    Run mem write u16 with (zp plus 56), 2393
+    Run mem write u16 with (zp plus 58), 2879
+    Run mem write u16 with (zp plus 60), 1974
+    Run mem write u16 with (zp plus 62), 821
+    Run mem write u16 with (zp plus 64), 289
+    Run mem write u16 with (zp plus 66), 331
+    Run mem write u16 with (zp plus 68), 3253
+    Run mem write u16 with (zp plus 70), 1756
+    Run mem write u16 with (zp plus 72), 1197
+    Run mem write u16 with (zp plus 74), 2304
+    Run mem write u16 with (zp plus 76), 2277
+    Run mem write u16 with (zp plus 78), 2055
+    Run mem write u16 with (zp plus 80), 650
+    Run mem write u16 with (zp plus 82), 1977
+    Run mem write u16 with (zp plus 84), 2513
+    Run mem write u16 with (zp plus 86), 632
+    Run mem write u16 with (zp plus 88), 2865
+    Run mem write u16 with (zp plus 90), 33
+    Run mem write u16 with (zp plus 92), 1320
+    Run mem write u16 with (zp plus 94), 1915
+    Run mem write u16 with (zp plus 96), 2319
+    Run mem write u16 with (zp plus 98), 1435
+    Run mem write u16 with (zp plus 100), 807
+    Run mem write u16 with (zp plus 102), 452
+    Run mem write u16 with (zp plus 104), 1438
+    Run mem write u16 with (zp plus 106), 2868
+    Run mem write u16 with (zp plus 108), 1534
+    Run mem write u16 with (zp plus 110), 2402
+    Run mem write u16 with (zp plus 112), 2647
+    Run mem write u16 with (zp plus 114), 2617
+    Run mem write u16 with (zp plus 116), 1481
+    Run mem write u16 with (zp plus 118), 648
+    Run mem write u16 with (zp plus 120), 2474
+    Run mem write u16 with (zp plus 122), 3110
+    Run mem write u16 with (zp plus 124), 1227
+    Run mem write u16 with (zp plus 126), 910
+    Run mem write u16 with (zp plus 128), 17
+    Run mem write u16 with (zp plus 130), 2761
+    Run mem write u16 with (zp plus 132), 583
+    Run mem write u16 with (zp plus 134), 2649
+    Run mem write u16 with (zp plus 136), 1637
+    Run mem write u16 with (zp plus 138), 723
+    Run mem write u16 with (zp plus 140), 2288
+    Run mem write u16 with (zp plus 142), 1100
+    Run mem write u16 with (zp plus 144), 1409
+    Run mem write u16 with (zp plus 146), 2662
+    Run mem write u16 with (zp plus 148), 3281
+    Run mem write u16 with (zp plus 150), 233
+    Run mem write u16 with (zp plus 152), 756
+    Run mem write u16 with (zp plus 154), 2156
+    Run mem write u16 with (zp plus 156), 3015
+    Run mem write u16 with (zp plus 158), 3050
+    Run mem write u16 with (zp plus 160), 1703
+    Run mem write u16 with (zp plus 162), 1651
+    Run mem write u16 with (zp plus 164), 2789
+    Run mem write u16 with (zp plus 166), 1789
+    Run mem write u16 with (zp plus 168), 1847
+    Run mem write u16 with (zp plus 170), 952
+    Run mem write u16 with (zp plus 172), 1461
+    Run mem write u16 with (zp plus 174), 2687
+    Run mem write u16 with (zp plus 176), 939
+    Run mem write u16 with (zp plus 178), 2308
+    Run mem write u16 with (zp plus 180), 2437
+    Run mem write u16 with (zp plus 182), 2388
+    Run mem write u16 with (zp plus 184), 733
+    Run mem write u16 with (zp plus 186), 2337
+    Run mem write u16 with (zp plus 188), 268
+    Run mem write u16 with (zp plus 190), 641
+    Run mem write u16 with (zp plus 192), 1584
+    Run mem write u16 with (zp plus 194), 2298
+    Run mem write u16 with (zp plus 196), 2037
+    Run mem write u16 with (zp plus 198), 3220
+    Run mem write u16 with (zp plus 200), 375
+    Run mem write u16 with (zp plus 202), 2549
+    Run mem write u16 with (zp plus 204), 2090
+    Run mem write u16 with (zp plus 206), 1645
+    Run mem write u16 with (zp plus 208), 1063
+    Run mem write u16 with (zp plus 210), 319
+    Run mem write u16 with (zp plus 212), 2773
+    Run mem write u16 with (zp plus 214), 757
+    Run mem write u16 with (zp plus 216), 2099
+    Run mem write u16 with (zp plus 218), 561
+    Run mem write u16 with (zp plus 220), 2466
+    Run mem write u16 with (zp plus 222), 2594
+    Run mem write u16 with (zp plus 224), 2804
+    Run mem write u16 with (zp plus 226), 1092
+    Run mem write u16 with (zp plus 228), 403
+    Run mem write u16 with (zp plus 230), 1026
+    Run mem write u16 with (zp plus 232), 1143
+    Run mem write u16 with (zp plus 234), 2150
+    Run mem write u16 with (zp plus 236), 2775
+    Run mem write u16 with (zp plus 238), 886
+    Run mem write u16 with (zp plus 240), 1722
+    Run mem write u16 with (zp plus 242), 1212
+    Run mem write u16 with (zp plus 244), 1874
+    Run mem write u16 with (zp plus 246), 1029
+    Run mem write u16 with (zp plus 248), 2110
+    Run mem write u16 with (zp plus 250), 2935
+    Run mem write u16 with (zp plus 252), 885
+    Run mem write u16 with (zp plus 254), 2154
+    Run mem write u16 with (gp plus 0), 17
+    Run mem write u16 with (gp plus 2), 3312
+    Run mem write u16 with (gp plus 4), 2761
+    Run mem write u16 with (gp plus 6), 568
+    Run mem write u16 with (gp plus 8), 583
+    Run mem write u16 with (gp plus 10), 2746
+    Run mem write u16 with (gp plus 12), 2649
+    Run mem write u16 with (gp plus 14), 680
+    Run mem write u16 with (gp plus 16), 1637
+    Run mem write u16 with (gp plus 18), 1692
+    Run mem write u16 with (gp plus 20), 723
+    Run mem write u16 with (gp plus 22), 2606
+    Run mem write u16 with (gp plus 24), 2288
+    Run mem write u16 with (gp plus 26), 1041
+    Run mem write u16 with (gp plus 28), 1100
+    Run mem write u16 with (gp plus 30), 2229
+    Run mem write u16 with (gp plus 32), 1409
+    Run mem write u16 with (gp plus 34), 1920
+    Run mem write u16 with (gp plus 36), 2662
+    Run mem write u16 with (gp plus 38), 667
+    Run mem write u16 with (gp plus 40), 3281
+    Run mem write u16 with (gp plus 42), 48
+    Run mem write u16 with (gp plus 44), 233
+    Run mem write u16 with (gp plus 46), 3096
+    Run mem write u16 with (gp plus 48), 756
+    Run mem write u16 with (gp plus 50), 2573
+    Run mem write u16 with (gp plus 52), 2156
+    Run mem write u16 with (gp plus 54), 1173
+    Run mem write u16 with (gp plus 56), 3015
+    Run mem write u16 with (gp plus 58), 314
+    Run mem write u16 with (gp plus 60), 3050
+    Run mem write u16 with (gp plus 62), 279
+    Run mem write u16 with (gp plus 64), 1703
+    Run mem write u16 with (gp plus 66), 1626
+    Run mem write u16 with (gp plus 68), 1651
+    Run mem write u16 with (gp plus 70), 1678
+    Run mem write u16 with (gp plus 72), 2789
+    Run mem write u16 with (gp plus 74), 540
+    Run mem write u16 with (gp plus 76), 1789
+    Run mem write u16 with (gp plus 78), 1540
+    Run mem write u16 with (gp plus 80), 1847
+    Run mem write u16 with (gp plus 82), 1482
+    Run mem write u16 with (gp plus 84), 952
+    Run mem write u16 with (gp plus 86), 2377
+    Run mem write u16 with (gp plus 88), 1461
+    Run mem write u16 with (gp plus 90), 1868
+    Run mem write u16 with (gp plus 92), 2687
+    Run mem write u16 with (gp plus 94), 642
+    Run mem write u16 with (gp plus 96), 939
+    Run mem write u16 with (gp plus 98), 2390
+    Run mem write u16 with (gp plus 100), 2308
+    Run mem write u16 with (gp plus 102), 1021
+    Run mem write u16 with (gp plus 104), 2437
+    Run mem write u16 with (gp plus 106), 892
+    Run mem write u16 with (gp plus 108), 2388
+    Run mem write u16 with (gp plus 110), 941
+    Run mem write u16 with (gp plus 112), 733
+    Run mem write u16 with (gp plus 114), 2596
+    Run mem write u16 with (gp plus 116), 2337
+    Run mem write u16 with (gp plus 118), 992
+    Run mem write u16 with (gp plus 120), 268
+    Run mem write u16 with (gp plus 122), 3061
+    Run mem write u16 with (gp plus 124), 641
+    Run mem write u16 with (gp plus 126), 2688
+    Run mem write u16 with (gp plus 128), 1584
+    Run mem write u16 with (gp plus 130), 1745
+    Run mem write u16 with (gp plus 132), 2298
+    Run mem write u16 with (gp plus 134), 1031
+    Run mem write u16 with (gp plus 136), 2037
+    Run mem write u16 with (gp plus 138), 1292
+    Run mem write u16 with (gp plus 140), 3220
+    Run mem write u16 with (gp plus 142), 109
+    Run mem write u16 with (gp plus 144), 375
+    Run mem write u16 with (gp plus 146), 2954
+    Run mem write u16 with (gp plus 148), 2549
+    Run mem write u16 with (gp plus 150), 780
+    Run mem write u16 with (gp plus 152), 2090
+    Run mem write u16 with (gp plus 154), 1239
+    Run mem write u16 with (gp plus 156), 1645
+    Run mem write u16 with (gp plus 158), 1684
+    Run mem write u16 with (gp plus 160), 1063
+    Run mem write u16 with (gp plus 162), 2266
+    Run mem write u16 with (gp plus 164), 319
+    Run mem write u16 with (gp plus 166), 3010
+    Run mem write u16 with (gp plus 168), 2773
+    Run mem write u16 with (gp plus 170), 556
+    Run mem write u16 with (gp plus 172), 757
+    Run mem write u16 with (gp plus 174), 2572
+    Run mem write u16 with (gp plus 176), 2099
+    Run mem write u16 with (gp plus 178), 1230
+    Run mem write u16 with (gp plus 180), 561
+    Run mem write u16 with (gp plus 182), 2768
+    Run mem write u16 with (gp plus 184), 2466
+    Run mem write u16 with (gp plus 186), 863
+    Run mem write u16 with (gp plus 188), 2594
+    Run mem write u16 with (gp plus 190), 735
+    Run mem write u16 with (gp plus 192), 2804
+    Run mem write u16 with (gp plus 194), 525
+    Run mem write u16 with (gp plus 196), 1092
+    Run mem write u16 with (gp plus 198), 2237
+    Run mem write u16 with (gp plus 200), 403
+    Run mem write u16 with (gp plus 202), 2926
+    Run mem write u16 with (gp plus 204), 1026
+    Run mem write u16 with (gp plus 206), 2303
+    Run mem write u16 with (gp plus 208), 1143
+    Run mem write u16 with (gp plus 210), 2186
+    Run mem write u16 with (gp plus 212), 2150
+    Run mem write u16 with (gp plus 214), 1179
+    Run mem write u16 with (gp plus 216), 2775
+    Run mem write u16 with (gp plus 218), 554
+    Run mem write u16 with (gp plus 220), 886
+    Run mem write u16 with (gp plus 222), 2443
+    Run mem write u16 with (gp plus 224), 1722
+    Run mem write u16 with (gp plus 226), 1607
+    Run mem write u16 with (gp plus 228), 1212
+    Run mem write u16 with (gp plus 230), 2117
+    Run mem write u16 with (gp plus 232), 1874
+    Run mem write u16 with (gp plus 234), 1455
+    Run mem write u16 with (gp plus 236), 1029
+    Run mem write u16 with (gp plus 238), 2300
+    Run mem write u16 with (gp plus 240), 2110
+    Run mem write u16 with (gp plus 242), 1219
+    Run mem write u16 with (gp plus 244), 2935
+    Run mem write u16 with (gp plus 246), 394
+    Run mem write u16 with (gp plus 248), 885
+    Run mem write u16 with (gp plus 250), 2444
+    Run mem write u16 with (gp plus 252), 2154
+    Run mem write u16 with (gp plus 254), 1175
+End definition
+
+# FIPS 203 Algorithm 9: NTT (in-place on 256 x u16 poly)
+Define mlkem ntt with poly as whole number and scratch as whole number
+    Set zp to scratch plus 512
+    Set ki to 1
+    Set len to 128
+    While len is at least 2
+        Set start to 0
+        While start is below 256
+            Set zeta to result of mem read u16 with (zp plus ki multiplied by 2)
+            Increase ki by 1
+            Set j to start
+            While j is below start plus len
+                Set fj to result of mem read u16 with (poly plus j multiplied by 2)
+                Set fjl to result of mem read u16 with (poly plus (j plus len) multiplied by 2)
+                Set tv to result of bmod with (zeta multiplied by fjl, 3329)
+                Set n1 to fj plus tv
+                If n1 is at least 3329
+                    Decrease n1 by 3329
+                End if
+                Set n2 to fj minus tv
+                If n2 is below 0
+                    Increase n2 by 3329
+                End if
+                Run mem write u16 with (poly plus j multiplied by 2), n1
+                Run mem write u16 with (poly plus (j plus len) multiplied by 2), n2
+                Increase j by 1
+            End while
+            Increase start by len multiplied by 2
+        End while
+        Set len to result of bshr with (len, 1)
+    End while
+End definition
+
+# FIPS 203 Algorithm 10: INTT (in-place on 256 x u16 poly)
+Define mlkem intt with poly as whole number and scratch as whole number
+    Set zp to scratch plus 512
+    Set ki to 127
+    Set len to 2
+    While len is at most 128
+        Set start to 0
+        While start is below 256
+            Set zeta to result of mem read u16 with (zp plus ki multiplied by 2)
+            Decrease ki by 1
+            Set j to start
+            While j is below start plus len
+                Set tv to result of mem read u16 with (poly plus j multiplied by 2)
+                Set fjl to result of mem read u16 with (poly plus (j plus len) multiplied by 2)
+                Set n1 to tv plus fjl
+                If n1 is at least 3329
+                    Decrease n1 by 3329
+                End if
+                Set diff to fjl minus tv
+                If diff is below 0
+                    Increase diff by 3329
+                End if
+                Set n2 to result of bmod with (zeta multiplied by diff, 3329)
+                Run mem write u16 with (poly plus j multiplied by 2), n1
+                Run mem write u16 with (poly plus (j plus len) multiplied by 2), n2
+                Increase j by 1
+            End while
+            Increase start by len multiplied by 2
+        End while
+        Set len to len multiplied by 2
+    End while
+    # Multiply by 128^-1 mod 3329 = 3303
+    Set j to 0
+    While j is below 256
+        Set v to result of mem read u16 with (poly plus j multiplied by 2)
+        Run mem write u16 with (poly plus j multiplied by 2), (result of bmod with (v multiplied by 3303, 3329))
+        Increase j by 1
+    End while
+End definition
+
+# FIPS 203 Algorithm 11: MultiplyNTTs (accumulates dst += pa * pb in NTT domain)
+Define mlkem mul ntt acc with dst as whole number and pa as whole number and pb as whole number and scratch as whole number
+    Set gp to scratch plus 768
+    Set i to 0
+    While i is below 128
+        Set a0 to result of mem read u16 with (pa plus (i multiplied by 2) multiplied by 2)
+        Set a1 to result of mem read u16 with (pa plus (i multiplied by 2 plus 1) multiplied by 2)
+        Set b0 to result of mem read u16 with (pb plus (i multiplied by 2) multiplied by 2)
+        Set b1 to result of mem read u16 with (pb plus (i multiplied by 2 plus 1) multiplied by 2)
+        Set gam to result of mem read u16 with (gp plus i multiplied by 2)
+        Set c0 to result of bmod with (a0 multiplied by b0 plus result of bmod with (a1 multiplied by b1, 3329) multiplied by gam, 3329)
+        Set c1 to result of bmod with (a0 multiplied by b1 plus a1 multiplied by b0, 3329)
+        Set d0 to result of mem read u16 with (dst plus (i multiplied by 2) multiplied by 2) plus c0
+        If d0 is at least 3329
+            Decrease d0 by 3329
+        End if
+        Set d1 to result of mem read u16 with (dst plus (i multiplied by 2 plus 1) multiplied by 2) plus c1
+        If d1 is at least 3329
+            Decrease d1 by 3329
+        End if
+        Run mem write u16 with (dst plus (i multiplied by 2) multiplied by 2), d0
+        Run mem write u16 with (dst plus (i multiplied by 2 plus 1) multiplied by 2), d1
+        Increase i by 1
+    End while
+End definition
+
+Define mlkem poly sum with dst as whole number and pa as whole number and pb as whole number
+    Set i to 0
+    While i is below 256
+        Set s to result of mem read u16 with (pa plus i multiplied by 2) plus result of mem read u16 with (pb plus i multiplied by 2)
+        If s is at least 3329
+            Decrease s by 3329
+        End if
+        Run mem write u16 with (dst plus i multiplied by 2), s
+        Increase i by 1
+    End while
+End definition
+
+Define mlkem poly sub with dst as whole number and pa as whole number and pb as whole number
+    Set i to 0
+    While i is below 256
+        Set s to result of mem read u16 with (pa plus i multiplied by 2) minus result of mem read u16 with (pb plus i multiplied by 2)
+        If s is below 0
+            Increase s by 3329
+        End if
+        Run mem write u16 with (dst plus i multiplied by 2), s
+        Increase i by 1
+    End while
+End definition
+
+# FIPS 203 Algorithm 7: SampleNTT from SHAKE128(rho || col || row)
+Define mlkem sample ntt with rho as whole number and col as whole number and row as whole number and poly as whole number and scratch as whole number
+    Set hin to scratch plus 8192
+    Set xof to scratch plus 7168
+    Run pqc memcpy with hin, rho, 32
+    Run mem write u8 with (hin plus 32), col
+    Run mem write u8 with (hin plus 33), row
+    # 840 bytes = 5 SHAKE128 blocks, enough for 256 rejection samples with >99.999999% probability
+    Run shake128 with hin, 34, xof, 840, scratch
+    Set i to 0
+    Set j to 0
+    While j is below 256 and i plus 2 is below 840
+        Set b0 to result of mem read u8 with (xof plus i)
+        Set b1 to result of mem read u8 with (xof plus i plus 1)
+        Set b2 to result of mem read u8 with (xof plus i plus 2)
+        Set d1 to result of bor with (b0, result of bshl with (result of band with (b1, 15), 8))
+        Set d2 to result of bor with (result of bshr with (b1, 4), result of bshl with (b2, 4))
+        If d1 is below 3329
+            Run mem write u16 with (poly plus j multiplied by 2), d1
+            Increase j by 1
+        End if
+        If d2 is below 3329 and j is below 256
+            Run mem write u16 with (poly plus j multiplied by 2), d2
+            Increase j by 1
+        End if
+        Increase i by 3
+    End while
+End definition
+
+# FIPS 203 Algorithm 8: SamplePolyCBD_2 from SHAKE256(sigma || nonce)
+Define mlkem sample cbd2 with sigma as whole number and nonce as whole number and poly as whole number and scratch as whole number
+    Set hin to scratch plus 8192
+    Set xof to scratch plus 7168
+    Run pqc memcpy with hin, sigma, 32
+    Run mem write u8 with (hin plus 32), nonce
+    Run shake256 with hin, 33, xof, 128, scratch
+    Set i to 0
+    While i is below 128
+        Set bv to result of mem read u8 with (xof plus i)
+        # First coeff from bits 0..3
+        Set x0 to result of band with (bv, 1) plus result of band with (result of bshr with (bv, 1), 1)
+        Set y0 to result of band with (result of bshr with (bv, 2), 1) plus result of band with (result of bshr with (bv, 3), 1)
+        Set c0 to x0 minus y0
+        If c0 is below 0
+            Increase c0 by 3329
+        End if
+        # Second coeff from bits 4..7
+        Set x1 to result of band with (result of bshr with (bv, 4), 1) plus result of band with (result of bshr with (bv, 5), 1)
+        Set y1 to result of band with (result of bshr with (bv, 6), 1) plus result of band with (result of bshr with (bv, 7), 1)
+        Set c1 to x1 minus y1
+        If c1 is below 0
+            Increase c1 by 3329
+        End if
+        Run mem write u16 with (poly plus (i multiplied by 2) multiplied by 2), c0
+        Run mem write u16 with (poly plus (i multiplied by 2 plus 1) multiplied by 2), c1
+        Increase i by 1
+    End while
+End definition
+
+# ByteEncode_12: 256 x u16 -> 384 bytes
+Define mlkem encode12 with poly as whole number and dst as whole number
+    Set i to 0
+    While i is below 128
+        Set c0 to result of mem read u16 with (poly plus (i multiplied by 2) multiplied by 2)
+        Set c1 to result of mem read u16 with (poly plus (i multiplied by 2 plus 1) multiplied by 2)
+        Run mem write u8 with (dst plus i multiplied by 3), (result of band with (c0, 255))
+        Run mem write u8 with (dst plus i multiplied by 3 plus 1), (result of bor with (result of bshr with (c0, 8), result of bshl with (result of band with (c1, 15), 4)))
+        Run mem write u8 with (dst plus i multiplied by 3 plus 2), (result of bshr with (c1, 4))
+        Increase i by 1
+    End while
+End definition
+
+# ByteDecode_12: 384 bytes -> 256 x u16
+Define mlkem decode12 with src as whole number and poly as whole number
+    Set i to 0
+    While i is below 128
+        Set b0 to result of mem read u8 with (src plus i multiplied by 3)
+        Set b1 to result of mem read u8 with (src plus i multiplied by 3 plus 1)
+        Set b2 to result of mem read u8 with (src plus i multiplied by 3 plus 2)
+        Set c0 to result of bor with (b0, result of bshl with (result of band with (b1, 15), 8))
+        Set c1 to result of bor with (result of bshr with (b1, 4), result of bshl with (b2, 4))
+        Run mem write u16 with (poly plus (i multiplied by 2) multiplied by 2), (result of bmod with (c0, 3329))
+        Run mem write u16 with (poly plus (i multiplied by 2 plus 1) multiplied by 2), (result of bmod with (c1, 3329))
+        Increase i by 1
+    End while
+End definition
+
+# Compress_10 + ByteEncode_10: 256 x u16 -> 320 bytes
+Define mlkem encode comp10 with poly as whole number and dst as whole number
+    Set i to 0
+    While i is below 64
+        Set v0 to result of mem read u16 with (poly plus (i multiplied by 4) multiplied by 2)
+        Set v1 to result of mem read u16 with (poly plus (i multiplied by 4 plus 1) multiplied by 2)
+        Set v2 to result of mem read u16 with (poly plus (i multiplied by 4 plus 2) multiplied by 2)
+        Set v3 to result of mem read u16 with (poly plus (i multiplied by 4 plus 3) multiplied by 2)
+        Set c0 to result of band with (result of mlkem div3329 with (v0 multiplied by 1024 plus 1664), 1023)
+        Set c1 to result of band with (result of mlkem div3329 with (v1 multiplied by 1024 plus 1664), 1023)
+        Set c2 to result of band with (result of mlkem div3329 with (v2 multiplied by 1024 plus 1664), 1023)
+        Set c3 to result of band with (result of mlkem div3329 with (v3 multiplied by 1024 plus 1664), 1023)
+        Set off to dst plus i multiplied by 5
+        Run mem write u8 with (off plus 0), (result of band with (c0, 255))
+        Run mem write u8 with (off plus 1), (result of bor with (result of bshr with (c0, 8), result of bshl with (result of band with (c1, 63), 2)))
+        Run mem write u8 with (off plus 2), (result of bor with (result of bshr with (c1, 6), result of bshl with (result of band with (c2, 15), 4)))
+        Run mem write u8 with (off plus 3), (result of bor with (result of bshr with (c2, 4), result of bshl with (result of band with (c3, 3), 6)))
+        Run mem write u8 with (off plus 4), (result of bshr with (c3, 2))
+        Increase i by 1
+    End while
+End definition
+
+# ByteDecode_10 + Decompress_10: 320 bytes -> 256 x u16
+Define mlkem decode decomp10 with src as whole number and poly as whole number
+    Set i to 0
+    While i is below 64
+        Set off to src plus i multiplied by 5
+        Set b0 to result of mem read u8 with (off plus 0)
+        Set b1 to result of mem read u8 with (off plus 1)
+        Set b2 to result of mem read u8 with (off plus 2)
+        Set b3 to result of mem read u8 with (off plus 3)
+        Set b4 to result of mem read u8 with (off plus 4)
+        Set c0 to result of bor with (b0, result of bshl with (result of band with (b1, 3), 8))
+        Set c1 to result of bor with (result of bshr with (b1, 2), result of bshl with (result of band with (b2, 15), 6))
+        Set c2 to result of bor with (result of bshr with (b2, 4), result of bshl with (result of band with (b3, 63), 4))
+        Set c3 to result of bor with (result of bshr with (b3, 6), result of bshl with (b4, 2))
+        Run mem write u16 with (poly plus (i multiplied by 4) multiplied by 2), (result of bshr with (c0 multiplied by 3329 plus 512, 10))
+        Run mem write u16 with (poly plus (i multiplied by 4 plus 1) multiplied by 2), (result of bshr with (c1 multiplied by 3329 plus 512, 10))
+        Run mem write u16 with (poly plus (i multiplied by 4 plus 2) multiplied by 2), (result of bshr with (c2 multiplied by 3329 plus 512, 10))
+        Run mem write u16 with (poly plus (i multiplied by 4 plus 3) multiplied by 2), (result of bshr with (c3 multiplied by 3329 plus 512, 10))
+        Increase i by 1
+    End while
+End definition
+
+# Compress_4 + ByteEncode_4: 256 x u16 -> 128 bytes
+Define mlkem encode comp4 with poly as whole number and dst as whole number
+    Set i to 0
+    While i is below 128
+        Set v0 to result of mem read u16 with (poly plus (i multiplied by 2) multiplied by 2)
+        Set v1 to result of mem read u16 with (poly plus (i multiplied by 2 plus 1) multiplied by 2)
+        Set c0 to result of band with (result of mlkem div3329 with (v0 multiplied by 16 plus 1664), 15)
+        Set c1 to result of band with (result of mlkem div3329 with (v1 multiplied by 16 plus 1664), 15)
+        Run mem write u8 with (dst plus i), (result of bor with (c0, result of bshl with (c1, 4)))
+        Increase i by 1
+    End while
+End definition
+
+# ByteDecode_4 + Decompress_4: 128 bytes -> 256 x u16
+Define mlkem decode decomp4 with src as whole number and poly as whole number
+    Set i to 0
+    While i is below 128
+        Set bv to result of mem read u8 with (src plus i)
+        Set c0 to result of band with (bv, 15)
+        Set c1 to result of bshr with (bv, 4)
+        Run mem write u16 with (poly plus (i multiplied by 2) multiplied by 2), (result of bshr with (c0 multiplied by 3329 plus 8, 4))
+        Run mem write u16 with (poly plus (i multiplied by 2 plus 1) multiplied by 2), (result of bshr with (c1 multiplied by 3329 plus 8, 4))
+        Increase i by 1
+    End while
+End definition
+
+# ByteDecode_1 + Decompress_1: 32-byte message -> 256 x u16 (0 or 1665)
+Define mlkem decode msg with msg32 as whole number and poly as whole number
+    Set i to 0
+    While i is below 32
+        Set bv to result of mem read u8 with (msg32 plus i)
+        Set bit to 0
+        While bit is below 8
+            Set b to result of band with (result of bshr with (bv, bit), 1)
+            Run mem write u16 with (poly plus (i multiplied by 8 plus bit) multiplied by 2), (b multiplied by 1665)
+            Increase bit by 1
+        End while
+        Increase i by 1
+    End while
+End definition
+
+# Compress_1 + ByteEncode_1: 256 x u16 -> 32-byte message
+Define mlkem encode msg with poly as whole number and msg32 as whole number
+    Set i to 0
+    While i is below 32
+        Set bv to 0
+        Set bit to 0
+        While bit is below 8
+            Set cv to result of mem read u16 with (poly plus (i multiplied by 8 plus bit) multiplied by 2)
+            Set b to result of band with (result of mlkem div3329 with (cv multiplied by 2 plus 1664), 1)
+            Set bv to result of bor with (bv, result of bshl with (b, bit))
+            Increase bit by 1
+        End while
+        Run mem write u8 with (msg32 plus i), bv
+        Increase i by 1
+    End while
+End definition
+
+# K-PKE.Encrypt (FIPS 203 Algorithm 14)
+Define mlkem kpke encrypt with ek as whole number and msg32 as whole number and coins32 as whole number and ct out as whole number and scratch as whole number
+    Set rho to ek plus 1152
+    Set y hat to scratch plus 1024
+    Set e1 vec to scratch plus 2560
+    Set u vec to scratch plus 4096
+    Set pt0 to scratch plus 5632
+    Set pt1 to scratch plus 6144
+    Set pt2 to scratch plus 6656
+    Set amat to scratch plus 12288
+
+    # Sample y[0..2] and transform to NTT
+    Set i to 0
+    While i is below 3
+        Run mlkem sample cbd2 with coins32, i, (y hat plus i multiplied by 512), scratch
+        Run mlkem ntt with (y hat plus i multiplied by 512), scratch
+        Increase i by 1
+    End while
+    # Sample e1[0..2] and e2
+    Set i to 0
+    While i is below 3
+        Run mlkem sample cbd2 with coins32, (i plus 3), (e1 vec plus i multiplied by 512), scratch
+        Increase i by 1
+    End while
+    Run mlkem sample cbd2 with coins32, 6, pt2, scratch
+
+    # u = INTT(A^T * y_hat) + e1
+    Set i to 0
+    While i is below 3
+        Set ui to u vec plus i multiplied by 512
+        Run pqc memzero with ui, 512
+        Set j to 0
+        While j is below 3
+            # A^T[i][j] = A[j][i] = SampleNTT(rho || i || j)
+            Run mlkem sample ntt with rho, i, j, pt0, scratch
+            Run mlkem mul ntt acc with ui, pt0, (y hat plus j multiplied by 512), scratch
+            Increase j by 1
+        End while
+        Run mlkem intt with ui, scratch
+        Run mlkem poly sum with ui, ui, (e1 vec plus i multiplied by 512)
+        Run mlkem encode comp10 with ui, (ct out plus i multiplied by 320)
+        Increase i by 1
+    End while
+
+    # v = INTT(t_hat^T * y_hat) + e2 + Decompress_1(msg)
+    Run pqc memzero with pt0, 512
+    Set i to 0
+    While i is below 3
+        Run mlkem decode12 with (ek plus i multiplied by 384), pt1
+        Run mlkem mul ntt acc with pt0, pt1, (y hat plus i multiplied by 512), scratch
+        Increase i by 1
+    End while
+    Run mlkem intt with pt0, scratch
+    Run mlkem poly sum with pt0, pt0, pt2
+    Run mlkem decode msg with msg32, pt1
+    Run mlkem poly sum with pt0, pt0, pt1
+    Run mlkem encode comp4 with pt0, (ct out plus 960)
+End definition
+
+# K-PKE.Decrypt (FIPS 203 Algorithm 15)
+Define mlkem kpke decrypt with dk pke as whole number and ct as whole number and msg out as whole number and scratch as whole number
+    Set pt0 to scratch plus 5632
+    Set pt1 to scratch plus 6144
+    Set pt2 to scratch plus 6656
+
+    Run pqc memzero with pt0, 512
+    Set i to 0
+    While i is below 3
+        Run mlkem decode decomp10 with (ct plus i multiplied by 320), pt1
+        Run mlkem ntt with pt1, scratch
+        Run mlkem decode12 with (dk pke plus i multiplied by 384), pt2
+        Run mlkem mul ntt acc with pt0, pt2, pt1, scratch
+        Increase i by 1
+    End while
+    Run mlkem intt with pt0, scratch
+    Run mlkem decode decomp4 with (ct plus 960), pt1
+    Run mlkem poly sub with pt2, pt1, pt0
+    Run mlkem encode msg with pt2, msg out
+End definition
+
+# ML-KEM-768 KeyGen (FIPS 203 Algorithm 16): seed64 = d(32) || z(32) -> ek(1184), dk(2400)
+Define mlkem768 keygen with seed64 as whole number and ek out as whole number and dk out as whole number and scratch as whole number
+    Run mlkem init tables with scratch
+    Set hin to scratch plus 8192
+    Set tmpk to scratch plus 9216
+    Set s hat to scratch plus 1024
+    Set e hat to scratch plus 2560
+    Set t hat to scratch plus 4096
+    Set pt0 to scratch plus 5632
+
+    # (rho, sigma) = G(d || k) where k = 3 (FIPS 203 final!)
+    Run pqc memcpy with hin, seed64, 32
+    Run mem write u8 with (hin plus 32), 3
+    Run sha3512 with hin, 33, tmpk, scratch
+    Set rho to tmpk
+    Set sigma to tmpk plus 32
+
+    # Sample s[0..2], e[0..2] and NTT
+    Set i to 0
+    While i is below 3
+        Run mlkem sample cbd2 with sigma, i, (s hat plus i multiplied by 512), scratch
+        Run mlkem ntt with (s hat plus i multiplied by 512), scratch
+        Run mlkem sample cbd2 with sigma, (i plus 3), (e hat plus i multiplied by 512), scratch
+        Run mlkem ntt with (e hat plus i multiplied by 512), scratch
+        Increase i by 1
+    End while
+
+    # t_hat = A_hat * s_hat + e_hat
+    Set i to 0
+    While i is below 3
+        Set ti to t hat plus i multiplied by 512
+        Run pqc memzero with ti, 512
+        Set j to 0
+        While j is below 3
+            Run mlkem sample ntt with rho, j, i, pt0, scratch
+            Run mlkem mul ntt acc with ti, pt0, (s hat plus j multiplied by 512), scratch
+            Increase j by 1
+        End while
+        Run mlkem poly sum with ti, ti, (e hat plus i multiplied by 512)
+        Run mlkem encode12 with ti, (ek out plus i multiplied by 384)
+        Run mlkem encode12 with (s hat plus i multiplied by 512), (dk out plus i multiplied by 384)
+        Increase i by 1
+    End while
+    Run pqc memcpy with (ek out plus 1152), rho, 32
+
+    # dk = dk_pke(1152) || ek(1184) || H(ek)(32) || z(32)
+    Run pqc memcpy with (dk out plus 1152), ek out, 1184
+    Run sha3256 with ek out, 1184, (dk out plus 2336), scratch
+    Run pqc memcpy with (dk out plus 2368), (seed64 plus 32), 32
+End definition
+
+# ML-KEM-768 Encaps (FIPS 203 Algorithm 17): ek(1184), rand32 -> ct(1088), ss(32)
+Define mlkem768 encaps with ek as whole number and rand32 as whole number and ct out as whole number and ss out as whole number and scratch as whole number
+    Run mlkem init tables with scratch
+    Set hin to scratch plus 8192
+    Set tmpk to scratch plus 9216
+    # (K, r) = G(m || H(ek))
+    Run pqc memcpy with hin, rand32, 32
+    Run sha3256 with ek, 1184, (hin plus 32), scratch
+    Run sha3512 with hin, 64, tmpk, scratch
+    Run pqc memcpy with ss out, tmpk, 32
+    Run mlkem kpke encrypt with ek, rand32, (tmpk plus 32), ct out, scratch
+End definition
+
+# ML-KEM-768 Decaps (FIPS 203 Algorithm 18): dk(2400), ct(1088) -> ss(32) with FO implicit rejection
+Define mlkem768 decaps with dk as whole number and ct as whole number and ss out as whole number and scratch as whole number
+    Run mlkem init tables with scratch
+    Set hin to scratch plus 8192
+    Set tmpk to scratch plus 9216
+    Set ct prime to scratch plus 10240
+    Set ek to dk plus 1152
+    Set h ek to dk plus 2336
+    Set z ptr to dk plus 2368
+
+    # m' = K-PKE.Decrypt(dk_pke, ct)
+    Run mlkem kpke decrypt with dk, ct, (tmpk plus 128), scratch
+    # (K', r') = G(m' || H(ek))
+    Run pqc memcpy with hin, (tmpk plus 128), 32
+    Run pqc memcpy with (hin plus 32), h ek, 32
+    Run sha3512 with hin, 64, tmpk, scratch
+
+    # K_bar = J(z || ct) = SHAKE256(z || ct, 32)
+    Run pqc memcpy with (ct prime plus 1088), z ptr, 32
+    Run pqc memcpy with (ct prime plus 1120), ct, 1088
+    Run shake256 with (ct prime plus 1088), 1120, (tmpk plus 64), 32, scratch
+
+    # Re-encrypt: ct' = K-PKE.Encrypt(ek, m', r')
+    Run mlkem kpke encrypt with ek, (tmpk plus 128), (tmpk plus 32), ct prime, scratch
+
+    # Constant-time select K' if ct == ct' else K_bar
+    Set eq to result of pqc ct eq with (ct, ct prime, 1088)
+    Set mask to 0 minus eq
+    Set nmask to result of bnot with (mask)
+    Set i to 0
+    While i is below 32
+        Set kp to result of mem read u8 with (tmpk plus i)
+        Set kb to result of mem read u8 with (tmpk plus 64 plus i)
+        Set sel to result of bor with (result of band with (kp, mask), result of band with (kb, nmask))
+        Run mem write u8 with (ss out plus i), sel
+        Increase i by 1
+    End while
+End definition
