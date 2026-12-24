@@ -534,15 +534,15 @@ Define ui render desktop with ctx as whole number and ks as whole number
 
     Run ui draw wallpaper with ctx
 
-    Set app nm to "FlowBrowser"
+    Set app nm to "Browser"
     If view id is 1
         Set app nm to "FlowGuard"
     Otherwise if view id is 2
-        Set app nm to "VaultFS"
+        Set app nm to "Files"
     Otherwise if view id is 3
         Set app nm to "Settings"
     Otherwise if view id is 4
-        Set app nm to "PQC Center"
+        Set app nm to "Security"
     Otherwise if view id is 5
         Set app nm to "Terminal"
     End if
@@ -656,7 +656,7 @@ Define kernel main with boot info as whole number
     #   262144..524287   : Kernel state, VaultFS, Quarantine Vault, Terminal, HTTP, e1000 DMA
     #   4194304..7340031 : 3 MiB double-buffered 1024x768x32 framebuffer
     Set scr to bss
-    Set font ptr to bss plus 262144
+    Set font ptr to bss plus 7405568
     Set gfx ctx to bss plus 266240
     Set ks to bss plus 266752
     # pool ptr + selftest workspace uses 16 KiB (270336..286719)
@@ -866,15 +866,41 @@ Define kernel main with boot info as whole number
                         Set btns to result of mem read u64 with (mstate plus 16)
                         Set mx to result of mem read u64 with (mstate plus 0)
                         Set my to result of mem read u64 with (mstate plus 8)
-                        If result of band with (btns, 1) is not 0 and my is at least 700 and my is at most 756
-                            If mx is at least 318 and mx is at most 410
+                        If result of band with (btns, 1) is not 0 and my is at least 694 and my is at most 756
+                            If mx is at least 304 and mx is at most 384
                                 Set view id to 2
-                            Otherwise if mx is at least 510 and mx is at most 616
-                                Set view id to 1
-                            Otherwise if mx is at least 622 and mx is at most 714
+                            Otherwise if mx is at least 388 and mx is at most 468
                                 Set view id to 0
-                            Otherwise if mx is at least 722 and mx is at most 814
+                            Otherwise if mx is at least 472 and mx is at most 552
+                                Set view id to 1
+                            Otherwise if mx is at least 556 and mx is at most 636
+                                Set view id to 5
+                            Otherwise if mx is at least 640 and mx is at most 720
                                 Set view id to 3
+                            End if
+                        Otherwise if result of band with (btns, 1) is not 0 and view id is 6 and mx is at least 24 and mx is at most 104
+                            If my is at least 54 and my is at most 136
+                                Set view id to 2
+                            Otherwise if my is at least 154 and my is at most 236
+                                Set view id to 0
+                            Otherwise if my is at least 254 and my is at most 336
+                                Set view id to 1
+                            Otherwise if my is at least 354 and my is at most 436
+                                Set view id to 5
+                            Otherwise if my is at least 454 and my is at most 536
+                                Set view id to 3
+                            End if
+                        Otherwise if result of band with (btns, 1) is not 0 and view id is 6 and mx is at least 132 and mx is at most 220
+                            If my is at least 54 and my is at most 236
+                                Set view id to 2
+                            Otherwise if my is at least 254 and my is at most 540
+                                Set ec to result of mem read u64 with (oobe st plus 496)
+                                If ec is below 3
+                                    Set dstn to oobe st plus 512 plus ec multiplied by 32
+                                    Run pqc memzero with dstn, 32
+                                    Set dl to result of k write str with ("Note.txt", dstn)
+                                    Run mem write u64 with (oobe st plus 496), (ec plus 1)
+                                End if
                             End if
                         End if
                     End if
@@ -1013,6 +1039,23 @@ Define kernel main with boot info as whole number
                         Run term push line with term base, "[DNS] flowos.local -> 10.0.2.2 (UDP OK)"
                     Otherwise
                         Run term push line with term base, "[DNS] Query timed out."
+                    End if
+                Otherwise if cmd len is greater than 12 and result of k str eq mem with (cmd buf, 12, "desktop-add ") is 1
+                    Set ec2 to result of mem read u64 with (oobe st plus 496)
+                    If ec2 is below 3
+                        Set dstn2 to oobe st plus 512 plus ec2 multiplied by 32
+                        Run pqc memzero with dstn2, 32
+                        Set fnlen to cmd len minus 12
+                        If fnlen is greater than 24
+                            Set fnlen to 24
+                        End if
+                        Run pqc memcpy with dstn2, (cmd buf plus 12), fnlen
+                        Run mem write u64 with (oobe st plus 496), (ec2 plus 1)
+                        Run vaultfs write file with vfs base, 4, vkey, "/home/desktop.txt", "Desktop file added by user", dec tmp, scr
+                        Run term push line with term base, "[Desktop] Added icon to Home Screen!"
+                        Run com1 putln with "[FLOW-UI] DESKTOP_FILE_ADDED"
+                    Otherwise
+                        Run term push line with term base, "[Desktop] Desktop file row full (max 3)."
                     End if
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "audit") is 1
                     Run term push line with term base, "[FlowGuard] Audit: PQC Boot + VaultFS + Net OK"

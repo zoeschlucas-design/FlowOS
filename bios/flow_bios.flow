@@ -172,7 +172,7 @@ Define efi main with image handle as whole number and system table as whole numb
     Run com1 putln with "[FLOW-BIOS] INIT"
     Set bss to result of bss addr
     Set scr to bss
-    Set font ptr to bss plus 16384
+    Set font ptr to bss plus 7405568
     Set gfx ctx to bss plus 18000
     Set vars to bss plus 18432
     Set boot info to bss plus 19456

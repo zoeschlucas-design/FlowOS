@@ -41,13 +41,13 @@ Every single binary in FlowOS (`BOOTX64.EFI`, `KERNEL.ELF`, host `pqc_tool`) is 
 | **RFC 8439 AEAD** | `crypto/chacha20_poly1305.flow` | `ChaCha20-Poly1305` (exact 5×26-bit limb Poly1305 mod `2^130-5`) |
 | **NIST FIPS 203 (ML-KEM-768)** | `crypto/ml_kem768.flow` | 128-pt NTT/INTT, Barrett `div3329`, `SampleNTT`, `CBD_2`, FO implicit rejection |
 | **NIST FIPS 205 (SLH-DSA-SHAKE-128f)** | `crypto/slh_dsa.flow` | 17,088-byte stateless hash-based signatures (22-layer Hypertree + 33-tree FORS + WOTS+) |
-| **Flow BIOS Portable** | `bios/flow_bios.flow` | `build/BOOTX64.EFI` (64 KiB PE32+) — UEFI GOP 1024x768, live SLH-DSA Signed Boot + tamper halt |
+| **Flow BIOS Portable** | `bios/flow_bios.flow` | `build/BOOTX64.EFI` (103 KiB PE32+) — UEFI GOP 1024x768, live SLH-DSA Signed Boot + tamper halt |
 | **CPU Isolation & Scheduler** | `kernel/cpu_isolation.flow` | Pure-Flow x86-64 GDT (5 descriptors: Ring-0 + Ring-3), 256-gate IDT -> pure-Flow ISR, 4-level CR3 paging verification, 5-task scheduler table |
 | **PQC-Hybrid TLS 1.3 & UDP DNS** | `kernel/tls13.flow`, `kernel/net_e1000.flow` | PCI Intel `e1000` (`8086:100E`), Ethernet/ARP/IPv4/UDP/TCP, RFC 1035 UDP DNS, `ML-KEM-768 + HKDF-SHA256 + ChaCha20-Poly1305` TLS 1.3 HTTPS client |
-| **macOS-Style UI Shell & OOBE** | `kernel/ui_shell.flow`, `shared/flow_gfx.flow` | Global top menu bar, traffic-light window controls, 4-step First-Time Setup Assistant, VaultFS Lock Screen, Home Screen with Spotlight search & floating Dock |
+| **macOS-Style UI Shell & OOBE** | `kernel/ui_shell.flow`, `shared/flow_gfx.flow` | Smooth anti-aliased proportional Pretendard typography (`shared/flow_font.flow`), Windows-style Desktop Icons (apps + encrypted user files + dynamic `desktop-add` / `+ New File`), minimal macOS top menu bar & floating glass Dock, consumer-friendly OOBE & Lock Screen |
 | **FlowGuard Antivirus Suite** | `kernel/flowguard.flow` | SHA-3-256 Threat DB (official 68-byte EICAR), ELF64/syscall/script heuristics, isolated ChaCha20-Poly1305 Quarantine Vault, Pre-Exec PQC guard, HTTP/HTTPS threat filter |
 | **Persistent Encrypted VaultFS** | `kernel/ata_vault.flow` | Pure-Flow ATA PIO (`0x1F0..0x1F7`) disk driver + authenticated `ChaCha20-Poly1305` disk storage (`vault.img`), verified across cold QEMU reboot |
-| **Pure-Flow Kernel** | `kernel/flow_kernel.flow` | `build/KERNEL.ELF` (197 KiB ELF64) + `build/KERNEL.SIG` (17,120 B) |
+| **Pure-Flow Kernel** | `kernel/flow_kernel.flow` | `build/KERNEL.ELF` (237 KiB ELF64) + `build/KERNEL.SIG` (17,120 B) |
 
 ---
 

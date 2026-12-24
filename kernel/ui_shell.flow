@@ -1,4 +1,4 @@
-# Pure-Flow FlowOS v0.4 macOS-Inspired UI Shell, First-Time Setup (OOBE), Lock Screen & Home Screen
+# Pure-Flow FlowOS v0.4 Modern Consumer UI Shell — Windows Desktop + macOS Bar & Dock
 # 100% Pure Flow — zero C, zero Rust, zero external libraries.
 #
 # oobe_st layout (16384 bytes at oobe_st in .bss):
@@ -16,20 +16,20 @@
 #   +192 : salt_buf (16 B)
 #   +208 : hash_buf (32 B)
 #   +256 : spotlight_buf (64 B)
+#   +496 : desktop_extra_count (u64, 0..3)
+#   +512 : desktop_extra_names (3 * 32 B null-terminated strings)
 
 Define ui draw wallpaper with ctx as whole number
-    # Deep midnight-navy to indigo gradient wallpaper (1024x768)
-    Run gfx fill vgrad with ctx, 0, 0, 1024, 768, 9, 15, 30, 18, 30, 58
-    # Subtle geometric glass-like glow bands (soft obsidian/indigo highlights)
-    Set glow1 to result of gfx rgb with (20, 38, 72)
-    Set glow2 to result of gfx rgb with (24, 48, 88)
-    Set glow3 to result of gfx rgb with (15, 28, 54)
-    Run gfx fill rrect with ctx, 620, 56, 360, 220, glow3
-    Run gfx fill rrect with ctx, 660, 82, 280, 160, glow1
-    Run gfx fill rrect with ctx, 44, 440, 320, 210, glow3
-    Run gfx fill rrect with ctx, 84, 470, 240, 150, glow1
-    # Crisp subtle horizon accent line
-    Run gfx fill rect with ctx, 0, 31, 1024, 1, glow2
+    # Sleek modern midnight-navy to deep sapphire gradient (1024x768)
+    Run gfx fill vgrad with ctx, 0, 0, 1024, 768, 9, 15, 31, 20, 38, 74
+    # Soft organic aurora glow (smooth alpha-blended concentric blooms)
+    Set glow blue to result of gfx rgb with (38, 118, 224)
+    Set glow teal to result of gfx rgb with (32, 164, 196)
+    Set glow indigo to result of gfx rgb with (94, 86, 214)
+    Run gfx fill circle alpha with ctx, 760, 210, 240, glow blue, 18
+    Run gfx fill circle alpha with ctx, 780, 200, 160, glow teal, 20
+    Run gfx fill circle alpha with ctx, 560, 520, 260, glow indigo, 16
+    Run gfx fill circle alpha with ctx, 580, 500, 165, glow blue, 18
 End definition
 
 Define ui draw traffic lights with ctx as whole number and wx as whole number and wy as whole number
@@ -39,422 +39,428 @@ Define ui draw traffic lights with ctx as whole number and wx as whole number an
 End definition
 
 Define ui draw macos window with ctx as whole number and wx as whole number and wy as whole number and ww as whole number and wh as whole number and title as text and subtitle as text
-    Set win bg to result of gfx rgb with (16, 24, 40)
-    Set bar bg to result of gfx rgb with (22, 34, 56)
-    Set bdr to result of gfx rgb with (48, 74, 114)
-    Set c white to result of gfx rgb with (238, 245, 255)
-    Set c cyan to result of gfx rgb with (91, 192, 248)
+    Set win bg to result of gfx rgb with (15, 23, 39)
+    Set bar bg to result of gfx rgb with (21, 32, 54)
+    Set bdr to result of gfx rgb with (46, 68, 104)
+    Set c white to result of gfx rgb with (240, 246, 255)
+    Set c cyan to result of gfx rgb with (96, 196, 250)
     Run gfx fill rrect with ctx, wx, wy, ww, wh, win bg
     Run gfx fill rrect with ctx, wx, wy, ww, 30, bar bg
     Run gfx fill rect with ctx, wx, (wy plus 24), ww, 6, bar bg
     Run gfx stroke rrect with ctx, wx, wy, ww, wh, bdr
     Run gfx fill rect with ctx, (wx plus 1), (wy plus 30), (ww minus 2), 1, bdr
     Run ui draw traffic lights with ctx, wx, wy
-    # Centered window title
-    Set tlen to length of title
-    Set tx to wx plus result of bshr with ((ww minus tlen multiplied by 8), 1)
-    Run gfx draw str with ctx, tx, (wy plus 8), title, c white
+    # Mathematically centered proportional window title
+    Set tw to result of gfx measure str with (ctx, title, 0)
+    Set tx to wx plus result of bshr with (ww minus tw, 1)
+    Run gfx draw str with ctx, tx, (wy plus 7), title, c white
     If length of subtitle is greater than 0
-        Set slen to length of subtitle
-        Run gfx draw str with ctx, (wx plus ww minus slen multiplied by 8 minus 14), (wy plus 8), subtitle, c cyan
+        Set sw to result of gfx measure str with (ctx, subtitle, 0)
+        Run gfx draw str with ctx, (wx plus ww minus sw minus 14), (wy plus 7), subtitle, c cyan
     End if
 End definition
 
-# Global macOS-style Top Menu Bar (1024 x 30)
+# Minimal Consumer-Friendly macOS Top Menu Bar (1024 x 30) — ZERO technical jargon
 Define ui draw macos menubar with ctx as whole number and ks as whole number and app name as text and oobe st as whole number
-    Set bar bg to result of gfx rgb with (13, 21, 36)
+    Set bar bg to result of gfx rgb with (11, 18, 32)
+    Set line col to result of gfx rgb with (30, 48, 78)
     Set c white to result of gfx rgb with (242, 247, 255)
-    Set c muted to result of gfx rgb with (162, 182, 212)
-    Set c accent to result of gfx rgb with (91, 192, 248)
-    Set c green to result of gfx rgb with (74, 222, 128)
-    Set pill bg to result of gfx rgb with (20, 46, 44)
-    Set pill bdr to result of gfx rgb with (52, 168, 108)
+    Set c muted to result of gfx rgb with (172, 190, 218)
+    Set c green to result of gfx rgb with (68, 218, 132)
+    Set c blue to result of gfx rgb with (86, 178, 248)
+    Set pill bg to result of gfx rgb with (22, 34, 56)
+    Set pill bdr to result of gfx rgb with (44, 68, 102)
 
-    Run gfx fill rect with ctx, 0, 0, 1024, 30, bar bg
-    # Left: Flow Logo + Active App Name + macOS Menu Items
-    Run gfx fill rrect with ctx, 10, 4, 22, 22, (result of gfx rgb with (37, 115, 167))
-    Run gfx draw str with ctx, 17, 7, "F", c white
-    Run gfx draw str with ctx, 42, 8, app name, c white
-    Set mx to 42 plus (length of app name) multiplied by 8 plus 20
-    Run gfx draw str with ctx, mx, 8, "File   Edit   View   Security   Window", c muted
+    Run gfx fill rect alpha with ctx, 0, 0, 1024, 30, bar bg, 224
+    Run gfx fill rect with ctx, 0, 30, 1024, 1, line col
 
-    # Right: FlowGuard Shield, PQC Lock, e1000 Net, Spotlight [/], Live Clock
-    Run gfx fill rrect with ctx, 594, 4, 104, 22, pill bg
-    Run gfx stroke rrect with ctx, 594, 4, 104, 22, pill bdr
-    Run gfx fill circle with ctx, 606, 15, 4, c green
-    Run gfx draw str with ctx, 616, 8, "FlowGuard", c green
+    # Left: Flow Logo + Active App Name + Clean macOS Menus
+    Run gfx fill rrect with ctx, 12, 5, 20, 20, (result of gfx rgb with (42, 132, 228))
+    Run gfx draw str with ctx, 18, 7, "F", c white
+    Run gfx draw str with ctx, 42, 7, app name, c white
+    Set aw to result of gfx measure str with (ctx, app name, 0)
+    Set mx to 42 plus aw plus 22
+    If mx is below 126
+        Set mx to 126
+    End if
+    Run gfx draw str with ctx, mx, 7, "File", c muted
+    Run gfx draw str with ctx, (mx plus 42), 7, "Edit", c muted
+    Run gfx draw str with ctx, (mx plus 86), 7, "View", c muted
+    Run gfx draw str with ctx, (mx plus 138), 7, "Window", c muted
+    Run gfx draw str with ctx, (mx plus 208), 7, "Help", c muted
 
-    Run gfx fill rrect with ctx, 706, 4, 96, 22, (result of gfx rgb with (18, 36, 62))
-    Run gfx stroke rrect with ctx, 706, 4, 96, 22, (result of gfx rgb with (56, 130, 196))
-    Run gfx fill circle with ctx, 718, 15, 4, c accent
-    Run gfx draw str with ctx, 728, 8, "PQC-TLS", c accent
+    # Right: Clean consumer status (Protected, Connected, Search, Time)
+    Run gfx fill circle with ctx, 716, 15, 4, c green
+    Run gfx draw str with ctx, 726, 7, "Protected", c muted
 
-    Run gfx fill circle with ctx, 818, 15, 4, c green
-    Run gfx draw str with ctx, 828, 8, "e1000", c muted
+    Run gfx fill circle with ctx, 810, 15, 4, c blue
+    Run gfx draw str with ctx, 820, 7, "Connected", c muted
 
-    # Spotlight icon pill
-    Run gfx fill rrect with ctx, 878, 4, 36, 22, (result of gfx rgb with (24, 36, 58))
-    Run gfx draw str with ctx, 886, 8, "[/]", c accent
+    Run gfx fill rrect with ctx, 902, 5, 58, 20, pill bg
+    Run gfx stroke rrect with ctx, 902, 5, 58, 20, pill bdr
+    Run gfx draw str with ctx, 910, 7, "Search", c muted
 
-    # Live Clock (Dec 24 09:41)
-    Run gfx draw str with ctx, 924, 8, "Dec 24 09:41", c white
+    Run gfx draw str with ctx, 972, 7, "09:41", c white
 End definition
 
-# Floating Centered macOS-Style Bottom Dock (y=702..756)
+# Crisp drawn vector-style App & File Icons (48x48 or 36x36)
+Define ui draw app glyph with ctx as whole number and ix as whole number and iy as whole number and sz as whole number and kind as whole number
+    Set c white to result of gfx rgb with (245, 250, 255)
+    # kind: 0=Browser, 1=FlowGuard, 2=Files, 3=Settings, 4=Terminal, 5=FileDoc, 6=NewFile
+    If kind is 2
+        # Files: Warm amber folder
+        Set bg to result of gfx rgb with (218, 146, 36)
+        Set tab to result of gfx rgb with (240, 178, 68)
+        Set inner to result of gfx rgb with (252, 214, 128)
+        Run gfx fill rrect with ctx, ix, iy, sz, sz, bg
+        Run gfx fill rrect with ctx, (ix plus 8), (iy plus 10), 16, 7, tab
+        Run gfx fill rrect with ctx, (ix plus 8), (iy plus 15), (sz minus 16), (sz minus 24), inner
+    Otherwise if kind is 0
+        # Browser: Vibrant sky-blue globe
+        Set bg to result of gfx rgb with (34, 134, 232)
+        Set ring to result of gfx rgb with (156, 216, 255)
+        Run gfx fill rrect with ctx, ix, iy, sz, sz, bg
+        Set cx to ix plus result of bshr with (sz, 1)
+        Set cy to iy plus result of bshr with (sz, 1)
+        Set r to result of bshr with (sz, 2) plus 3
+        Run gfx fill circle with ctx, cx, cy, r, ring
+        Run gfx fill circle with ctx, cx, cy, (r minus 3), bg
+        Run gfx fill rect with ctx, (cx minus r plus 2), (cy minus 1), (r multiplied by 2 minus 4), 2, ring
+        Run gfx fill rect with ctx, (cx minus 1), (cy minus r plus 2), 2, (r multiplied by 2 minus 4), ring
+    Otherwise if kind is 1
+        # FlowGuard: Emerald shield
+        Set bg to result of gfx rgb with (22, 162, 108)
+        Set hi to result of gfx rgb with (164, 246, 206)
+        Run gfx fill rrect with ctx, ix, iy, sz, sz, bg
+        Set cx to ix plus result of bshr with (sz, 1)
+        Run gfx fill rrect with ctx, (cx minus 10), (iy plus 10), 20, 18, hi
+        Run gfx fill rect with ctx, (cx minus 7), (iy plus 26), 14, 4, hi
+        Run gfx fill rect with ctx, (cx minus 4), (iy plus 30), 8, 3, hi
+        Run gfx fill rect with ctx, (cx minus 2), (iy plus 15), 4, 10, bg
+        Run gfx fill rect with ctx, (cx minus 5), (iy plus 18), 10, 4, bg
+    Otherwise if kind is 4
+        # Terminal: Sleek dark-indigo console
+        Set bg to result of gfx rgb with (54, 62, 118)
+        Set acc to result of gfx rgb with (126, 224, 255)
+        Run gfx fill rrect with ctx, ix, iy, sz, sz, bg
+        Run gfx draw str with ctx, (ix plus 11), (iy plus result of bshr with (sz, 1) minus 8), ">_", acc
+    Otherwise if kind is 3
+        # Settings: Soft violet-slate gear
+        Set bg to result of gfx rgb with (108, 96, 178)
+        Set gear to result of gfx rgb with (228, 232, 255)
+        Run gfx fill rrect with ctx, ix, iy, sz, sz, bg
+        Set cx to ix plus result of bshr with (sz, 1)
+        Set cy to iy plus result of bshr with (sz, 1)
+        Run gfx fill circle with ctx, cx, cy, 11, gear
+        Run gfx fill circle with ctx, cx, cy, 5, bg
+    Otherwise if kind is 5
+        # User Document File (.txt)
+        Set doc bg to result of gfx rgb with (234, 242, 252)
+        Set fold to result of gfx rgb with (178, 198, 226)
+        Set line to result of gfx rgb with (124, 148, 182)
+        Run gfx fill rrect with ctx, (ix plus 5), (iy plus 2), (sz minus 10), (sz minus 4), doc bg
+        Run gfx fill rect with ctx, (ix plus sz minus 15), (iy plus 2), 10, 10, fold
+        Run gfx fill rect with ctx, (ix plus 12), (iy plus 17), (sz minus 24), 2, line
+        Run gfx fill rect with ctx, (ix plus 12), (iy plus 24), (sz minus 24), 2, line
+        Run gfx fill rect with ctx, (ix plus 12), (iy plus 31), (sz minus 30), 2, line
+    Otherwise
+        # + New File glass tile
+        Set gbg to result of gfx rgb with (26, 44, 76)
+        Set gbdr to result of gfx rgb with (76, 114, 168)
+        Run gfx fill rrect alpha with ctx, ix, iy, sz, sz, gbg, 180
+        Run gfx stroke rrect with ctx, ix, iy, sz, sz, gbdr
+        Set cx to ix plus result of bshr with (sz, 1)
+        Set cy to iy plus result of bshr with (sz, 1)
+        Run gfx fill rect with ctx, (cx minus 8), (cy minus 1), 16, 2, c white
+        Run gfx fill rect with ctx, (cx minus 1), (cy minus 8), 2, 16, c white
+    End if
+End definition
+
+# Sleek Centered macOS Floating Bottom Dock (y=694..756)
 Define ui draw macos dock with ctx as whole number and view id as whole number
-    Set dock x to 152
-    Set dock y to 702
-    Set dock w to 720
-    Set dock h to 54
-    Set dock bg to result of gfx rgb with (18, 28, 48)
-    Set dock bdr to result of gfx rgb with (58, 88, 132)
+    Set dock bg to result of gfx rgb with (14, 24, 44)
+    Set dock bdr to result of gfx rgb with (60, 88, 132)
     Set c white to result of gfx rgb with (242, 247, 255)
-    Set c cyan to result of gfx rgb with (91, 192, 248)
+    Set c muted to result of gfx rgb with (176, 194, 222)
+    Set c dot to result of gfx rgb with (96, 198, 255)
 
-    Run gfx fill rrect with ctx, dock x, dock y, dock w, dock h, dock bg
-    Run gfx stroke rrect with ctx, dock x, dock y, dock w, dock h, dock bdr
+    # Glass pill container (x=292..732, w=440, h=62)
+    Run gfx fill rrect alpha with ctx, 292, 690, 440, 68, dock bg, 218
+    Run gfx stroke rrect with ctx, 292, 690, 440, 68, dock bdr
 
-    # 7 dock items (each 92px wide, 8px gap, starting at dock_x + 14)
-    # 0: Home(view 6), 1: Browser(view 0), 2: Guard(view 1), 3: VaultFS(view 2), 4: PQC(view 4), 5: Term(view 5), 6: Prefs(view 3)
-    Set i to 0
-    While i is below 7
-        Set ix to dock x plus 14 plus i multiplied by 100
-        Set iy to dock y plus 8
-        Set actflag to 0
-        Set lbl to "Home"
-        Set ic col to result of gfx rgb with (56, 189, 248)
-        If i is 0
-            Set lbl to "Home"
-            Set ic col to result of gfx rgb with (56, 189, 248)
-            If view id is 6
-                Set actflag to 1
-            End if
-        Otherwise if i is 1
-            Set lbl to "Browser"
-            Set ic col to result of gfx rgb with (37, 150, 230)
-            If view id is 0
-                Set actflag to 1
-            End if
-        Otherwise if i is 2
-            Set lbl to "Guard"
-            Set ic col to result of gfx rgb with (52, 211, 153)
-            If view id is 1
-                Set actflag to 1
-            End if
-        Otherwise if i is 3
-            Set lbl to "VaultFS"
-            Set ic col to result of gfx rgb with (251, 191, 36)
-            If view id is 2
-                Set actflag to 1
-            End if
-        Otherwise if i is 4
-            Set lbl to "PQC"
-            Set ic col to result of gfx rgb with (91, 192, 248)
-            If view id is 4
-                Set actflag to 1
-            End if
-        Otherwise if i is 5
-            Set lbl to "Term"
-            Set ic col to result of gfx rgb with (129, 140, 248)
-            If view id is 5
-                Set actflag to 1
-            End if
-        Otherwise
-            Set lbl to "Prefs"
-            Set ic col to result of gfx rgb with (192, 132, 252)
-            If view id is 3
-                Set actflag to 1
-            End if
-        End if
+    # 5 Dock items: Files(2), Browser(0), FlowGuard(1), Terminal(5), Settings(3)
+    # Slot centers: 344, 428, 512, 596, 680 (spacing 84px)
+    # 1. Files
+    Run ui draw app glyph with ctx, 326, 696, 36, 2
+    Set w1 to result of gfx measure str with (ctx, "Files", 0)
+    If view id is 2
+        Run gfx draw str with ctx, (344 minus result of bshr with (w1, 1)), 734, "Files", c white
+        Run gfx fill circle with ctx, 344, 753, 2, c dot
+    Otherwise
+        Run gfx draw str with ctx, (344 minus result of bshr with (w1, 1)), 734, "Files", c muted
+    End if
 
-        Set tilebg to result of gfx rgb with (26, 40, 66)
-        If actflag is 1
-            Set tilebg to result of gfx rgb with (37, 99, 185)
-        End if
-        Run gfx fill rrect with ctx, ix, iy, 92, 34, tilebg
-        Run gfx fill circle with ctx, (ix plus 14), (iy plus 17), 5, ic col
-        Run gfx draw str with ctx, (ix plus 25), (iy plus 10), lbl, c white
-        If actflag is 1
-            Run gfx fill circle with ctx, (ix plus 46), (dock y plus 48), 3, c cyan
-        End if
-        Increase i by 1
-    End while
+    # 2. Browser
+    Run ui draw app glyph with ctx, 410, 696, 36, 0
+    Set w2 to result of gfx measure str with (ctx, "Browser", 0)
+    If view id is 0
+        Run gfx draw str with ctx, (428 minus result of bshr with (w2, 1)), 734, "Browser", c white
+        Run gfx fill circle with ctx, 428, 753, 2, c dot
+    Otherwise
+        Run gfx draw str with ctx, (428 minus result of bshr with (w2, 1)), 734, "Browser", c muted
+    End if
+
+    # 3. FlowGuard
+    Run ui draw app glyph with ctx, 494, 696, 36, 1
+    Set w3 to result of gfx measure str with (ctx, "FlowGuard", 0)
+    If view id is 1
+        Run gfx draw str with ctx, (512 minus result of bshr with (w3, 1)), 734, "FlowGuard", c white
+        Run gfx fill circle with ctx, 512, 753, 2, c dot
+    Otherwise
+        Run gfx draw str with ctx, (512 minus result of bshr with (w3, 1)), 734, "FlowGuard", c muted
+    End if
+
+    # 4. Terminal
+    Run ui draw app glyph with ctx, 578, 696, 36, 4
+    Set w4 to result of gfx measure str with (ctx, "Terminal", 0)
+    If view id is 5
+        Run gfx draw str with ctx, (596 minus result of bshr with (w4, 1)), 734, "Terminal", c white
+        Run gfx fill circle with ctx, 596, 753, 2, c dot
+    Otherwise
+        Run gfx draw str with ctx, (596 minus result of bshr with (w4, 1)), 734, "Terminal", c muted
+    End if
+
+    # 5. Settings
+    Run ui draw app glyph with ctx, 662, 696, 36, 3
+    Set w5 to result of gfx measure str with (ctx, "Settings", 0)
+    If view id is 3
+        Run gfx draw str with ctx, (680 minus result of bshr with (w5, 1)), 734, "Settings", c white
+        Run gfx fill circle with ctx, 680, 753, 2, c dot
+    Otherwise
+        Run gfx draw str with ctx, (680 minus result of bshr with (w5, 1)), 734, "Settings", c muted
+    End if
 End definition
 
-# Draw a crisp 2x3 App Launcher Card on the Home Screen
-Define ui draw launcher card with ctx as whole number and cx as whole number and cy as whole number and title as text and badge as text and ic col as whole number and ic ch as text
-    Set card bg to result of gfx rgb with (20, 32, 54)
-    Set card bdr to result of gfx rgb with (48, 76, 118)
+# Draw one Windows-style Desktop Icon (tile + centered label)
+Define ui draw desktop icon with ctx as whole number and cx as whole number and cy as whole number and kind as whole number and label as text
     Set c white to result of gfx rgb with (242, 247, 255)
-    Set c muted to result of gfx rgb with (152, 176, 208)
-
-    Run gfx fill rrect with ctx, cx, cy, 260, 128, card bg
-    Run gfx stroke rrect with ctx, cx, cy, 260, 128, card bdr
-    # Top accent bar inside icon tile
-    Run gfx fill rrect with ctx, (cx plus 18), (cy plus 18), 44, 44, ic col
-    Run gfx draw str2x with ctx, (cx plus 32), (cy plus 26), ic ch, c white
-    Run gfx draw str with ctx, (cx plus 76), (cy plus 24), title, c white
-    Run gfx draw str with ctx, (cx plus 76), (cy plus 46), "Pure Flow App", c muted
-    # Bottom status pill
-    Run gfx fill rrect with ctx, (cx plus 16), (cy plus 80), 228, 32, (result of gfx rgb with (14, 22, 38))
-    Run gfx fill circle with ctx, (cx plus 28), (cy plus 96), 4, ic col
-    Run gfx draw str with ctx, (cx plus 38), (cy plus 89), badge, c muted
+    Set c shadow to result of gfx rgb with (8, 14, 26)
+    Run ui draw app glyph with ctx, (cx minus 24), cy, 48, kind
+    Set lw to result of gfx measure str with (ctx, label, 0)
+    Set lx to cx minus result of bshr with (lw, 1)
+    Run gfx draw str with ctx, (lx plus 1), (cy plus 55), label, c shadow
+    Run gfx draw str with ctx, lx, (cy plus 54), label, c white
 End definition
 
-# Dedicated Modern FlowOS v0.4 Home Screen (view 6)
+Define ui draw desktop mem icon with ctx as whole number and cx as whole number and cy as whole number and ptr as whole number
+    Set c white to result of gfx rgb with (242, 247, 255)
+    Set c shadow to result of gfx rgb with (8, 14, 26)
+    Run ui draw app glyph with ctx, (cx minus 24), cy, 48, 5
+    Set lw to result of gfx measure mem str with (ctx, ptr, 24, 0)
+    Set lx to cx minus result of bshr with (lw, 1)
+    Run gfx draw mem str with ctx, (lx plus 1), (cy plus 55), ptr, 24, c shadow
+    Run gfx draw mem str with ctx, lx, (cy plus 54), ptr, 24, c white
+End definition
+
+# Clean Windows-Style Desktop Home Screen (view 6) — Open Wallpaper + Desktop Icons + macOS Bar & Dock
 Define ui render homescreen with ctx as whole number and ks as whole number and cpu st as whole number and tls st as whole number and oobe st as whole number
-    Set c white to result of gfx rgb with (244, 248, 255)
-    Set c cyan to result of gfx rgb with (91, 192, 248)
-    Set c green to result of gfx rgb with (74, 222, 128)
-    Set c muted to result of gfx rgb with (156, 180, 212)
-    Set c amber to result of gfx rgb with (251, 191, 36)
-
     Run ui draw wallpaper with ctx
     Run ui draw macos menubar with ctx, ks, "FlowOS", oobe st
 
-    # Centered Hero: 3x Crisp Clock + Greeting
-    Run gfx draw str3x with ctx, 452, 54, "09:41", c white
-    Run gfx draw str2x with ctx, 400, 114, "Welcome, Lucas", c cyan
-    Run gfx draw str with ctx, 312, 154, "FlowOS v0.4  |  100% Pure Flow  |  Post-Quantum Secured", c muted
+    # Column 1 (x center = 64): Everyday Apps
+    Run ui draw desktop icon with ctx, 64, 58, 2, "Files"
+    Run ui draw desktop icon with ctx, 64, 158, 0, "Browser"
+    Run ui draw desktop icon with ctx, 64, 258, 1, "FlowGuard"
+    Run ui draw desktop icon with ctx, 64, 358, 4, "Terminal"
+    Run ui draw desktop icon with ctx, 64, 458, 3, "Settings"
 
-    # Spotlight Quick Search / Command Bar (centered)
-    Set sb x to 232
-    Set sb y to 184
-    Run gfx fill rrect with ctx, sb x, sb y, 560, 40, (result of gfx rgb with (18, 30, 52))
-    Run gfx stroke rrect with ctx, sb x, sb y, 560, 40, (result of gfx rgb with (66, 126, 196))
-    Run gfx fill circle with ctx, (sb x plus 22), (sb y plus 20), 6, c cyan
-    Set slen to result of mem read u64 with (oobe st plus 48)
-    If slen is greater than 0
-        Run gfx draw mem str with ctx, (sb x plus 40), (sb y plus 13), (oobe st plus 256), slen, c white
-    Otherwise
-        Run gfx draw str with ctx, (sb x plus 40), (sb y plus 13), "Spotlight Search: press / or click to search or run...", c muted
+    # Column 2 (x center = 176): User Files + Dynamically Added Files + New File
+    Run ui draw desktop icon with ctx, 176, 58, 5, "Welcome.txt"
+    Run ui draw desktop icon with ctx, 176, 158, 5, "Notes.txt"
+
+    Set ext cnt to result of mem read u64 with (oobe st plus 496)
+    Set ei to 0
+    While ei is below ext cnt and ei is below 3
+        Run ui draw desktop mem icon with ctx, 176, (258 plus ei multiplied by 100), (oobe st plus 512 plus ei multiplied by 32)
+        Increase ei by 1
+    End while
+
+    Set new y to 258 plus ext cnt multiplied by 100
+    If new y is at most 558
+        Run ui draw desktop icon with ctx, 176, new y, 6, "New File"
     End if
 
-    # 2x3 App Launcher Card Grid (x = 92, 382, 672; y = 246, 394)
-    Set tls ok to result of mem read u64 with (tls st plus 32768)
-    Set b badge to "e1000 HTTP/1.1 Ready"
-    If tls ok is 1
-        Set b badge to "PQC-TLS 1.3 | 200 OK"
-    End if
-    Run ui draw launcher card with ctx, 92, 246, "FlowBrowser v0.3", b badge, (result of gfx rgb with (37, 130, 210)), "B"
-
-    Set fg st to result of mem read u64 with (ks plus 64)
-    Set qcnt to result of mem read u64 with (fg st plus 16)
-    Set g badge to "Shield Active | 0 Threats"
-    If qcnt is greater than 0
-        Set g badge to "Shield Active | Quarantined"
-    End if
-    Run ui draw launcher card with ctx, 382, 246, "FlowGuard AV", g badge, (result of gfx rgb with (28, 168, 112)), "G"
-
-    Run ui draw launcher card with ctx, 672, 246, "VaultFS Storage", "ATA Disk | ChaCha20 AEAD", (result of gfx rgb with (202, 138, 24)), "V"
-
-    Run ui draw launcher card with ctx, 92, 394, "PQC Security", "ML-KEM-768 + SLH-DSA", (result of gfx rgb with (42, 148, 198)), "P"
-    Run ui draw launcher card with ctx, 382, 394, "Flow Terminal", "PS/2 + COM1 | Interactive", (result of gfx rgb with (88, 102, 214)), ">"
-    Run ui draw launcher card with ctx, 672, 394, "System Settings", "GDT/IDT/CR3 | 5 Tasks", (result of gfx rgb with (138, 86, 210)), "S"
-
-    # Compact System & Security Health Strip (y = 548..664)
-    Run gfx fill rrect with ctx, 92, 548, 840, 120, (result of gfx rgb with (16, 26, 46))
-    Run gfx stroke rrect with ctx, 92, 548, 840, 120, (result of gfx rgb with (46, 74, 114))
-    Run gfx draw str with ctx, 112, 562, "SYSTEM & POST-QUANTUM SECURITY HEALTH", c cyan
-    Run gfx fill rect with ctx, 112, 584, 800, 1, (result of gfx rgb with (38, 60, 96))
-
-    # 4 live health tiles inside strip
-    Run gfx draw str with ctx, 112, 598, "HARDWARE ENTROPY", c muted
-    Run gfx fill circle with ctx, 118, 628, 4, c green
-    Run gfx draw str with ctx, 128, 621, "RDRAND64 ACTIVE", c white
-
-    Run gfx draw str with ctx, 322, 598, "VERIFIED BOOT", c muted
-    Run gfx fill circle with ctx, 328, 628, 4, c green
-    Run gfx draw str with ctx, 338, 621, "SLH-DSA-128f OK", c white
-
-    Run gfx draw str with ctx, 532, 598, "CPU ISOLATION", c muted
-    Run gfx fill circle with ctx, 538, 628, 4, c green
-    Run gfx draw str with ctx, 548, 621, "GDT + IDT + CR3", c white
-
-    Run gfx draw str with ctx, 742, 598, "NETWORK & DNS", c muted
-    Run gfx fill circle with ctx, 748, 628, 4, c green
-    Run gfx draw str with ctx, 758, 621, "e1000 10.0.2.15", c white
-
+    # Floating macOS Bottom Dock
     Run ui draw macos dock with ctx, 6
 End definition
 
-# macOS / Windows-Inspired First-Time Setup (OOBE) Assistant
+# Clean Consumer-Friendly First-Time Setup (OOBE) — Zero technical jargon
 Define ui render oobe with ctx as whole number and ks as whole number and oobe st as whole number
     Set c white to result of gfx rgb with (244, 248, 255)
-    Set c cyan to result of gfx rgb with (91, 192, 248)
-    Set c green to result of gfx rgb with (74, 222, 128)
-    Set c muted to result of gfx rgb with (156, 180, 212)
-    Set ostep to result of mem read u64 with (oobe st plus 8)
+    Set c muted to result of gfx rgb with (168, 188, 218)
+    Set c blue to result of gfx rgb with (42, 134, 232)
+    Set c green to result of gfx rgb with (68, 218, 132)
+    Set c violet to result of gfx rgb with (142, 128, 238)
+    Set card bg to result of gfx rgb with (15, 24, 42)
+    Set card bdr to result of gfx rgb with (48, 74, 114)
+    Set row bg to result of gfx rgb with (21, 33, 56)
+    Set dot off to result of gfx rgb with (62, 86, 122)
 
     Run ui draw wallpaper with ctx
-    Run ui draw macos menubar with ctx, ks, "Setup Assistant", oobe st
 
-    # Centered Glass-Style Setup Card (x=182, y=82, w=660, h=610)
-    Set cx to 182
-    Set cy to 82
-    Run gfx fill rrect with ctx, cx, cy, 660, 610, (result of gfx rgb with (17, 27, 46))
-    Run gfx stroke rrect with ctx, cx, cy, 660, 610, (result of gfx rgb with (60, 102, 158))
-    Run ui draw traffic lights with ctx, cx, cy
-    Run gfx draw str with ctx, (cx plus 242), (cy plus 8), "FlowOS Setup Assistant", c muted
-    Run gfx fill rect with ctx, (cx plus 1), (cy plus 30), 658, 1, (result of gfx rgb with (42, 68, 106))
+    # Airy centered glass card (x=252..772, y=126..636)
+    Run gfx fill rrect alpha with ctx, 252, 126, 520, 510, card bg, 230
+    Run gfx stroke rrect with ctx, 252, 126, 520, 510, card bdr
 
-    # 4-Step Progress Bar Pills (y = cy + 48)
-    Set si to 1
-    While si is at most 4
-        Set px to cx plus 36 plus (si minus 1) multiplied by 150
-        Set pbg to result of gfx rgb with (24, 38, 62)
-        Set pfg to c muted
-        If si is ostep
-            Set pbg to result of gfx rgb with (37, 115, 185)
-            Set pfg to c white
-        Otherwise if si is below ostep
-            Set pbg to result of gfx rgb with (22, 66, 54)
-            Set pfg to c green
-        End if
-        Run gfx fill rrect with ctx, px, (cy plus 46), 138, 28, pbg
-        If si is 1
-            Run gfx draw str with ctx, (px plus 26), (cy plus 53), "1. Welcome", pfg
-        Otherwise if si is 2
-            Run gfx draw str with ctx, (px plus 26), (cy plus 53), "2. Account", pfg
-        Otherwise if si is 3
-            Run gfx draw str with ctx, (px plus 18), (cy plus 53), "3. Security", pfg
-        Otherwise
-            Run gfx draw str with ctx, (px plus 28), (cy plus 53), "4. Finish", pfg
-        End if
-        Increase si by 1
-    End while
+    Set step to result of mem read u64 with (oobe st plus 8)
 
-    If ostep is 1
-        # Step 1: Welcome to FlowOS
-        Run gfx fill rrect with ctx, (cx plus 290), (cy plus 106), 80, 80, (result of gfx rgb with (37, 120, 196))
-        Run gfx draw str3x with ctx, (cx plus 318), (cy plus 126), "F", c white
-        Run gfx draw str2x with ctx, (cx plus 194), (cy plus 208), "Welcome to FlowOS", c white
-        Run gfx draw str with ctx, (cx plus 134), (cy plus 252), "100% Pure-Flow Post-Quantum Operating System (v0.4)", c cyan
+    If step is 1
+        # Sleek blue Flow app badge
+        Run gfx fill rrect with ctx, 480, 168, 64, 64, c blue
+        Set fw to result of gfx measure str with (ctx, "F", 1)
+        Run gfx draw heading with ctx, (512 minus result of bshr with (fw, 1)), 186, "F", c white
 
-        # 3 Sleek Feature Callout Tiles
-        Run gfx fill rrect with ctx, (cx plus 36), (cy plus 298), 184, 152, (result of gfx rgb with (22, 36, 60))
-        Run gfx stroke rrect with ctx, (cx plus 36), (cy plus 298), 184, 152, (result of gfx rgb with (48, 78, 120))
-        Run gfx fill circle with ctx, (cx plus 60), (cy plus 324), 8, c cyan
-        Run gfx draw str with ctx, (cx plus 50), (cy plus 346), "NIST PQC Native", c white
-        Run gfx draw str with ctx, (cx plus 50), (cy plus 372), "ML-KEM-768 +", c muted
-        Run gfx draw str with ctx, (cx plus 50), (cy plus 392), "SLH-DSA Boot", c muted
-        Run gfx draw str with ctx, (cx plus 50), (cy plus 412), "PQC-TLS 1.3", c green
+        Set t1 to "Welcome to FlowOS"
+        Set tw1 to result of gfx measure str with (ctx, t1, 1)
+        Run gfx draw heading with ctx, (512 minus result of bshr with (tw1, 1)), 254, t1, c white
 
-        Run gfx fill rrect with ctx, (cx plus 238), (cy plus 298), 184, 152, (result of gfx rgb with (22, 36, 60))
-        Run gfx stroke rrect with ctx, (cx plus 238), (cy plus 298), 184, 152, (result of gfx rgb with (48, 78, 120))
-        Run gfx fill circle with ctx, (cx plus 262), (cy plus 324), 8, c green
-        Run gfx draw str with ctx, (cx plus 252), (cy plus 346), "FlowGuard AV", c white
-        Run gfx draw str with ctx, (cx plus 252), (cy plus 372), "SHA3 Threat DB", c muted
-        Run gfx draw str with ctx, (cx plus 252), (cy plus 392), "ELF Heuristics", c muted
-        Run gfx draw str with ctx, (cx plus 252), (cy plus 412), "AEAD Quarantine", c green
+        Set s1 to "Your fast, private, quantum-safe computer."
+        Set sw1 to result of gfx measure str with (ctx, s1, 0)
+        Run gfx draw str with ctx, (512 minus result of bshr with (sw1, 1)), 294, s1, c muted
 
-        Run gfx fill rrect with ctx, (cx plus 440), (cy plus 298), 184, 152, (result of gfx rgb with (22, 36, 60))
-        Run gfx stroke rrect with ctx, (cx plus 440), (cy plus 298), 184, 152, (result of gfx rgb with (48, 78, 120))
-        Run gfx fill circle with ctx, (cx plus 464), (cy plus 324), 8, (result of gfx rgb with (251, 191, 36))
-        Run gfx draw str with ctx, (cx plus 454), (cy plus 346), "Encrypted Vault", c white
-        Run gfx draw str with ctx, (cx plus 454), (cy plus 372), "ChaCha20-Poly1305", c muted
-        Run gfx draw str with ctx, (cx plus 454), (cy plus 392), "Persistent ATA", c muted
-        Run gfx draw str with ctx, (cx plus 454), (cy plus 412), "GDT/IDT/CR3", c green
+        # 3 calm consumer highlights
+        Run gfx fill rrect with ctx, 304, 338, 416, 44, row bg
+        Run gfx fill circle with ctx, 326, 360, 5, c blue
+        Run gfx draw str with ctx, 344, 351, "Private by default - your files stay protected", c white
+
+        Run gfx fill rrect with ctx, 304, 392, 416, 44, row bg
+        Run gfx fill circle with ctx, 326, 414, 5, c green
+        Run gfx draw str with ctx, 344, 405, "Built-in safety - FlowGuard watches out for you", c white
+
+        Run gfx fill rrect with ctx, 304, 446, 416, 44, row bg
+        Run gfx fill circle with ctx, 326, 468, 5, c violet
+        Run gfx draw str with ctx, 344, 459, "Clean and familiar - ready in seconds", c white
 
         # Primary CTA button
-        Run gfx fill rrect with ctx, (cx plus 210), (cy plus 506), 240, 48, (result of gfx rgb with (37, 130, 214))
-        Run gfx draw str with ctx, (cx plus 272), (cy plus 523), "Get Started  ->", c white
-        Run gfx draw str with ctx, (cx plus 222), (cy plus 568), "Press Enter or click to continue", c muted
-    Otherwise if ostep is 2
-        # Step 2: Create Your Account
-        Run gfx fill circle with ctx, (cx plus 330), (cy plus 146), 34, (result of gfx rgb with (37, 120, 196))
-        Run gfx draw str2x with ctx, (cx plus 322), (cy plus 134), "L", c white
-        Run gfx draw str2x with ctx, (cx plus 162), (cy plus 198), "Create Your Account", c white
-        Run gfx draw str with ctx, (cx plus 142), (cy plus 236), "Salted with RDRAND64 + SHA3-256 in Encrypted VaultFS", c muted
+        Run gfx fill rrect with ctx, 392, 518, 240, 44, c blue
+        Set b1 to "Get Started"
+        Set bw1 to result of gfx measure str with (ctx, b1, 0)
+        Run gfx draw str with ctx, (512 minus result of bshr with (bw1, 1)), 531, b1, c white
+    Otherwise if step is 2
+        Set t2 to "Create Your Account"
+        Set tw2 to result of gfx measure str with (ctx, t2, 1)
+        Run gfx draw heading with ctx, (512 minus result of bshr with (tw2, 1)), 176, t2, c white
 
-        Run gfx draw str with ctx, (cx plus 120), (cy plus 282), "Username", c cyan
-        Run gfx fill rrect with ctx, (cx plus 120), (cy plus 306), 420, 40, (result of gfx rgb with (12, 20, 36))
-        Run gfx stroke rrect with ctx, (cx plus 120), (cy plus 306), 420, 40, (result of gfx rgb with (66, 126, 196))
-        Set ulen to result of mem read u64 with (oobe st plus 16)
-        Run gfx draw mem str with ctx, (cx plus 136), (cy plus 319), (oobe st plus 128), ulen, c white
+        Set s2 to "Personalize your desktop and keep your files private."
+        Set sw2 to result of gfx measure str with (ctx, s2, 0)
+        Run gfx draw str with ctx, (512 minus result of bshr with (sw2, 1)), 216, s2, c muted
 
-        Run gfx draw str with ctx, (cx plus 120), (cy plus 368), "Password / PIN (masked)", c cyan
-        Run gfx fill rrect with ctx, (cx plus 120), (cy plus 392), 420, 40, (result of gfx rgb with (12, 20, 36))
-        Run gfx stroke rrect with ctx, (cx plus 120), (cy plus 392), 420, 40, (result of gfx rgb with (66, 126, 196))
-        Set plen to result of mem read u64 with (oobe st plus 24)
-        Set pi to 0
-        While pi is below plen
-            Run gfx fill circle with ctx, (cx plus 140 plus pi multiplied by 14), (cy plus 412), 4, c white
-            Increase pi by 1
-        End while
+        Run gfx draw str with ctx, 322, 272, "Your Name", c muted
+        Run gfx fill rrect with ctx, 322, 296, 380, 42, row bg
+        Run gfx stroke rrect with ctx, 322, 296, 380, 42, c blue
+        Run gfx draw str with ctx, 338, 308, "Lucas", c white
 
-        Run gfx fill rrect with ctx, (cx plus 210), (cy plus 506), 240, 48, (result of gfx rgb with (37, 130, 214))
-        Run gfx draw str with ctx, (cx plus 278), (cy plus 523), "Continue  ->", c white
-    Otherwise if ostep is 3
-        # Step 3: Post-Quantum Security & FlowGuard Shield
-        Run gfx draw str2x with ctx, (cx plus 138), (cy plus 114), "Post-Quantum Security", c white
-        Run gfx draw str with ctx, (cx plus 150), (cy plus 156), "Every layer of FlowOS is protected from boot to web", c muted
+        Run gfx draw str with ctx, 322, 360, "Password", c muted
+        Run gfx fill rrect with ctx, 322, 384, 380, 42, row bg
+        Run gfx stroke rrect with ctx, 322, 384, 380, 42, card bdr
+        Run gfx draw str with ctx, 338, 396, "********", c white
 
-        Run gfx fill rrect with ctx, (cx plus 60), (cy plus 198), 540, 60, (result of gfx rgb with (22, 36, 60))
-        Run gfx fill circle with ctx, (cx plus 84), (cy plus 228), 6, c green
-        Run gfx draw str with ctx, (cx plus 102), (cy plus 212), "SLH-DSA-SHAKE-128f Verified Boot", c white
-        Run gfx draw str with ctx, (cx plus 102), (cy plus 234), "Kernel signature verified by pure-Flow UEFI BIOS", c muted
-        Run gfx draw str with ctx, (cx plus 510), (cy plus 222), "VERIFIED", c green
+        Run gfx fill rrect with ctx, 392, 518, 240, 44, c blue
+        Set b2 to "Continue"
+        Set bw2 to result of gfx measure str with (ctx, b2, 0)
+        Run gfx draw str with ctx, (512 minus result of bshr with (bw2, 1)), 531, b2, c white
+    Otherwise if step is 3
+        Set t3 to "Privacy & Safety"
+        Set tw3 to result of gfx measure str with (ctx, t3, 1)
+        Run gfx draw heading with ctx, (512 minus result of bshr with (tw3, 1)), 176, t3, c white
 
-        Run gfx fill rrect with ctx, (cx plus 60), (cy plus 274), 540, 60, (result of gfx rgb with (22, 36, 60))
-        Run gfx fill circle with ctx, (cx plus 84), (cy plus 304), 6, c green
-        Run gfx draw str with ctx, (cx plus 102), (cy plus 288), "ML-KEM-768 + ChaCha20-Poly1305 VaultFS", c white
-        Run gfx draw str with ctx, (cx plus 102), (cy plus 310), "Authenticated disk encryption on persistent ATA", c muted
-        Run gfx draw str with ctx, (cx plus 516), (cy plus 298), "ENABLED", c green
+        Set s3 to "Everything you need to stay safe is already turned on."
+        Set sw3 to result of gfx measure str with (ctx, s3, 0)
+        Run gfx draw str with ctx, (512 minus result of bshr with (sw3, 1)), 216, s3, c muted
 
-        Run gfx fill rrect with ctx, (cx plus 60), (cy plus 350), 540, 60, (result of gfx rgb with (22, 36, 60))
-        Run gfx fill circle with ctx, (cx plus 84), (cy plus 380), 6, c green
-        Run gfx draw str with ctx, (cx plus 102), (cy plus 364), "FlowGuard Real-Time Antivirus Shield", c white
-        Run gfx draw str with ctx, (cx plus 102), (cy plus 386), "SHA3 Threat DB, Heuristics & PQC Quarantine", c muted
-        Run gfx draw str with ctx, (cx plus 502), (cy plus 374), "PROTECTED", c green
+        Run gfx fill rrect with ctx, 304, 278, 416, 52, row bg
+        Run gfx fill circle with ctx, 326, 304, 6, c green
+        Run gfx draw str with ctx, 344, 295, "FlowGuard Protection: On", c white
 
-        Run gfx fill rrect with ctx, (cx plus 210), (cy plus 506), 240, 48, (result of gfx rgb with (37, 130, 214))
-        Run gfx draw str with ctx, (cx plus 278), (cy plus 523), "Continue  ->", c white
+        Run gfx fill rrect with ctx, 304, 344, 416, 52, row bg
+        Run gfx fill circle with ctx, 326, 370, 6, c green
+        Run gfx draw str with ctx, 344, 361, "Automatic File Encryption: On", c white
+
+        Run gfx fill rrect with ctx, 304, 410, 416, 52, row bg
+        Run gfx fill circle with ctx, 326, 436, 6, c green
+        Run gfx draw str with ctx, 344, 427, "Safe Browsing: On", c white
+
+        Run gfx fill rrect with ctx, 392, 518, 240, 44, c blue
+        Set b3 to "Continue"
+        Set bw3 to result of gfx measure str with (ctx, b3, 0)
+        Run gfx draw str with ctx, (512 minus result of bshr with (bw3, 1)), 531, b3, c white
     Otherwise
-        # Step 4: Network & Finish
-        Run gfx fill circle with ctx, (cx plus 330), (cy plus 156), 38, (result of gfx rgb with (28, 168, 112))
-        Run gfx draw str2x with ctx, (cx plus 314), (cy plus 144), "OK", c white
-        Run gfx draw str2x with ctx, (cx plus 178), (cy plus 214), "FlowOS Is Ready!", c white
-        Run gfx draw str with ctx, (cx plus 134), (cy plus 260), "Intel e1000 NIC (10.0.2.15) + UDP DNS + PQC-TLS 1.3", c cyan
-        Run gfx draw str with ctx, (cx plus 146), (cy plus 290), "Encrypted /sys/oobe.cfg will be saved to vault.img", c muted
-        Run gfx fill rrect with ctx, (cx plus 190), (cy plus 506), 280, 48, (result of gfx rgb with (28, 168, 112))
-        Run gfx draw str with ctx, (cx plus 256), (cy plus 523), "Launch FlowOS  ->", c white
+        Run gfx fill circle with ctx, 512, 232, 34, c green
+        Run gfx draw heading with ctx, 496, 218, "OK", c white
+
+        Set t4 to "You're All Set!"
+        Set tw4 to result of gfx measure str with (ctx, t4, 1)
+        Run gfx draw heading with ctx, (512 minus result of bshr with (tw4, 1)), 294, t4, c white
+
+        Set s4 to "Welcome home, Lucas. Your desktop is ready."
+        Set sw4 to result of gfx measure str with (ctx, s4, 0)
+        Run gfx draw str with ctx, (512 minus result of bshr with (sw4, 1)), 336, s4, c muted
+
+        Run gfx fill rrect with ctx, 372, 518, 280, 44, c blue
+        Set b4 to "Start Using FlowOS"
+        Set bw4 to result of gfx measure str with (ctx, b4, 0)
+        Run gfx draw str with ctx, (512 minus result of bshr with (bw4, 1)), 531, b4, c white
     End if
+
+    # Minimal 4 step dots at bottom of card
+    Set di to 1
+    While di is at most 4
+        Set dx to 482 plus (di minus 1) multiplied by 20
+        If di is step
+            Run gfx fill circle with ctx, dx, 598, 4, c blue
+        Otherwise
+            Run gfx fill circle with ctx, dx, 598, 3, dot off
+        End if
+        Increase di by 1
+    End while
 End definition
 
-# macOS / Windows-Inspired Lock / Login Screen (subsequent boots)
+# Clean Consumer-Friendly Lock Screen — Zero technical jargon
 Define ui render lockscreen with ctx as whole number and ks as whole number and oobe st as whole number
     Set c white to result of gfx rgb with (244, 248, 255)
-    Set c cyan to result of gfx rgb with (91, 192, 248)
-    Set c green to result of gfx rgb with (74, 222, 128)
-    Set c muted to result of gfx rgb with (156, 180, 212)
+    Set c muted to result of gfx rgb with (172, 190, 218)
+    Set c blue to result of gfx rgb with (42, 134, 232)
+    Set c green to result of gfx rgb with (68, 218, 132)
+    Set card bg to result of gfx rgb with (15, 24, 42)
+    Set card bdr to result of gfx rgb with (48, 74, 114)
+    Set in bg to result of gfx rgb with (21, 33, 56)
 
     Run ui draw wallpaper with ctx
-    Run ui draw macos menubar with ctx, ks, "FlowOS", oobe st
 
-    Run gfx draw str3x with ctx, 452, 92, "09:41", c white
-    Run gfx draw str with ctx, 424, 152, "Thursday, December 24", c muted
+    Set cw to result of gfx measure str with (ctx, "09:41", 1)
+    Run gfx draw heading with ctx, (512 minus result of bshr with (cw, 1)), 96, "09:41", c white
+    Set dw to result of gfx measure str with (ctx, "Thursday, December 24", 0)
+    Run gfx draw str with ctx, (512 minus result of bshr with (dw, 1)), 134, "Thursday, December 24", c muted
 
-    # Centered Login Glass Card
-    Run gfx fill rrect with ctx, 312, 216, 400, 350, (result of gfx rgb with (17, 27, 46))
-    Run gfx stroke rrect with ctx, 312, 216, 400, 350, (result of gfx rgb with (60, 102, 158))
+    # Airy centered login card
+    Run gfx fill rrect alpha with ctx, 332, 218, 360, 344, card bg, 228
+    Run gfx stroke rrect with ctx, 332, 218, 360, 344, card bdr
 
-    Run gfx fill circle with ctx, 512, 290, 40, (result of gfx rgb with (37, 120, 196))
-    Run gfx draw str2x with ctx, 504, 276, "L", c white
+    Run gfx fill circle with ctx, 512, 294, 38, c blue
+    Set lw to result of gfx measure str with (ctx, "L", 1)
+    Run gfx draw heading with ctx, (512 minus result of bshr with (lw, 1)), 280, "L", c white
 
-    Set ulen to result of mem read u64 with (oobe st plus 16)
-    Set ux to 512 minus ulen multiplied by 8
-    Run gfx draw mem str with ctx, ux, 348, (oobe st plus 128), ulen, c white
-    Run gfx draw str with ctx, 384, 376, "Encrypted VaultFS Account", c muted
+    Set nw to result of gfx measure str with (ctx, "Lucas", 1)
+    Run gfx draw heading with ctx, (512 minus result of bshr with (nw, 1)), 348, "Lucas", c white
 
-    # Password pill
-    Run gfx fill rrect with ctx, 362, 412, 300, 40, (result of gfx rgb with (12, 20, 36))
-    Run gfx stroke rrect with ctx, 362, 412, 300, 40, (result of gfx rgb with (66, 126, 196))
-    Run gfx draw str with ctx, 382, 425, "Press Enter to Unlock...", c muted
+    Run gfx fill rrect with ctx, 376, 398, 272, 40, in bg
+    Run gfx stroke rrect with ctx, 376, 398, 272, 40, card bdr
+    Run gfx draw str with ctx, 394, 409, "Press Enter to sign in", c muted
 
-    Run gfx fill rrect with ctx, 422, 474, 180, 40, (result of gfx rgb with (37, 130, 214))
-    Run gfx draw str with ctx, 472, 487, "Unlock  ->", c white
+    Run gfx fill rrect with ctx, 422, 456, 180, 40, c blue
+    Set sw to result of gfx measure str with (ctx, "Sign In", 0)
+    Run gfx draw str with ctx, (512 minus result of bshr with (sw, 1)), 467, "Sign In", c white
 
-    Run gfx fill circle with ctx, 388, 538, 4, c green
-    Run gfx draw str with ctx, 398, 531, "SHA3-256 + RDRAND64 Verified", c green
+    Run gfx fill circle with ctx, 474, 528, 4, c green
+    Run gfx draw str with ctx, 486, 520, "Protected", c muted
 End definition

@@ -146,14 +146,83 @@ Define gfx fill rect with ctx as whole number and x as whole number and y as who
     End while
 End definition
 
+Define gfx blendpx with ctx as whole number and x as whole number and y as whole number and col as whole number and alpha as whole number
+    If alpha is at most 0
+        Return
+    End if
+    Set w to result of mem read u64 with (ctx plus 16)
+    Set h to result of mem read u64 with (ctx plus 24)
+    If x is below 0 or y is below 0 or x is at least w or y is at least h
+        Return
+    End if
+    Set buf to result of mem read u64 with (ctx plus 0)
+    Set pitch to result of mem read u64 with (ctx plus 32)
+    Set addr to buf plus y multiplied by pitch plus x multiplied by 4
+    If alpha is at least 255
+        Run mem write u32 with addr, col
+        Return
+    End if
+    Set bg to result of mem read u32 with (addr)
+    Set inv to 255 minus alpha
+    Set fr to result of band with (result of bshr with (col, 16), 255)
+    Set fg to result of band with (result of bshr with (col, 8), 255)
+    Set fb to result of band with (col, 255)
+    Set br to result of band with (result of bshr with (bg, 16), 255)
+    Set bgc to result of band with (result of bshr with (bg, 8), 255)
+    Set bb to result of band with (bg, 255)
+    Set rr to result of bshr with (fr multiplied by alpha plus br multiplied by inv plus 128, 8)
+    Set gg to result of bshr with (fg multiplied by alpha plus bgc multiplied by inv plus 128, 8)
+    Set b2 to result of bshr with (fb multiplied by alpha plus bb multiplied by inv plus 128, 8)
+    Run mem write u32 with addr, (result of bor with (result of bor with (result of bshl with (rr, 16), result of bshl with (gg, 8)), b2))
+End definition
+
+Define gfx fill rect alpha with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and col as whole number and alpha as whole number
+    Set cy to 0
+    While cy is below rh
+        Set cx to 0
+        While cx is below rw
+            Run gfx blendpx with ctx, (x plus cx), (y plus cy), col, alpha
+            Increase cx by 1
+        End while
+        Increase cy by 1
+    End while
+End definition
+
+Define gfx fill rrect alpha with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and col as whole number and alpha as whole number
+    If rw is below 14 or rh is below 14
+        Run gfx fill rect alpha with ctx, x, y, rw, rh, col, alpha
+        Return
+    End if
+    Run gfx fill rect alpha with ctx, (x plus 4), y, (rw minus 8), 1, col, alpha
+    Run gfx fill rect alpha with ctx, (x plus 2), (y plus 1), (rw minus 4), 1, col, alpha
+    Run gfx fill rect alpha with ctx, (x plus 1), (y plus 2), (rw minus 2), 2, col, alpha
+    Run gfx fill rect alpha with ctx, x, (y plus 4), rw, (rh minus 8), col, alpha
+    Run gfx fill rect alpha with ctx, (x plus 1), (y plus rh minus 4), (rw minus 2), 2, col, alpha
+    Run gfx fill rect alpha with ctx, (x plus 2), (y plus rh minus 2), (rw minus 4), 1, col, alpha
+    Run gfx fill rect alpha with ctx, (x plus 4), (y plus rh minus 1), (rw minus 8), 1, col, alpha
+End definition
+
+Define gfx fill circle alpha with ctx as whole number and cx as whole number and cy as whole number and rad as whole number and col as whole number and alpha as whole number
+    Set dy to 0 minus rad
+    Set r2 to rad multiplied by rad
+    While dy is at most rad
+        Set dx to 0 minus rad
+        While dx is at most rad
+            If dx multiplied by dx plus dy multiplied by dy is at most r2
+                Run gfx blendpx with ctx, (cx plus dx), (cy plus dy), col, alpha
+            End if
+            Increase dx by 1
+        End while
+        Increase dy by 1
+    End while
+End definition
+
 Define gfx fill vgrad with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and r0 as whole number and g0 as whole number and b0 as whole number and r1 as whole number and g1 as whole number and b1 as whole number
     Set cy to 0
     While cy is below rh
-        # Linear interpolation using 256-step fixed point (shift right 10 for rh <= 1024)
-        Set t to result of bshl with (cy, 8)
-        Set rr to r0 plus result of bshr with ((r1 minus r0) multiplied by cy, 9)
-        Set gg to g0 plus result of bshr with ((g1 minus g0) multiplied by cy, 9)
-        Set bb to b0 plus result of bshr with ((b1 minus b0) multiplied by cy, 9)
+        Set rr to r0 plus result of bshr with ((r1 minus r0) multiplied by cy, 10)
+        Set gg to g0 plus result of bshr with ((g1 minus g0) multiplied by cy, 10)
+        Set bb to b0 plus result of bshr with ((b1 minus b0) multiplied by cy, 10)
         If rr is below 0
             Set rr to 0
         End if
@@ -198,7 +267,6 @@ Define gfx stroke rrect with ctx as whole number and x as whole number and y as 
     Run gfx fill rect with ctx, (x plus 4), (y plus rh minus 1), (rw minus 8), 1, col
     Run gfx fill rect with ctx, x, (y plus 4), 1, (rh minus 8), col
     Run gfx fill rect with ctx, (x plus rw minus 1), (y plus 4), 1, (rh minus 8), col
-    # Corner pixels
     Run gfx putpx with ctx, (x plus 2), (y plus 1), col
     Run gfx putpx with ctx, (x plus 3), (y plus 1), col
     Run gfx putpx with ctx, (x plus 1), (y plus 2), col
@@ -232,30 +300,79 @@ Define gfx fill circle with ctx as whole number and cx as whole number and cy as
     End while
 End definition
 
-Define gfx draw char with ctx as whole number and x as whole number and y as whole number and ch as whole number and col as whole number and scale as whole number
+# Draw one anti-aliased proportional glyph (face 0 = 15px UI Body, face 1 = 26px SemiBold Heading)
+# Returns proportional advance width in pixels.
+Define gfx draw glyph with ctx as whole number and x as whole number and y as whole number and ch as whole number and col as whole number and face as whole number returning whole number
     If ch is below 32 or ch is greater than 126
-        Return
+        Return 0
     End if
     Set fptr to result of mem read u64 with (ctx plus 48)
-    Set gptr to fptr plus (ch minus 32) multiplied by 16
-    Set gy to 0
-    While gy is below 16
-        Set bits to result of mem read u8 with (gptr plus gy)
-        If bits is not 0
+    Set g to fptr plus face multiplied by 1520 plus (ch minus 32) multiplied by 16
+    Set po to result of mem read u32 with (g plus 0)
+    Set gw to result of mem read u16 with (g plus 4)
+    Set gh to result of mem read u16 with (g plus 6)
+    Set xraw to result of mem read u16 with (g plus 8)
+    Set xo to xraw minus 128
+    Set yo to result of mem read u16 with (g plus 10)
+    Set adv to result of mem read u16 with (g plus 12)
+    If gw is greater than 0 and gh is greater than 0
+        Set pbase to fptr plus po
+        Set gy to 0
+        While gy is below gh
             Set gx to 0
-            While gx is below 8
-                If result of band with (result of bshr with (bits, 7 minus gx), 1) is not 0
-                    If scale is 1
-                        Run gfx putpx with ctx, (x plus gx), (y plus gy), col
-                    Otherwise
-                        Run gfx fill rect with ctx, (x plus gx multiplied by scale), (y plus gy multiplied by scale), scale, scale, col
-                    End if
+            While gx is below gw
+                Set al to result of mem read u8 with (pbase plus gy multiplied by gw plus gx)
+                If al is greater than 0
+                    Run gfx blendpx with ctx, (x plus xo plus gx), (y plus yo plus gy), col, al
                 End if
                 Increase gx by 1
             End while
+            Increase gy by 1
+        End while
+    End if
+    Return adv
+End definition
+
+Define gfx measure str with ctx as whole number and msg as text and face as whole number returning whole number
+    Set fptr to result of mem read u64 with (ctx plus 48)
+    Set n to length of msg
+    Set i to 1
+    Set tot to 0
+    While i is at most n
+        Set ch to byte i of msg
+        If ch is at least 32 and ch is at most 126
+            Set g to fptr plus face multiplied by 1520 plus (ch minus 32) multiplied by 16
+            Increase tot by result of mem read u16 with (g plus 12)
         End if
-        Increase gy by 1
+        Increase i by 1
     End while
+    Return tot
+End definition
+
+Define gfx measure mem str with ctx as whole number and ptr as whole number and len as whole number and face as whole number returning whole number
+    Set fptr to result of mem read u64 with (ctx plus 48)
+    Set i to 0
+    Set tot to 0
+    While i is below len
+        Set ch to result of mem read u8 with (ptr plus i)
+        If ch is 0
+            Break
+        End if
+        If ch is at least 32 and ch is at most 126
+            Set g to fptr plus face multiplied by 1520 plus (ch minus 32) multiplied by 16
+            Increase tot by result of mem read u16 with (g plus 12)
+        End if
+        Increase i by 1
+    End while
+    Return tot
+End definition
+
+Define gfx draw char with ctx as whole number and x as whole number and y as whole number and ch as whole number and col as whole number and scale as whole number
+    Set face to 0
+    If scale is greater than 1
+        Set face to 1
+    End if
+    Set dummy to result of gfx draw glyph with (ctx, x, y, ch, col, face)
 End definition
 
 Define gfx draw str with ctx as whole number and x as whole number and y as whole number and msg as text and col as whole number
@@ -263,32 +380,27 @@ Define gfx draw str with ctx as whole number and x as whole number and y as whol
     Set i to 1
     Set cx to x
     While i is at most n
-        Run gfx draw char with ctx, cx, y, (byte i of msg), col, 1
-        Increase cx by 8
+        Increase cx by result of gfx draw glyph with (ctx, cx, y, (byte i of msg), col, 0)
+        Increase i by 1
+    End while
+End definition
+
+Define gfx draw heading with ctx as whole number and x as whole number and y as whole number and msg as text and col as whole number
+    Set n to length of msg
+    Set i to 1
+    Set cx to x
+    While i is at most n
+        Increase cx by result of gfx draw glyph with (ctx, cx, y, (byte i of msg), col, 1)
         Increase i by 1
     End while
 End definition
 
 Define gfx draw str2x with ctx as whole number and x as whole number and y as whole number and msg as text and col as whole number
-    Set n to length of msg
-    Set i to 1
-    Set cx to x
-    While i is at most n
-        Run gfx draw char with ctx, cx, y, (byte i of msg), col, 2
-        Increase cx by 16
-        Increase i by 1
-    End while
+    Run gfx draw heading with ctx, x, y, msg, col
 End definition
 
 Define gfx draw str3x with ctx as whole number and x as whole number and y as whole number and msg as text and col as whole number
-    Set n to length of msg
-    Set i to 1
-    Set cx to x
-    While i is at most n
-        Run gfx draw char with ctx, cx, y, (byte i of msg), col, 3
-        Increase cx by 24
-        Increase i by 1
-    End while
+    Run gfx draw heading with ctx, x, y, msg, col
 End definition
 
 Define gfx draw hex64 with ctx as whole number and x as whole number and y as whole number and v as whole number and col as whole number
@@ -297,8 +409,7 @@ Define gfx draw hex64 with ctx as whole number and x as whole number and y as wh
     Set cx to x
     While sh is at least 0
         Set nib to result of band with (result of bshr with (v, sh), 15)
-        Run gfx draw char with ctx, cx, y, (byte (nib plus 1) of hx), col, 1
-        Increase cx by 8
+        Increase cx by result of gfx draw glyph with (ctx, cx, y, (byte (nib plus 1) of hx), col, 0)
         Decrease sh by 4
     End while
 End definition
@@ -308,10 +419,11 @@ Define gfx draw mem hex with ctx as whole number and x as whole number and y as 
     Set i to 0
     Set cx to x
     While i is below nbytes
-        Set bv to result of mem read u8 with (ptr plus i)
-        Run gfx draw char with ctx, cx, y, (byte (result of bshr with (bv, 4) plus 1) of hx), col, 1
-        Run gfx draw char with ctx, (cx plus 8), y, (byte (result of band with (bv, 15) plus 1) of hx), col, 1
-        Increase cx by 16
+        Set b to result of mem read u8 with (ptr plus i)
+        Set hi to result of bshr with (b, 4)
+        Set lo to result of band with (b, 15)
+        Increase cx by result of gfx draw glyph with (ctx, cx, y, (byte (hi plus 1) of hx), col, 0)
+        Increase cx by result of gfx draw glyph with (ctx, cx, y, (byte (lo plus 1) of hx), col, 0)
         Increase i by 1
     End while
 End definition
@@ -324,22 +436,19 @@ Define gfx draw mem str with ctx as whole number and x as whole number and y as 
         If ch is 0
             Break
         End if
-        Run gfx draw char with ctx, cx, y, ch, col, 1
-        Increase cx by 8
+        Increase cx by result of gfx draw glyph with (ctx, cx, y, ch, col, 0)
         Increase i by 1
     End while
 End definition
 
 Define gfx draw dec with ctx as whole number and x as whole number and y as whole number and v as whole number and col as whole number returning whole number
     If v is 0
-        Run gfx draw char with ctx, x, y, 48, col, 1
-        Return x plus 8
+        Return x plus result of gfx draw glyph with (ctx, x, y, 48, col, 0)
     End if
     Set cur to v
     Set cx to x
     If cur is below 0
-        Run gfx draw char with ctx, cx, y, 45, col, 1
-        Increase cx by 8
+        Increase cx by result of gfx draw glyph with (ctx, cx, y, 45, col, 0)
         Set cur to 0 minus cur
     End if
     Set div to 1
@@ -352,8 +461,7 @@ Define gfx draw dec with ctx as whole number and x as whole number and y as whol
             Decrease cur by div
             Increase dig by 1
         End while
-        Run gfx draw char with ctx, cx, y, (48 plus dig), col, 1
-        Increase cx by 8
+        Increase cx by result of gfx draw glyph with (ctx, cx, y, (48 plus dig), col, 0)
         If div is 1
             Set div to 0
         Otherwise
