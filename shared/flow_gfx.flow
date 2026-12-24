@@ -235,7 +235,7 @@ Define gfx fill rrect alpha with ctx as whole number and x as whole number and y
         If (rh minus 1 minus cy) is below d
             Set d to rh minus 1 minus cy
         End if
-        Set inset to result of gfx corner inset with (d, rw, rh)
+        Set inset to result of gfx cornerinset with (d, rw, rh)
         Run gfx fill rect alpha with ctx, (x plus inset), (y plus cy), (rw minus inset multiplied by 2), 1, col, alpha
         Increase cy by 1
     End while
@@ -311,7 +311,7 @@ End definition
 # iOS Liquid Glass corner geometry: returns the horizontal inset for a rounded corner
 # at distance d from the nearest top/bottom edge. Radius scales with the shape:
 # large panels/cards/dock 22px, medium controls 12px, small pills half-height.
-Define gfx corner inset with d as whole number and rw as whole number and rh as whole number returning whole number
+Define gfx cornerinset with d as whole number and rw as whole number and rh as whole number returning whole number
     Set m to rh
     If rw is below m
         Set m to rw
@@ -349,33 +349,155 @@ Define gfx fill rrect with ctx as whole number and x as whole number and y as wh
         If (rh minus 1 minus cy) is below d
             Set d to rh minus 1 minus cy
         End if
-        Set inset to result of gfx corner inset with (d, rw, rh)
+        Set inset to result of gfx cornerinset with (d, rw, rh)
         Run gfx fill rect with ctx, (x plus inset), (y plus cy), (rw minus inset multiplied by 2), 1, col
         Increase cy by 1
     End while
 End definition
 
+Define gfx stroke rrect alpha with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and col as whole number and alpha as whole number
+    If rw is below 10 or rh is below 10 or alpha is at most 0
+        Return
+    End if
+    Set cy to 0
+    While cy is below rh
+        Set d to cy
+        If (rh minus 1 minus cy) is below d
+            Set d to rh minus 1 minus cy
+        End if
+        Set ins to result of gfx cornerinset with (d, rw, rh)
+        If cy is 0 or cy is rh minus 1
+            Run gfx hline alpha with ctx, (x plus ins), (y plus cy), (rw minus ins multiplied by 2), col, alpha
+        Otherwise
+            Set pd to cy minus 1
+            If (rh minus cy) is below pd
+                Set pd to rh minus cy
+            End if
+            Set pins to result of gfx cornerinset with (pd, rw, rh)
+            Set span to pins minus ins
+            If span is below 0
+                Set span to 0 minus span
+            End if
+            If span is below 1
+                Set span to 1
+            End if
+            Set lx to x plus ins
+            Set rx to x plus rw minus ins minus span
+            Run gfx hline alpha with ctx, lx, (y plus cy), span, col, alpha
+            Run gfx hline alpha with ctx, rx, (y plus cy), span, col, alpha
+        End if
+        Increase cy by 1
+    End while
+End definition
+
 Define gfx stroke rrect with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and col as whole number
-    Run gfx fill rect with ctx, (x plus 4), y, (rw minus 8), 1, col
-    Run gfx fill rect with ctx, (x plus 4), (y plus rh minus 1), (rw minus 8), 1, col
-    Run gfx fill rect with ctx, x, (y plus 4), 1, (rh minus 8), col
-    Run gfx fill rect with ctx, (x plus rw minus 1), (y plus 4), 1, (rh minus 8), col
-    Run gfx putpx with ctx, (x plus 2), (y plus 1), col
-    Run gfx putpx with ctx, (x plus 3), (y plus 1), col
-    Run gfx putpx with ctx, (x plus 1), (y plus 2), col
-    Run gfx putpx with ctx, (x plus 1), (y plus 3), col
-    Run gfx putpx with ctx, (x plus rw minus 3), (y plus 1), col
-    Run gfx putpx with ctx, (x plus rw minus 4), (y plus 1), col
-    Run gfx putpx with ctx, (x plus rw minus 2), (y plus 2), col
-    Run gfx putpx with ctx, (x plus rw minus 2), (y plus 3), col
-    Run gfx putpx with ctx, (x plus 2), (y plus rh minus 2), col
-    Run gfx putpx with ctx, (x plus 3), (y plus rh minus 2), col
-    Run gfx putpx with ctx, (x plus 1), (y plus rh minus 3), col
-    Run gfx putpx with ctx, (x plus 1), (y plus rh minus 4), col
-    Run gfx putpx with ctx, (x plus rw minus 3), (y plus rh minus 2), col
-    Run gfx putpx with ctx, (x plus rw minus 4), (y plus rh minus 2), col
-    Run gfx putpx with ctx, (x plus rw minus 2), (y plus rh minus 3), col
-    Run gfx putpx with ctx, (x plus rw minus 2), (y plus rh minus 4), col
+    Run gfx stroke rrect alpha with ctx, x, y, rw, rh, col, 255
+End definition
+
+# Anti-aliased filled circle (smooth 1.5px subpixel edge blending for macOS-grade icons)
+Define gfx fill circle aa with ctx as whole number and cx as whole number and cy as whole number and rad as whole number and col as whole number and alpha as whole number
+    If rad is below 1 or alpha is at most 0
+        Return
+    End if
+    Set rin to (rad minus 1) multiplied by (rad minus 1)
+    Set rout to (rad plus 1) multiplied by (rad plus 1)
+    Set span to rout minus rin
+    If span is below 1
+        Set span to 1
+    End if
+    Set dy to 0 minus rad minus 1
+    While dy is at most rad plus 1
+        Set dx to 0 minus rad minus 1
+        While dx is at most rad plus 1
+            Set d2 to dx multiplied by dx plus dy multiplied by dy
+            If d2 is at most rin
+                If alpha is at least 250
+                    Run gfx putpx with ctx, (cx plus dx), (cy plus dy), col
+                Otherwise
+                    Run gfx blendpx with ctx, (cx plus dx), (cy plus dy), col, alpha
+                End if
+            Otherwise if d2 is below rout
+                Set ea to result of gfx idiv with ((rout minus d2) multiplied by alpha, span)
+                If ea is greater than 4
+                    Run gfx blendpx with ctx, (cx plus dx), (cy plus dy), col, ea
+                End if
+            End if
+            Increase dx by 1
+        End while
+        Increase dy by 1
+    End while
+End definition
+
+# Fast scanline filled triangle (for crisp Safari compass needles, 3D shields & vector glyphs)
+Define gfx fill triangle with ctx as whole number and px0 as whole number and py0 as whole number and px1 as whole number and py1 as whole number and px2 as whole number and py2 as whole number and col as whole number and alpha as whole number
+    Set x0 to px0
+    Set y0 to py0
+    Set x1 to px1
+    Set y1 to py1
+    Set x2 to px2
+    Set y2 to py2
+    If y1 is below y0
+        Set t to x0
+        Set x0 to x1
+        Set x1 to t
+        Set t to y0
+        Set y0 to y1
+        Set y1 to t
+    End if
+    If y2 is below y0
+        Set t to x0
+        Set x0 to x2
+        Set x2 to t
+        Set t to y0
+        Set y0 to y2
+        Set y2 to t
+    End if
+    If y2 is below y1
+        Set t to x1
+        Set x1 to x2
+        Set x2 to t
+        Set t to y1
+        Set y1 to y2
+        Set y2 to t
+    End if
+    Set h02 to y2 minus y0
+    If h02 is below 1
+        Return
+    End if
+    Set h01 to y1 minus y0
+    Set h12 to y2 minus y1
+    Set py to y0
+    While py is at most y2
+        Set xa to x0 plus result of gfx idiv with ((x2 minus x0) multiplied by (py minus y0), h02)
+        If x2 is below x0
+            Set xa to x0 minus result of gfx idiv with ((x0 minus x2) multiplied by (py minus y0), h02)
+        End if
+        Set xb to x1
+        If py is below y1 and h01 is greater than 0
+            Set xb to x0 plus result of gfx idiv with ((x1 minus x0) multiplied by (py minus y0), h01)
+            If x1 is below x0
+                Set xb to x0 minus result of gfx idiv with ((x0 minus x1) multiplied by (py minus y0), h01)
+            End if
+        Otherwise if h12 is greater than 0
+            Set xb to x1 plus result of gfx idiv with ((x2 minus x1) multiplied by (py minus y1), h12)
+            If x2 is below x1
+                Set xb to x1 minus result of gfx idiv with ((x1 minus x2) multiplied by (py minus y1), h12)
+            End if
+        End if
+        If xb is below xa
+            Set t to xa
+            Set xa to xb
+            Set xb to t
+        End if
+        Run gfx hline alpha with ctx, xa, py, (xb minus xa plus 1), col, alpha
+        Increase py by 1
+    End while
+End definition
+
+# Crisp text with subtle 1px drop shadow (for transparent macOS menu bar & floating labels)
+Define gfx draw str shadow with ctx as whole number and x as whole number and y as whole number and msg as text and col as whole number
+    Run gfx draw str with ctx, x, (y plus 1), msg, 1315860
+    Run gfx draw str with ctx, x, y, msg, col
 End definition
 
 Define gfx fill circle with ctx as whole number and cx as whole number and cy as whole number and rad as whole number and col as whole number
@@ -651,21 +773,11 @@ Define gfx hline alpha with ctx as whole number and x as whole number and y as w
     End while
 End definition
 
-# Multi-layer feathered soft drop shadow under floating 3D cards, windows & dock
+# Multi-layer feathered soft rounded drop shadow under floating 3D cards, windows & dock
 Define gfx draw shadow rrect with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number
-    # Feathered 4-layer soft drop shadow around left, right, and bottom edges (zero redundant interior overdraw!)
-    Set layer to 4
-    While layer is at least 1
-        Set pad to layer multiplied by 3
-        Set yoff to layer multiplied by 3 plus 1
-        Set al to 46 minus layer multiplied by 9
-        # Bottom shadow band
-        Run gfx fill rect alpha with ctx, (x minus pad plus 4), (y plus rh), (rw plus pad multiplied by 2 minus 8), yoff, 0, al
-        # Left & right shadow margins
-        Run gfx fill rect alpha with ctx, (x minus pad), (y plus yoff), pad, (rh minus yoff), 0, al
-        Run gfx fill rect alpha with ctx, (x plus rw), (y plus yoff), pad, (rh minus yoff), 0, al
-        Decrease layer by 1
-    End while
+    Run gfx fill rrect alpha with ctx, (x minus 6), (y plus 8), (rw plus 12), (rh plus 6), 0, 12
+    Run gfx fill rrect alpha with ctx, (x minus 3), (y plus 5), (rw plus 6), (rh plus 3), 0, 18
+    Run gfx fill rrect alpha with ctx, (x minus 1), (y plus 2), (rw plus 2), (rh plus 1), 0, 24
 End definition
 
 # Subtle tighter drop shadow for 3D icons and buttons
@@ -687,7 +799,7 @@ Define gfx fill rrect vgrad alpha with ctx as whole number and x as whole number
         If (rh minus 1 minus cy) is below d
             Set d to rh minus 1 minus cy
         End if
-        Set inset to result of gfx corner inset with (d, rw, rh)
+        Set inset to result of gfx cornerinset with (d, rw, rh)
         Set rr to r0 plus result of bshr with ((r1 minus r0) multiplied by t, 8)
         If r1 is below r0
             Set rr to r0 minus result of bshr with ((r0 minus r1) multiplied by t, 8)
@@ -729,39 +841,48 @@ Define gfx fill rrect vgrad alpha with ctx as whole number and x as whole number
     End while
 End definition
 
-# 3D Glassmorphic Card: feathered shadow + translucent gradient body + specular top rim + glass border
+# 3D Glassmorphic Card: feathered rounded shadow + translucent gradient body + rounded specular glass rim
 Define gfx draw glass card with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and r0 as whole number and g0 as whole number and b0 as whole number and r1 as whole number and g1 as whole number and b1 as whole number and alpha as whole number
-    # iOS Liquid Glass material: legacy dark slate fills are remapped to luminous milky frosted glass
     Set galpha to alpha
     If r0 plus g0 plus b0 is below 230
-        Set r0 to 250
-        Set g0 to 252
+        Set r0 to 255
+        Set g0 to 255
         Set b0 to 255
-        Set r1 to 226
-        Set g1 to 236
-        Set b1 to 250
-        If galpha is greater than 172
-            Set galpha to 172
+        Set r1 to 240
+        Set g1 to 245
+        Set b1 to 252
+        If galpha is greater than 196
+            Set galpha to 196
         End if
-        If galpha is below 150
-            Set galpha to 150
+        If galpha is below 140
+            Set galpha to 140
         End if
     End if
     Run gfx draw shadow rrect with ctx, x, y, rw, rh
     Run gfx fill rrect vgrad alpha with ctx, x, y, rw, rh, r0, g0, b0, r1, g1, b1, galpha
-    # Crisp bright outer glass rim
-    Run gfx hline alpha with ctx, (x plus 4), y, (rw minus 8), 16777215, 170
-    Run gfx hline alpha with ctx, (x plus 4), (y plus rh minus 1), (rw minus 8), 16777215, 90
-    # Crisp 1px top specular highlight rim (gives 3D physical glass thickness)
-    Run gfx hline alpha with ctx, (x plus 5), (y plus 1), (rw minus 10), 16777215, 150
-    Run gfx hline alpha with ctx, (x plus 6), (y plus 2), (rw minus 12), 16777215, 60
-    # Subtle side glass edges
-    Set sy to 4
-    While sy is below rh minus 4
-        Run gfx blendpx with ctx, x, (y plus sy), 16777215, 120
-        Run gfx blendpx with ctx, (x plus rw minus 1), (y plus sy), 16777215, 120
-        Increase sy by 1
-    End while
+    # Smooth rounded specular glass rim (follows gfx cornerinset — zero square corner artifacts!)
+    Run gfx stroke rrect alpha with ctx, x, y, rw, rh, 16777215, 190
+    Set tins to result of gfx cornerinset with (1, rw, rh)
+    Run gfx hline alpha with ctx, (x plus tins plus 1), (y plus 1), (rw minus tins multiplied by 2 minus 2), 16777215, 150
+End definition
+
+# macOS 26 Tahoe Ultra-Clear Crystal Liquid Glass (see-through glass pill/capsule with razor-sharp specular rim)
+Define gfx draw crystal glass with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and alpha as whole number and do blur as whole number
+    If do blur is 1
+        Run gfx blur rect with ctx, x, y, rw, rh, 2
+    End if
+    Run gfx draw shadow rrect with ctx, x, y, rw, rh
+    Run gfx fill rrect vgrad alpha with ctx, x, y, rw, rh, 255, 255, 255, 232, 240, 252, alpha
+    # Razor-sharp bright white specular glass rim + subtle inner upper reflection
+    Run gfx stroke rrect alpha with ctx, x, y, rw, rh, 16777215, 215
+    Set tins to result of gfx cornerinset with (1, rw, rh)
+    If rw is greater than tins multiplied by 2 plus 4
+        Run gfx hline alpha with ctx, (x plus tins plus 2), (y plus 1), (rw minus tins multiplied by 2 minus 4), 16777215, 175
+    End if
+    Set tins2 to result of gfx cornerinset with (2, rw, rh)
+    If rw is greater than tins2 multiplied by 2 plus 6
+        Run gfx hline alpha with ctx, (x plus tins2 plus 3), (y plus 2), (rw minus tins2 multiplied by 2 minus 6), 16777215, 75
+    End if
 End definition
 
 # 3D Sculpted Button: drop shadow + vertical gradient + top gloss sheen + bright specular rim + centered text
@@ -773,9 +894,8 @@ Define gfx draw btn3d with ctx as whole number and x as whole number and y as wh
     If gh is greater than 2
         Run gfx fill rrect vgrad alpha with ctx, (x plus 2), (y plus 1), (rw minus 4), gh, 255, 255, 255, 255, 255, 255, 28
     End if
-    # Specular top rim & bottom bevel
-    Run gfx hline alpha with ctx, (x plus 4), (y plus 1), (rw minus 8), 16777215, 115
-    Run gfx hline alpha with ctx, (x plus 4), (y plus rh minus 1), (rw minus 8), 0, 90
+    # Rounded specular rim
+    Run gfx stroke rrect alpha with ctx, x, y, rw, rh, 16777215, 125
     Set tw to result of gfx measure str with (ctx, label, 0)
     Set tx to x plus result of bshr with (rw minus tw, 1)
     Set ty to y plus result of bshr with (rh minus 16, 1)
@@ -792,9 +912,12 @@ Define gfx draw squircle3d with ctx as whole number and x as whole number and y 
     If gh is greater than 4
         Run gfx fill rrect vgrad alpha with ctx, (x plus 3), (y plus 2), (sz minus 6), gh, 255, 255, 255, 255, 255, 255, 36
     End if
-    # Crisp 1px top specular rim & bottom shadow lip
-    Run gfx hline alpha with ctx, (x plus 4), (y plus 1), (sz minus 8), 16777215, 128
-    Run gfx hline alpha with ctx, (x plus 4), (y plus sz minus 1), (sz minus 8), 0, 110
+    # Crisp rounded specular glass rim (inset-aware, zero corner overhang)
+    Run gfx stroke rrect alpha with ctx, x, y, sz, sz, 16777215, 110
+    Set tins to result of gfx cornerinset with (1, sz, sz)
+    If sz is greater than tins multiplied by 2 plus 2
+        Run gfx hline alpha with ctx, (x plus tins plus 1), (y plus 1), (sz minus tins multiplied by 2 minus 2), 16777215, 150
+    End if
 End definition
 
 # ==============================================================================
@@ -831,15 +954,31 @@ Define gfx blur rect with ctx as whole number and x as whole number and y as who
     End if
     Set buf to result of mem read u64 with (ctx plus 0)
     Set pitch to result of mem read u64 with (ctx plus 32)
-    # Fast 2D cross+diagonal 5-tap frosted blur on 2x2 blocks (wide +/-4px radius, 10x faster!)
+    # Fast 2D cross+diagonal frosted blur on 2x2 blocks, clipped to rounded corners!
     Set cy to y0
     While cy plus 1 is below y1
+        Set bd to cy minus y
+        If (y plus rh minus 1 minus cy) is below bd
+            Set bd to y plus rh minus 1 minus cy
+        End if
+        If bd is below 0
+            Set bd to 0
+        End if
+        Set bins to result of gfx cornerinset with (bd, rw, rh)
+        Set rx0 to x plus bins
+        Set rx1 to x plus rw minus bins
+        If rx0 is below x0
+            Set rx0 to x0
+        End if
+        If rx1 is greater than x1
+            Set rx1 to x1
+        End if
         Set r up to buf plus (cy minus 4) multiplied by pitch
         Set r mid to buf plus cy multiplied by pitch
         Set r mid2 to buf plus (cy plus 1) multiplied by pitch
         Set r dn to buf plus (cy plus 4) multiplied by pitch
-        Set cx to x0
-        While cx plus 1 is below x1
+        Set cx to rx0
+        While cx plus 1 is below rx1
             Set off to cx multiplied by 4
             Set p0 to result of mem read u32 with (r up plus off)
             Set p1 to result of mem read u32 with (r dn plus off)
@@ -942,14 +1081,14 @@ End definition
 
 # Vector circle ring / arc (used by Circular Progress #69, Reload icon #81, Loading Spinner #49)
 Define gfx draw ring with ctx as whole number and cx as whole number and cy as whole number and rad as whole number and thick as whole number and pct as whole number and col as whole number and bg col as whole number
-    Set r out to rad multiplied by rad
-    Set r in to (rad minus thick) multiplied by (rad minus thick)
+    Set rout to rad multiplied by rad
+    Set rin to (rad minus thick) multiplied by (rad minus thick)
     Set dy to 0 minus rad
     While dy is at most rad
         Set dx to 0 minus rad
         While dx is at most rad
             Set d2 to dx multiplied by dx plus dy multiplied by dy
-            If d2 is at most r out and d2 is at least r in
+            If d2 is at most rout and d2 is at least rin
                 # Approximate clockwise angle bucket 0..99 starting from 12 o'clock
                 Set ang to 0
                 If dx is at least 0 and dy is below 0
@@ -983,8 +1122,8 @@ End definition
 
 # Element #52: Focus Glow & Active Ring
 Define gfx draw focus ring with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and accent col as whole number
-    Run gfx fill rrect alpha with ctx, (x minus 3), (y minus 3), (rw plus 6), (rh plus 6), accent col, 55
-    Run gfx stroke rrect with ctx, (x minus 1), (y minus 1), (rw plus 2), (rh plus 2), accent col
+    Run gfx stroke rrect alpha with ctx, (x minus 2), (y minus 2), (rw plus 4), (rh plus 4), accent col, 95
+    Run gfx stroke rrect alpha with ctx, (x minus 1), (y minus 1), (rw plus 2), (rh plus 2), accent col, 165
 End definition
 
 # Element #38: Glossy 3D Button with Interactive Hover / Pressed State (state: 0=normal, 1=hover, 2=pressed)

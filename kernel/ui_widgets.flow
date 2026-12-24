@@ -51,24 +51,23 @@ End definition
 
 # Element #56: Segmented Control Bar (3 segments)
 Define ui w segmented with ctx as whole number and x as whole number and y as whole number and rw as whole number and sel as whole number and l0 as text and l1 as text and l2 as text and acc id as whole number
-    Set white to result of gfx rgb with (28, 28, 30)
-    Set muted to result of gfx rgb with (72, 72, 80)
+    Set purew to result of gfx rgb with (255, 255, 255)
+    Set muted to result of gfx rgb with (62, 66, 74)
     Set acc to result of ui accent rgb with (acc id)
-    Run gfx fill rrect alpha with ctx, x, y, rw, 30, (result of gfx rgb with (229, 229, 234)), 210
-    Run gfx stroke rrect with ctx, x, y, rw, 30, (result of gfx rgb with (68, 92, 128))
+    Run gfx fill rrect alpha with ctx, x, y, rw, 30, (result of gfx rgb with (238, 240, 246)), 215
+    Run gfx stroke rrect alpha with ctx, x, y, rw, 30, (result of gfx rgb with (200, 206, 218)), 180
     Set sw to result of gfx idiv with (rw minus 8, 3)
     Set sx to x plus 4 plus sel multiplied by sw
-    Run gfx fill rrect alpha with ctx, sx, (y plus 3), sw, 24, acc, 225
-    Run gfx hline alpha with ctx, (sx plus 4), (y plus 4), (sw minus 8), white, 70
+    Run gfx fill rrect alpha with ctx, sx, (y plus 3), sw, 24, acc, 245
     Set c0 to muted
     Set c1 to muted
     Set c2 to muted
     If sel is 0
-        Set c0 to white
+        Set c0 to purew
     Otherwise if sel is 1
-        Set c1 to white
+        Set c1 to purew
     Otherwise
-        Set c2 to white
+        Set c2 to purew
     End if
     Run gfx draw str with ctx, (x plus 14), (y plus 7), l0, c0
     Run gfx draw str with ctx, (x plus 14 plus sw), (y plus 7), l1, c1
@@ -83,15 +82,16 @@ Define ui w slider with ctx as whole number and x as whole number and y as whole
     If fillw is below 6
         Set fillw to 6
     End if
-    # Thick rounded iOS Control Center pill slider
-    Run gfx fill rrect alpha with ctx, x, (y plus 3), rw, 16, (result of gfx rgb with (214, 214, 220)), 230
-    Run gfx fill rrect alpha with ctx, x, (y plus 3), (fillw plus 8), 16, (result of gfx rgb with (255, 255, 255)), 245
+    # macOS 26 Tahoe crystal-glass capsule slider with bright white fill & circular thumb
+    Run gfx fill rrect alpha with ctx, x, (y plus 4), rw, 14, (result of gfx rgb with (255, 255, 255)), 68
+    Run gfx stroke rrect alpha with ctx, x, (y plus 4), rw, 14, (result of gfx rgb with (255, 255, 255)), 155
+    Run gfx fill rrect alpha with ctx, x, (y plus 4), (fillw plus 4), 14, (result of gfx rgb with (255, 255, 255)), 248
     Set kx to x plus fillw
-    Run gfx fill rect alpha with ctx, (kx minus 2), (y plus 6), 3, 10, (result of gfx rgb with (142, 142, 147)), 200
-    # Floating numeric value pill to right
-    Run gfx fill rrect alpha with ctx, (x plus rw plus 10), (y plus 1), 40, 20, (result of gfx rgb with (255, 255, 255)), 220
-    Set nx to result of gfx draw dec with (ctx, x plus rw plus 16, y plus 3, pct, white)
-    Run gfx draw str with ctx, nx, (y plus 3), "%", (result of gfx rgb with (72, 72, 80))
+    Run gfx fill circle aa with ctx, kx, (y plus 11), 8, (result of gfx rgb with (255, 255, 255)), 255
+    Run gfx draw ring with ctx, kx, (y plus 11), 8, 1, 100, (result of gfx rgb with (195, 204, 218)), 0
+    # Clean percentage readout to right
+    Set nx to result of gfx draw dec with (ctx, x plus rw plus 12, y plus 3, pct, (result of gfx rgb with (255, 255, 255)))
+    Run gfx draw str shadow with ctx, nx, (y plus 3), "%", (result of gfx rgb with (235, 242, 255))
 End definition
 
 # Element #58: Glass Text Input Field (placeholder, focus glow, blinking caret)

@@ -82,23 +82,23 @@ End definition
 # slot: 0=cardR, 1=cardG, 2=cardB, 3=textRGB, 4=mutedRGB, 5=barRGB, 6=borderRGB, 7=cardAlpha
 Define ui theme val with mode as whole number and slot as whole number returning whole number
     If mode is 1
-        # Light Glass Theme
+        # macOS 26 Tahoe Light Pure-White App Canvas Theme
         If slot is 0
-            Return 238
+            Return 255
         Otherwise if slot is 1
-            Return 244
+            Return 255
         Otherwise if slot is 2
-            Return 252
+            Return 255
         Otherwise if slot is 3
-            Return result of gfx rgb with (15, 23, 42)
+            Return result of gfx rgb with (28, 28, 30)
         Otherwise if slot is 4
-            Return result of gfx rgb with (71, 85, 105)
+            Return result of gfx rgb with (108, 108, 116)
         Otherwise if slot is 5
-            Return result of gfx rgb with (232, 239, 248)
+            Return result of gfx rgb with (255, 255, 255)
         Otherwise if slot is 6
-            Return result of gfx rgb with (196, 210, 228)
+            Return result of gfx rgb with (218, 222, 230)
         End if
-        Return 226
+        Return 246
     Otherwise if mode is 2
         # Midnight OLED Theme
         If slot is 0
@@ -458,7 +458,276 @@ Define ui wall bloom with idx as whole number and slot as whole number returning
     End if
 End definition
 
+# macOS 26 Tahoe Golden-Hour Coastal Sunset Wallpaper (pure Flow procedural scenic renderer)
+Define ui render tahoe sunset with wall buf as whole number
+    Set y to 0
+    While y is below 768
+        Set row0 to wall buf plus y multiplied by 4096
+        Set row1 to wall buf plus (y plus 1) multiplied by 4096
+        # Base sky / ocean vertical gradient
+        Set br to 64
+        Set bg to 114
+        Set bb to 188
+        If y is below 200
+            Set br to 62 plus result of gfx idiv with (50 multiplied by y, 200)
+            Set bg to 112 plus result of gfx idiv with (44 multiplied by y, 200)
+            Set bb to 188 plus result of gfx idiv with (18 multiplied by y, 200)
+        Otherwise if y is below 340
+            Set dy to y minus 200
+            Set br to 112 plus result of gfx idiv with (106 multiplied by dy, 140)
+            Set bg to 156 plus result of gfx idiv with (26 multiplied by dy, 140)
+            Set bb to 206 minus result of gfx idiv with (48 multiplied by dy, 140)
+        Otherwise if y is below 416
+            Set dy to y minus 340
+            Set br to 218 plus result of gfx idiv with (30 multiplied by dy, 76)
+            Set bg to 182 plus result of gfx idiv with (14 multiplied by dy, 76)
+            Set bb to 158 minus result of gfx idiv with (34 multiplied by dy, 76)
+        Otherwise
+            # Calm sunset ocean water (y = 416..768)
+            Set dy to y minus 416
+            If dy is below 140
+                Set br to 192 minus result of gfx idiv with (86 multiplied by dy, 140)
+                Set bg to 156 minus result of gfx idiv with (42 multiplied by dy, 140)
+                Set bb to 130 plus result of gfx idiv with (2 multiplied by dy, 140)
+            Otherwise
+                Set dy2 to dy minus 140
+                Set br to 106 minus result of gfx idiv with (34 multiplied by dy2, 212)
+                Set bg to 114 minus result of gfx idiv with (32 multiplied by dy2, 212)
+                Set bb to 132 minus result of gfx idiv with (30 multiplied by dy2, 212)
+            End if
+        End if
+
+        Set x to 0
+        While x is below 1024
+            Set rr to br
+            Set gg to bg
+            Set bb2 to bb
+
+            # Warm golden sun glow centered near left-center horizon (240, 396)
+            Set sx to x minus 240
+            Set sy to y minus 396
+            Set sd to result of ui isqrt with (sx multiplied by sx plus sy multiplied by sy)
+            If sd is below 360
+                Set wq to result of gfx idiv with ((360 minus sd) multiplied by 256, 360)
+                Set wq to result of bshr with (wq multiplied by wq, 8)
+                Set wq to result of bshr with (wq multiplied by 115, 8)
+                If y is at least 416
+                    Set wq to result of bshr with (wq multiplied by 170, 8)
+                End if
+                If 255 is at least rr
+                    Increase rr by result of bshr with ((255 minus rr) multiplied by wq, 8)
+                End if
+                If 216 is at least gg
+                    Increase gg by result of bshr with ((216 minus gg) multiplied by wq, 8)
+                End if
+                If 142 is at least bb2
+                    Increase bb2 by result of bshr with ((142 minus bb2) multiplied by wq, 8)
+                Otherwise
+                    Decrease bb2 by result of bshr with ((bb2 minus 142) multiplied by wq, 8)
+                End if
+            End if
+
+            # Seamless rolling coastal mountain ridge silhouette (y < 416)
+            If y is below 416 and y is at least 326
+                Set hy to 416
+                Set dx1 to x minus 145
+                Set p1 to 50 minus result of gfx idiv with (dx1 multiplied by dx1, 680)
+                If p1 is greater than 0 and (416 minus p1) is below hy
+                    Set hy to 416 minus p1
+                End if
+                Set dx2 to x minus 460
+                Set p2 to 66 minus result of gfx idiv with (dx2 multiplied by dx2, 1050)
+                If p2 is greater than 0 and (416 minus p2) is below hy
+                    Set hy to 416 minus p2
+                End if
+                Set dx3 to x minus 975
+                Set p3 to 54 minus result of gfx idiv with (dx3 multiplied by dx3, 580)
+                If p3 is greater than 0 and (416 minus p3) is below hy
+                    Set hy to 416 minus p3
+                End if
+                If y is at least hy
+                    Set depth to y minus hy
+                    Set hr to 124 minus result of bshr with (depth, 1)
+                    Set hg to 96 minus result of bshr with (depth, 1)
+                    Set hb to 84 minus result of bshr with (depth, 1)
+                    If hr is below 74
+                        Set hr to 74
+                    End if
+                    If hg is below 60
+                        Set hg to 60
+                    End if
+                    If hb is below 56
+                        Set hb to 56
+                    End if
+                    Set rr to hr
+                    Set gg to hg
+                    Set bb2 to hb
+                End if
+            End if
+
+            # Silky horizontal ocean ripples & golden sunset water reflection (y >= 416)
+            If y is at least 416
+                Set wy to y minus 416
+                Set hband to result of bmod with (wy plus result of bshr with (x, 5), 14)
+                Set glx to x minus 260
+                If glx is below 0
+                    Set glx to 0 minus glx
+                End if
+                # Warm horizontal sun-path shimmer on calm water
+                If hband is below 4
+                    Set sh to 22 minus result of gfx idiv with (wy multiplied by 14, 352)
+                    If glx is below 240
+                        Increase sh by result of gfx idiv with ((240 minus glx) multiplied by 20, 240)
+                    End if
+                    If sh is greater than 3
+                        Increase rr by sh
+                        Increase gg by result of bshr with (sh multiplied by 205, 8)
+                        Increase bb2 by result of bshr with (sh multiplied by 140, 8)
+                    End if
+                Otherwise if hband is greater than 10
+                    Decrease rr by 7
+                    Decrease gg by 6
+                    Decrease bb2 by 4
+                End if
+
+                # Subtle foreground coastal rocks (bottom-left & bottom-center-right)
+                Set rock to 0
+                If x is below 190 and y is greater than 616
+                    Set rx1 to x minus 72
+                    Set ry1 to 644 plus result of gfx idiv with (rx1 multiplied by rx1, 140)
+                    If y is at least ry1
+                        Set rock to 1
+                    End if
+                End if
+                If x is greater than 500 and x is below 680 and y is greater than 596
+                    Set rx2 to x minus 590
+                    Set ry2 to 618 plus result of gfx idiv with (rx2 multiplied by rx2, 85)
+                    If y is at least ry2
+                        Set rock to 1
+                    End if
+                End if
+                If x is greater than 830 and y is greater than 648
+                    Set rx3 to x minus 940
+                    Set ry3 to 666 plus result of gfx idiv with (rx3 multiplied by rx3, 190)
+                    If y is at least ry3
+                        Set rock to 1
+                    End if
+                End if
+                If rock is 1
+                    Set rr to 44
+                    Set gg to 38
+                    Set bb2 to 38
+                    If y is below 632
+                        Set rr to 86
+                        Set gg to 66
+                        Set bb2 to 54
+                    End if
+                End if
+            End if
+
+            # Iconic Golden Gate Bridge silhouette on the right (x = 700..1024, y = 148..416)
+            If x is at least 700 and y is at least 148 and y is below 416
+                Set isbr to 0
+                # Left main tower (x = 786..804, y = 148..416)
+                If (x is at least 786 and x is at most 791) or (x is at least 799 and x is at most 804)
+                    Set isbr to 1
+                End if
+                # Left tower crossbars
+                If x is at least 786 and x is at most 804
+                    If (y is at least 160 and y is at most 166) or (y is at least 214 and y is at most 220) or (y is at least 272 and y is at most 278) or (y is at least 330 and y is at most 336)
+                        Set isbr to 1
+                    End if
+                End if
+                # Right main tower (x = 934..952, y = 190..416)
+                If y is at least 190
+                    If (x is at least 934 and x is at most 939) or (x is at least 947 and x is at most 952)
+                        Set isbr to 1
+                    End if
+                    If x is at least 934 and x is at most 952
+                        If (y is at least 200 and y is at most 206) or (y is at least 250 and y is at most 256) or (y is at least 306 and y is at most 312)
+                            Set isbr to 1
+                        End if
+                    End if
+                End if
+                # Bridge roadway deck (y = 378..386)
+                If y is at least 378 and y is at most 386
+                    Set isbr to 1
+                End if
+                # Parabolic main suspension cables
+                If x is at least 700 and x is below 790
+                    Set cx1 to 790 minus x
+                    Set cy1 to 156 plus result of gfx idiv with (cx1 multiplied by cx1, 36)
+                    If y is at least cy1 minus 2 and y is at most cy1 plus 2
+                        Set isbr to 1
+                    End if
+                    If y is greater than cy1 and y is below 378 and result of bmod with (x, 16) is 0
+                        Set isbr to 1
+                    End if
+                Otherwise if x is at least 804 and x is below 936
+                    Set cx2 to x minus 872
+                    Set cy2 to 362 minus result of gfx idiv with (cx2 multiplied by cx2, 24)
+                    If y is at least cy2 minus 2 and y is at most cy2 plus 2
+                        Set isbr to 1
+                    End if
+                    If y is greater than cy2 and y is below 378 and result of bmod with (x, 14) is 0
+                        Set isbr to 1
+                    End if
+                Otherwise if x is at least 952
+                    Set cx3 to x minus 952
+                    Set cy3 to 198 plus result of gfx idiv with (cx3 multiplied by cx3, 28)
+                    If y is at least cy3 minus 2 and y is at most cy3 plus 2
+                        Set isbr to 1
+                    End if
+                    If y is greater than cy3 and y is below 378 and result of bmod with (x, 16) is 0
+                        Set isbr to 1
+                    End if
+                End if
+                If isbr is 1
+                    Set rr to 176
+                    Set gg to 76
+                    Set bb2 to 42
+                    If x is at most 791 or x is at most 939
+                        Set rr to 204
+                        Set gg to 98
+                        Set bb2 to 54
+                    End if
+                End if
+            End if
+
+            If rr is greater than 255
+                Set rr to 255
+            End if
+            If gg is greater than 255
+                Set gg to 255
+            End if
+            If bb2 is greater than 255
+                Set bb2 to 255
+            End if
+            If rr is below 0
+                Set rr to 0
+            End if
+            If gg is below 0
+                Set gg to 0
+            End if
+            If bb2 is below 0
+                Set bb2 to 0
+            End if
+            Set col to result of gfx rgb with (rr, gg, bb2)
+            Set col64 to result of bor with (col, result of bshl with (col, 32))
+            Set off to x multiplied by 4
+            Run mem write u64 with (row0 plus off), col64
+            Run mem write u64 with (row1 plus off), col64
+            Increase x by 2
+        End while
+        Increase y by 2
+    End while
+End definition
+
 Define ui render wallpaper kind with wall buf as whole number and kind as whole number
+    If kind is 0
+        Run ui render tahoe sunset with wall buf
+        Return
+    End if
     Set tr to result of ui wall pal with (kind, 0, 0)
     Set tg to result of ui wall pal with (kind, 0, 1)
     Set tb to result of ui wall pal with (kind, 0, 2)
@@ -610,9 +879,8 @@ Define ui draw live wallpaper with ctx as whole number and uist as whole number
         If ph is greater than 8
             Set ph to 16 minus ph
         End if
-        Set acc to result of ui accent rgb with (result of mem read u64 with (uist plus 8))
-        Run gfx fill circle alpha with ctx, (770 plus ph multiplied by 3), (186 plus ph multiplied by 2), 118, acc, (12 plus ph)
-        Run gfx fill circle alpha with ctx, (240 minus ph multiplied by 2), (610 minus ph), 96, acc, (10 plus ph)
+        Set glow to result of gfx rgb with (255, 224, 168)
+        Run gfx fill circle alpha with ctx, (240 plus ph multiplied by 2), (392 minus ph), 120, glow, (6 plus ph)
     End if
 End definition
 
@@ -642,7 +910,7 @@ End definition
 
 Define ui state init with uist as whole number and wall buf as whole number
     Run pqc memzero with uist, 16384
-    Run mem write u64 with (uist plus 0), 0
+    Run mem write u64 with (uist plus 0), 1
     Run mem write u64 with (uist plus 8), 0
     Run mem write u64 with (uist plus 16), 0
     Run mem write u64 with (uist plus 24), 100
@@ -668,15 +936,15 @@ Define ui state init with uist as whole number and wall buf as whole number
     Run mem write u64 with (uist plus 496), 1
     Run mem write u64 with (uist plus 584), wall buf
 
-    # Desktop Icon Grid Positions (6 icons, draggable via #23)
+    # Desktop Icon Grid Positions (6 icons cleanly along right edge, macOS-style, zero overlap w/ top-left widgets!)
     Set i to 0
     While i is below 6
         Set ip to uist plus 2048 plus i multiplied by 64
-        Set colx to 34
-        Set rowy to 54 plus i multiplied by 96
+        Set colx to 934
+        Set rowy to 48 plus i multiplied by 96
         If i is at least 5
-            Set colx to 144
-            Set rowy to 54
+            Set colx to 842
+            Set rowy to 48
         End if
         Run mem write u64 with (ip plus 0), colx
         Run mem write u64 with (ip plus 8), rowy

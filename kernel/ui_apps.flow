@@ -29,11 +29,13 @@ Define ui render files app with ctx as whole number and ks as whole number and w
     Set si to 0
     While si is below 5
         Set iy to sby plus 36 plus si multiplied by 32
+        Set rowc to white
         If si is sb sel
-            Run gfx fill rrect alpha with ctx, (sbx plus 6), iy, (sbw minus 12), 26, acc, 175
+            Run gfx fill rrect alpha with ctx, (sbx plus 6), iy, (sbw minus 12), 26, acc, 235
+            Set rowc to result of gfx rgb with (255, 255, 255)
         End if
         If si is 0
-            Run gfx draw str with ctx, (sbx plus 16), (iy plus 5), "Desktop", white
+            Run gfx draw str with ctx, (sbx plus 16), (iy plus 5), "Desktop", rowc
         Otherwise if si is 1
             Run gfx draw str with ctx, (sbx plus 16), (iy plus 5), "Documents", white
         Otherwise if si is 2
@@ -66,8 +68,13 @@ Define ui render files app with ctx as whole number and ks as whole number and w
         Run gfx fill rrect alpha with ctx, tx, cy, 48, 26, (result of gfx rgb with (229, 229, 234)), 200
         Run gfx fill rrect alpha with ctx, (tx plus 52), cy, 48, 26, acc, 220
     End if
-    Run gfx draw str with ctx, (tx plus 10), (cy plus 5), "Grid", white
-    Run gfx draw str with ctx, (tx plus 62), (cy plus 5), "List", white
+    If vmode is 0
+        Run gfx draw str with ctx, (tx plus 10), (cy plus 5), "Grid", (result of gfx rgb with (255, 255, 255))
+        Run gfx draw str with ctx, (tx plus 62), (cy plus 5), "List", white
+    Otherwise
+        Run gfx draw str with ctx, (tx plus 10), (cy plus 5), "Grid", white
+        Run gfx draw str with ctx, (tx plus 62), (cy plus 5), "List", (result of gfx rgb with (255, 255, 255))
+    End if
 
     # File items area (#88 Grid or List)
     Set fy to cy plus 38
@@ -166,11 +173,13 @@ Define ui render settings app with ctx as whole number and ks as whole number an
     Set ti to 0
     While ti is below 3
         Set ty to sby plus 82 plus ti multiplied by 38
+        Set trowc to white
         If ti is stab
-            Run gfx fill rrect alpha with ctx, (sbx plus 8), ty, 180, 30, acc, 185
+            Run gfx fill rrect alpha with ctx, (sbx plus 8), ty, 180, 30, acc, 235
+            Set trowc to result of gfx rgb with (255, 255, 255)
         End if
         If ti is 0
-            Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Appearance & Wall", white
+            Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Appearance & Wall", trowc
         Otherwise if ti is 1
             Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Display & Access", white
         Otherwise
@@ -187,7 +196,15 @@ Define ui render settings app with ctx as whole number and ks as whole number an
         # #90 Appearance & Wallpaper Panel
         Run gfx draw heading with ctx, px, py, "Appearance & Wallpaper", txt
         Run gfx draw str with ctx, px, (py plus 38), "System Theme (Light / Dark / Midnight)", muted
-        Run ui w segmented with ctx, px, (py plus 60), 340, tmode, "Dark", "Light", "Midnight", acc id
+        Set sseg to 0
+        If tmode is 1
+            Set sseg to 0
+        Otherwise if tmode is 0
+            Set sseg to 1
+        Otherwise
+            Set sseg to 2
+        End if
+        Run ui w segmented with ctx, px, (py plus 60), 340, sseg, "Light", "Dark", "Midnight", acc id
 
         Run gfx draw str with ctx, px, (py plus 108), "System Accent Color (6 Palettes)", muted
         Set ai to 0
@@ -218,7 +235,7 @@ Define ui render settings app with ctx as whole number and ks as whole number an
             Run gfx fill rrect with ctx, wx0, (py plus 210), 130, 76, wcol
             Run gfx hline alpha with ctx, (wx0 plus 6), (py plus 212), 118, white, 95
             If wi is 0
-                Run gfx draw str with ctx, (wx0 plus 12), (py plus 262), "Aurora", (result of gfx rgb with (255, 255, 255))
+                Run gfx draw str with ctx, (wx0 plus 12), (py plus 262), "Tahoe", (result of gfx rgb with (255, 255, 255))
             Otherwise if wi is 1
                 Run gfx draw str with ctx, (wx0 plus 12), (py plus 262), "Deep Dusk", (result of gfx rgb with (255, 255, 255))
             Otherwise if wi is 2

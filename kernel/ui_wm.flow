@@ -207,15 +207,25 @@ Define ui wm draw frame with ctx as whole number and uist as whole number and wx
     Set muted to result of ui theme val with (tmode, 4)
     Set cal to result of ui theme val with (tmode, 7)
 
-    If active is 1
-        Run gfx draw focus ring with ctx, wx, wy, ww, wh, acc
-    Otherwise
+    If active is 0
         # Element #76: Inactive window subtle dimming
-        Set cal to cal minus 22
+        Set cal to cal minus 14
     End if
-    Run gfx draw frosted card with ctx, wx, wy, ww, wh, (cr plus 8), (cg plus 10), (cb plus 14), cr, cg, cb, cal, do blur
-    # Title bar header
-    Run gfx fill rrect vgrad alpha with ctx, (wx plus 1), (wy plus 1), (ww minus 2), 36, (cr plus 18), (cg plus 24), (cb plus 36), (cr plus 6), (cg plus 10), (cb plus 18), 232
+    Set tr0 to cr
+    Set tg0 to cg
+    Set tb0 to cb
+    If tr0 is below 247
+        Increase tr0 by 8
+    End if
+    If tg0 is below 245
+        Increase tg0 by 10
+    End if
+    If tb0 is below 241
+        Increase tb0 by 14
+    End if
+    Run gfx draw frosted card with ctx, wx, wy, ww, wh, tr0, tg0, tb0, cr, cg, cb, cal, do blur
+    # Crisp light macOS Tahoe Title bar header
+    Run gfx fill rrect vgrad alpha with ctx, (wx plus 1), (wy plus 1), (ww minus 2), 36, 255, 255, 255, 246, 247, 250, 244
     Run gfx hline alpha with ctx, (wx plus 2), (wy plus 37), (ww minus 4), (result of ui theme val with (tmode, 6)), 180
     Run ui wm draw traffic lights with ctx, wx, wy, active, active
     Set tcol to txt
