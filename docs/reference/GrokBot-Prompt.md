@@ -1,0 +1,6 @@
+# Implementation directive
+Read README.md, Flow-BIOS.md, Flow-Kernel.md and the concept PNGs. Audit the existing Flow repository first. Preserve working code and self-hosting progress. Create a capability matrix and dependency-ordered roadmap, then implement the smallest real graphical UEFI application and bootable graphical kernel. Use Flow wherever feasible; document and minimize bootstrap dependencies. Do not fake unsupported features or report unverified builds as complete. Maintain regression tests, meaningful commits and project status documentation. Prioritize QEMU/OVMF and safe read-only USB operation. Treat reference images as visual direction, not functional screenshots. Build both projects with reusable graphics and UI components, keeping firmware, loader, kernel and user-space responsibilities separate.
+
+
+## FlowOS integration
+Read FlowOS.md as well. Develop FlowOS in dependency order on top of Flow Kernel. Prioritize a real graphical user-space desktop and native application execution. Keep Flow BIOS Portable optional and non-destructive. Use existing concept images as design references. Verify each milestone in QEMU before expanding to physical hardware. Maintain a unified roadmap for BIOS, kernel and OS, and record all blockers and actual test results.
