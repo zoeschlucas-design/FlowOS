@@ -69,11 +69,16 @@ Define bios render ui with ctx as whole number and ram mb as whole number and ks
 
     If sig ok is 1
         # Element #1: Consumer Boot Splash (glowing FlowOS emblem + volumetric progress bar)
-        Run gfx fill vgrad with ctx, 0, 0, w, h, 7, 11, 24, 15, 24, 48
-        # Soft volumetric radial aura behind emblem
-        Run gfx fill circle alpha with ctx, 512, 316, 148, (result of gfx rgb with (30, 96, 210)), 28
-        Run gfx fill circle alpha with ctx, 512, 316, 98, (result of gfx rgb with (56, 160, 248)), 42
-        Run gfx fill circle alpha with ctx, 512, 316, 62, (result of gfx rgb with (120, 210, 255)), 55
+        # Luminous iOS Liquid Glass gradient backdrop (sky blue -> periwinkle -> soft rose glow)
+        Run gfx fill vgrad with ctx, 0, 0, w, h, 36, 96, 206, 64, 104, 214
+        Run gfx fill circle alpha with ctx, 150, 640, 300, (result of gfx rgb with (56, 200, 245)), 40
+        Run gfx fill circle alpha with ctx, 880, 150, 320, (result of gfx rgb with (120, 170, 255)), 46
+        Run gfx fill circle alpha with ctx, 760, 720, 280, (result of gfx rgb with (244, 130, 190)), 44
+        Run gfx fill circle alpha with ctx, 300, 80, 240, (result of gfx rgb with (140, 130, 250)), 40
+        # Soft luminous radial glow behind emblem
+        Run gfx fill circle alpha with ctx, 512, 316, 170, (result of gfx rgb with (190, 225, 255)), 46
+        Run gfx fill circle alpha with ctx, 512, 316, 120, (result of gfx rgb with (225, 240, 255)), 60
+        Run gfx fill circle alpha with ctx, 512, 316, 76, (result of gfx rgb with (255, 255, 255)), 70
 
         # Glowing 3D FlowOS Emblem Squircle
         Run gfx draw shadow rrect with ctx, 464, 268, 96, 96
@@ -86,17 +91,17 @@ Define bios render ui with ctx as whole number and ram mb as whole number and ks
 
         # Clean consumer wordmark
         Run gfx draw heading with ctx, 462, 386, "FlowOS", white
-        Run gfx draw str with ctx, 412, 424, "Starting your secure workspace...", muted
+        Run gfx draw str with ctx, 412, 424, "Starting your secure workspace...", (result of gfx rgb with (236, 244, 255))
 
         # Sleek volumetric progress bar (78% verified & handing off to kernel)
         Run gfx draw shadow small with ctx, 352, 464, 320, 12
-        Run gfx fill rrect alpha with ctx, 352, 464, 320, 12, (result of gfx rgb with (30, 44, 72)), 220
-        Run gfx fill rrect vgrad alpha with ctx, 352, 464, 256, 12, 72, 186, 255, 36, 118, 242, 255
+        Run gfx fill rrect alpha with ctx, 352, 464, 320, 12, (result of gfx rgb with (255, 255, 255)), 110
+        Run gfx fill rrect vgrad alpha with ctx, 352, 464, 256, 12, 120, 205, 255, 0, 122, 255, 255
         Run gfx hline alpha with ctx, 356, 465, 248, white, 115
 
         # Minimal bottom security badge (clean, consumer-friendly)
         Run gfx fill circle with ctx, 356, 718, 4, green
-        Run gfx draw str with ctx, 368, 711, "PQC Verified  |  100% Pure Flow  |  Zoesch Technologies", muted
+        Run gfx draw str with ctx, 368, 711, "PQC Verified  |  100% Pure Flow  |  Zoesch Technologies", (result of gfx rgb with (240, 246, 255))
         Run com1 putln with "[FLOW-BIOS] BOOT_SPLASH_RENDERED"
         Run gfx present with ctx
         Return

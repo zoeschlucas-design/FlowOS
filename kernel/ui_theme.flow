@@ -20,62 +20,62 @@ End definition
 # Element #43: System-Wide Accent Color Palette (0=Flow Blue, 1=Violet, 2=Emerald, 3=Amber, 4=Rose, 5=Cyan)
 Define ui accent rgb with acc id as whole number returning whole number
     If acc id is 1
-        Return result of gfx rgb with (139, 92, 246)
+        Return result of gfx rgb with (94, 92, 230)
     Otherwise if acc id is 2
-        Return result of gfx rgb with (16, 185, 129)
+        Return result of gfx rgb with (52, 199, 89)
     Otherwise if acc id is 3
-        Return result of gfx rgb with (245, 158, 11)
+        Return result of gfx rgb with (255, 159, 10)
     Otherwise if acc id is 4
-        Return result of gfx rgb with (244, 63, 94)
+        Return result of gfx rgb with (255, 55, 95)
     Otherwise if acc id is 5
-        Return result of gfx rgb with (6, 182, 212)
+        Return result of gfx rgb with (50, 173, 230)
     End if
-    Return result of gfx rgb with (36, 132, 240)
+    Return result of gfx rgb with (0, 122, 255)
 End definition
 
 Define ui accent r with acc id as whole number returning whole number
     If acc id is 1
-        Return 139
+        Return 95
     Otherwise if acc id is 2
-        Return 16
+        Return 52
     Otherwise if acc id is 3
-        Return 245
+        Return 255
     Otherwise if acc id is 4
-        Return 244
+        Return 255
     Otherwise if acc id is 5
-        Return 6
+        Return 50
     End if
-    Return 36
+    Return 0
 End definition
 
 Define ui accent g with acc id as whole number returning whole number
     If acc id is 1
         Return 92
     Otherwise if acc id is 2
-        Return 185
+        Return 199
     Otherwise if acc id is 3
-        Return 158
+        Return 159
     Otherwise if acc id is 4
-        Return 63
+        Return 55
     Otherwise if acc id is 5
-        Return 182
+        Return 173
     End if
-    Return 132
+    Return 122
 End definition
 
 Define ui accent b with acc id as whole number returning whole number
     If acc id is 1
-        Return 246
+        Return 230
     Otherwise if acc id is 2
-        Return 129
+        Return 89
     Otherwise if acc id is 3
-        Return 11
+        Return 10
     Otherwise if acc id is 4
         Return 94
     Otherwise if acc id is 5
-        Return 212
+        Return 230
     End if
-    Return 240
+    Return 255
 End definition
 
 # Element #42: Light, Dark & Midnight Themes (0=Dark, 1=Light, 2=Midnight)
@@ -118,149 +118,455 @@ Define ui theme val with mode as whole number and slot as whole number returning
         End if
         Return 236
     End if
-    # Default: Dark Frosted Glass Theme (0)
+    # Default: iOS Liquid Glass Theme (0) — luminous milky frosted glass with charcoal text
     If slot is 0
-        Return 22
+        Return 236
     Otherwise if slot is 1
-        Return 31
+        Return 242
     Otherwise if slot is 2
-        Return 50
+        Return 252
     Otherwise if slot is 3
-        Return result of gfx rgb with (241, 245, 249)
+        Return result of gfx rgb with (28, 28, 30)
     Otherwise if slot is 4
-        Return result of gfx rgb with (154, 172, 196)
+        Return result of gfx rgb with (72, 72, 80)
     Otherwise if slot is 5
-        Return result of gfx rgb with (14, 21, 36)
+        Return result of gfx rgb with (240, 245, 253)
     Otherwise if slot is 6
-        Return result of gfx rgb with (68, 92, 128)
+        Return result of gfx rgb with (255, 255, 255)
     End if
-    Return 218
+    Return 176
 End definition
 
-# Element #41: Multi-Wallpaper Gallery (4 procedural 1024x768 wallpapers cached in wall_buf)
-# kind: 0=Volumetric Aurora, 1=Deep Dusk, 2=Emerald Mist, 3=Obsidian Silk
+# Element #41: Multi-Wallpaper Gallery (4 procedural 1024x768 iOS Liquid Glass wallpapers cached in wall_buf)
+# kind: 0=Luminous iOS Aurora, 1=Deep Dusk (rose/plum/peach), 2=Emerald Mist (aqua/jade), 3=Obsidian Silk (periwinkle sheen)
+# Integer-only soft radial color blooms (quadratic falloff) blended over a flowing base gradient + silky wave ribbons.
+Define ui isqrt with v as whole number returning whole number
+    If v is at most 0
+        Return 0
+    End if
+    Set res to 0
+    Set bit to 1073741824
+    While bit is greater than v
+        Set bit to result of bshr with (bit, 2)
+    End while
+    Set num to v
+    While bit is not 0
+        If num is at least res plus bit
+            Set num to num minus (res plus bit)
+            Set res to result of bshr with (res, 1) plus bit
+        Otherwise
+            Set res to result of bshr with (res, 1)
+        End if
+        Set bit to result of bshr with (bit, 2)
+    End while
+    Return res
+End definition
+
+# Palette lookup: returns one channel (ch 0=R,1=G,2=B) for wallpaper kind & slot
+# slot 0 = base top, slot 1 = base bottom, slots 2..9 = bloom colors, slots 10..11 = silk ribbon colors
+Define ui wall pal with kind as whole number and slot as whole number and ch as whole number returning whole number
+    Set r to 0
+    Set g to 0
+    Set b to 0
+    If kind is 1
+        # dusk
+        If slot is 0
+            Set r to 72
+            Set g to 42
+            Set b to 128
+        Otherwise if slot is 1
+            Set r to 118
+            Set g to 52
+            Set b to 124
+        Otherwise if slot is 2
+            Set r to 150
+            Set g to 90
+            Set b to 236
+        Otherwise if slot is 3
+            Set r to 236
+            Set g to 90
+            Set b to 170
+        Otherwise if slot is 4
+            Set r to 255
+            Set g to 118
+            Set b to 140
+        Otherwise if slot is 5
+            Set r to 255
+            Set g to 158
+            Set b to 92
+        Otherwise if slot is 6
+            Set r to 255
+            Set g to 196
+            Set b to 124
+        Otherwise if slot is 7
+            Set r to 196
+            Set g to 82
+            Set b to 206
+        Otherwise if slot is 8
+            Set r to 255
+            Set g to 140
+            Set b to 170
+        Otherwise if slot is 9
+            Set r to 120
+            Set g to 110
+            Set b to 240
+        Otherwise if slot is 10
+            Set r to 255
+            Set g to 196
+            Set b to 214
+        Otherwise
+            Set r to 255
+            Set g to 214
+            Set b to 170
+        End if
+    Otherwise if kind is 2
+        # emerald
+        If slot is 0
+            Set r to 16
+            Set g to 92
+            Set b to 126
+        Otherwise if slot is 1
+            Set r to 18
+            Set g to 112
+            Set b to 134
+        Otherwise if slot is 2
+            Set r to 40
+            Set g to 196
+            Set b to 206
+        Otherwise if slot is 3
+            Set r to 52
+            Set g to 199
+            Set b to 120
+        Otherwise if slot is 4
+            Set r to 90
+            Set g to 215
+            Set b to 190
+        Otherwise if slot is 5
+            Set r to 110
+            Set g to 200
+            Set b to 250
+        Otherwise if slot is 6
+            Set r to 150
+            Set g to 230
+            Set b to 170
+        Otherwise if slot is 7
+            Set r to 30
+            Set g to 160
+            Set b to 190
+        Otherwise if slot is 8
+            Set r to 120
+            Set g to 230
+            Set b to 220
+        Otherwise if slot is 9
+            Set r to 200
+            Set g to 240
+            Set b to 180
+        Otherwise if slot is 10
+            Set r to 200
+            Set g to 250
+            Set b to 230
+        Otherwise
+            Set r to 170
+            Set g to 240
+            Set b to 255
+        End if
+    Otherwise if kind is 3
+        # obsidian
+        If slot is 0
+            Set r to 50
+            Set g to 56
+            Set b to 96
+        Otherwise if slot is 1
+            Set r to 70
+            Set g to 74
+            Set b to 116
+        Otherwise if slot is 2
+            Set r to 124
+            Set g to 132
+            Set b to 196
+        Otherwise if slot is 3
+            Set r to 92
+            Set g to 112
+            Set b to 176
+        Otherwise if slot is 4
+            Set r to 150
+            Set g to 140
+            Set b to 214
+        Otherwise if slot is 5
+            Set r to 110
+            Set g to 170
+            Set b to 222
+        Otherwise if slot is 6
+            Set r to 200
+            Set g to 180
+            Set b to 222
+        Otherwise if slot is 7
+            Set r to 230
+            Set g to 170
+            Set b to 192
+        Otherwise if slot is 8
+            Set r to 170
+            Set g to 180
+            Set b to 230
+        Otherwise if slot is 9
+            Set r to 140
+            Set g to 150
+            Set b to 200
+        Otherwise if slot is 10
+            Set r to 224
+            Set g to 228
+            Set b to 250
+        Otherwise
+            Set r to 210
+            Set g to 200
+            Set b to 240
+        End if
+    Otherwise
+        # aurora
+        If slot is 0
+            Set r to 40
+            Set g to 78
+            Set b to 172
+        Otherwise if slot is 1
+            Set r to 36
+            Set g to 66
+            Set b to 156
+        Otherwise if slot is 2
+            Set r to 59
+            Set g to 140
+            Set b to 250
+        Otherwise if slot is 3
+            Set r to 27
+            Set g to 116
+            Set b to 242
+        Otherwise if slot is 4
+            Set r to 124
+            Set g to 107
+            Set b to 242
+        Otherwise if slot is 5
+            Set r to 56
+            Set g to 206
+            Set b to 245
+        Otherwise if slot is 6
+            Set r to 72
+            Set g to 190
+            Set b to 245
+        Otherwise if slot is 7
+            Set r to 244
+            Set g to 114
+            Set b to 182
+        Otherwise if slot is 8
+            Set r to 251
+            Set g to 146
+            Set b to 60
+        Otherwise if slot is 9
+            Set r to 120
+            Set g to 180
+            Set b to 255
+        Otherwise if slot is 10
+            Set r to 160
+            Set g to 220
+            Set b to 255
+        Otherwise
+            Set r to 240
+            Set g to 176
+            Set b to 232
+        End if
+    End if
+    If ch is 0
+        Return r
+    Otherwise if ch is 1
+        Return g
+    End if
+    Return b
+End definition
+
+# Bloom geometry: idx 0..7 -> slot 0=cx, 1=cy, 2=radius, 3=strength (0..255)
+Define ui wall bloom with idx as whole number and slot as whole number returning whole number
+    If idx is 0
+        If slot is 0
+            Return 760
+        Otherwise if slot is 1
+            Return 0
+        Otherwise if slot is 2
+            Return 760
+        End if
+        Return 232
+    Otherwise if idx is 1
+        If slot is 0
+            Return 120
+        Otherwise if slot is 1
+            Return 300
+        Otherwise if slot is 2
+            Return 520
+        End if
+        Return 196
+    Otherwise if idx is 2
+        If slot is 0
+            Return 560
+        Otherwise if slot is 1
+            Return 330
+        Otherwise if slot is 2
+            Return 470
+        End if
+        Return 212
+    Otherwise if idx is 3
+        If slot is 0
+            Return 1010
+        Otherwise if slot is 1
+            Return 470
+        Otherwise if slot is 2
+            Return 430
+        End if
+        Return 200
+    Otherwise if idx is 4
+        If slot is 0
+            Return 250
+        Otherwise if slot is 1
+            Return 830
+        Otherwise if slot is 2
+            Return 520
+        End if
+        Return 190
+    Otherwise if idx is 5
+        If slot is 0
+            Return 470
+        Otherwise if slot is 1
+            Return 880
+        Otherwise if slot is 2
+            Return 470
+        End if
+        Return 215
+    Otherwise if idx is 6
+        If slot is 0
+            Return 860
+        Otherwise if slot is 1
+            Return 860
+        Otherwise if slot is 2
+            Return 380
+        End if
+        Return 190
+    Otherwise
+        If slot is 0
+            Return 20
+        Otherwise if slot is 1
+            Return 0
+        Otherwise if slot is 2
+            Return 380
+        End if
+        Return 160
+    End if
+End definition
+
 Define ui render wallpaper kind with wall buf as whole number and kind as whole number
+    Set tr to result of ui wall pal with (kind, 0, 0)
+    Set tg to result of ui wall pal with (kind, 0, 1)
+    Set tb to result of ui wall pal with (kind, 0, 2)
+    Set dr to (result of ui wall pal with (kind, 1, 0)) minus tr
+    Set dg to (result of ui wall pal with (kind, 1, 1)) minus tg
+    Set db to (result of ui wall pal with (kind, 1, 2)) minus tb
     Set y to 0
     While y is below 768
         Set row0 to wall buf plus y multiplied by 4096
         Set row1 to wall buf plus (y plus 1) multiplied by 4096
-        Set br0 to 8 plus result of bshr with (y multiplied by 18, 10)
-        Set bg0 to 13 plus result of bshr with (y multiplied by 28, 10)
-        Set bb0 to 30 plus result of bshr with (y multiplied by 56, 10)
-        If kind is 1
-            # Deep Dusk (warm indigo -> twilight plum -> amber horizon)
-            Set br0 to 18 plus result of bshr with (y multiplied by 44, 10)
-            Set bg0 to 12 plus result of bshr with (y multiplied by 20, 10)
-            Set bb0 to 36 plus result of bshr with (y multiplied by 34, 10)
-        Otherwise if kind is 2
-            # Emerald Mist (deep forest teal -> luminous jade)
-            Set br0 to 6 plus result of bshr with (y multiplied by 14, 10)
-            Set bg0 to 20 plus result of bshr with (y multiplied by 42, 10)
-            Set bb0 to 26 plus result of bshr with (y multiplied by 38, 10)
-        Otherwise if kind is 3
-            # Obsidian Silk (minimalist graphite -> silver sapphire sheen)
-            Set br0 to 10 plus result of bshr with (y multiplied by 14, 10)
-            Set bg0 to 12 plus result of bshr with (y multiplied by 16, 10)
-            Set bb0 to 18 plus result of bshr with (y multiplied by 22, 10)
-        End if
-
-        Set dy1 to y minus 190
-        Set dy1s to dy1 multiplied by dy1
-        Set dy2 to y minus 550
-        Set dy2s to dy2 multiplied by dy2
-        Set dy3 to y minus 640
-        Set dy3s to dy3 multiplied by dy3
-
+        Set br0 to tr plus result of gfx idiv with (dr multiplied by y, 768)
+        Set bg0 to tg plus result of gfx idiv with (dg multiplied by y, 768)
+        Set bb0 to tb plus result of gfx idiv with (db multiplied by y, 768)
         Set x to 0
         While x is below 1024
             Set rr to br0
             Set gg to bg0
             Set bb to bb0
-
-            Set dx1 to x minus 785
-            Set d1 to result of bshr with (dx1 multiplied by dx1 plus dy1s, 11)
-            If d1 is below 96
-                Set w1 to 96 minus d1
-                Set w1q to result of bshr with (w1 multiplied by w1, 6)
-                If kind is 1
-                    Increase rr by result of bshr with (w1q multiplied by 138, 8)
-                    Increase gg by result of bshr with (w1q multiplied by 52, 8)
-                    Increase bb by result of bshr with (w1q multiplied by 92, 8)
-                Otherwise if kind is 2
-                    Increase rr by result of bshr with (w1q multiplied by 16, 8)
-                    Increase gg by result of bshr with (w1q multiplied by 128, 8)
-                    Increase bb by result of bshr with (w1q multiplied by 96, 8)
-                Otherwise if kind is 3
-                    Increase rr by result of bshr with (w1q multiplied by 44, 8)
-                    Increase gg by result of bshr with (w1q multiplied by 54, 8)
-                    Increase bb by result of bshr with (w1q multiplied by 78, 8)
-                Otherwise
-                    Increase rr by result of bshr with (w1q multiplied by 10, 8)
-                    Increase gg by result of bshr with (w1q multiplied by 78, 8)
-                    Increase bb by result of bshr with (w1q multiplied by 138, 8)
+            Set bi to 0
+            While bi is below 8
+                Set cxb to result of ui wall bloom with (bi, 0)
+                Set cyb to result of ui wall bloom with (bi, 1)
+                Set rad to result of ui wall bloom with (bi, 2)
+                Set dxb to x minus cxb
+                Set dyb to y minus cyb
+                Set dist to result of ui isqrt with (dxb multiplied by dxb plus dyb multiplied by dyb)
+                If dist is below rad
+                    Set wq to result of gfx idiv with ((rad minus dist) multiplied by 256, rad)
+                    Set wq to result of bshr with (wq multiplied by wq, 8)
+                    Set wq to result of bshr with (wq multiplied by (result of ui wall bloom with (bi, 3)), 8)
+                    Set pr to result of ui wall pal with (kind, (bi plus 2), 0)
+                    Set pg to result of ui wall pal with (kind, (bi plus 2), 1)
+                    Set pb to result of ui wall pal with (kind, (bi plus 2), 2)
+                    If pr is at least rr
+                        Increase rr by result of bshr with ((pr minus rr) multiplied by wq, 8)
+                    Otherwise
+                        Decrease rr by result of bshr with ((rr minus pr) multiplied by wq, 8)
+                    End if
+                    If pg is at least gg
+                        Increase gg by result of bshr with ((pg minus gg) multiplied by wq, 8)
+                    Otherwise
+                        Decrease gg by result of bshr with ((gg minus pg) multiplied by wq, 8)
+                    End if
+                    If pb is at least bb
+                        Increase bb by result of bshr with ((pb minus bb) multiplied by wq, 8)
+                    Otherwise
+                        Decrease bb by result of bshr with ((bb minus pb) multiplied by wq, 8)
+                    End if
                 End if
-            End if
+                Increase bi by 1
+            End while
 
-            Set dx2 to x minus 500
-            Set d2 to result of bshr with (dx2 multiplied by dx2 plus dy2s, 11)
-            If d2 is below 110
-                Set w2 to 110 minus d2
-                Set w2q to result of bshr with (w2 multiplied by w2, 6)
-                If kind is 1
-                    Increase rr by result of bshr with (w2q multiplied by 120, 8)
-                    Increase gg by result of bshr with (w2q multiplied by 68, 8)
-                    Increase bb by result of bshr with (w2q multiplied by 40, 8)
-                Otherwise if kind is 2
-                    Increase rr by result of bshr with (w2q multiplied by 20, 8)
-                    Increase gg by result of bshr with (w2q multiplied by 96, 8)
-                    Increase bb by result of bshr with (w2q multiplied by 112, 8)
-                Otherwise if kind is 3
-                    Increase rr by result of bshr with (w2q multiplied by 32, 8)
-                    Increase gg by result of bshr with (w2q multiplied by 36, 8)
-                    Increase bb by result of bshr with (w2q multiplied by 52, 8)
-                Otherwise
-                    Increase rr by result of bshr with (w2q multiplied by 54, 8)
-                    Increase gg by result of bshr with (w2q multiplied by 44, 8)
-                    Increase bb by result of bshr with (w2q multiplied by 142, 8)
-                End if
-            End if
-
-            Set dx3 to x minus 180
-            Set d3 to result of bshr with (dx3 multiplied by dx3 plus dy3s, 11)
-            If d3 is below 88
-                Set w3 to 88 minus d3
-                Set w3q to result of bshr with (w3 multiplied by w3, 6)
-                Increase rr by result of bshr with (w3q multiplied by 14, 8)
-                Increase gg by result of bshr with (w3q multiplied by 64, 8)
-                Increase bb by result of bshr with (w3q multiplied by 104, 8)
-            End if
-
-            # Flowing diagonal volumetric silk ribbon
+            # Silky flowing wave ribbons (two parabolic silk bands sweeping diagonally)
             Set xc to x minus 512
-            Set wy to 612 minus result of bshr with (x multiplied by 3, 3) plus result of bshr with (xc multiplied by xc, 12)
+            Set wy to 606 minus result of bshr with (x multiplied by 3, 3) plus result of bshr with (xc multiplied by xc, 11)
             Set dw to y minus wy
             If dw is below 0
                 Set dw to 0 minus dw
             End if
-            If dw is below 130
-                Set ww to 130 minus dw
-                Set wq to result of bshr with (ww multiplied by ww, 7)
-                If kind is 1
-                    Increase rr by result of bshr with (wq multiplied by 128, 8)
-                    Increase gg by result of bshr with (wq multiplied by 56, 8)
-                    Increase bb by result of bshr with (wq multiplied by 98, 8)
-                Otherwise if kind is 2
-                    Increase rr by result of bshr with (wq multiplied by 18, 8)
-                    Increase gg by result of bshr with (wq multiplied by 120, 8)
-                    Increase bb by result of bshr with (wq multiplied by 96, 8)
-                Otherwise if kind is 3
-                    Increase rr by result of bshr with (wq multiplied by 46, 8)
-                    Increase gg by result of bshr with (wq multiplied by 56, 8)
-                    Increase bb by result of bshr with (wq multiplied by 82, 8)
+            If dw is below 110
+                Set wq to result of gfx idiv with ((110 minus dw) multiplied by 256, 110)
+                Set wq to result of bshr with (wq multiplied by wq, 8)
+                Set wq to result of bshr with (wq multiplied by 74, 8)
+                Set pr to result of ui wall pal with (kind, 10, 0)
+                Set pg to result of ui wall pal with (kind, 10, 1)
+                Set pb to result of ui wall pal with (kind, 10, 2)
+                If pr is at least rr
+                    Increase rr by result of bshr with ((pr minus rr) multiplied by wq, 8)
                 Otherwise
-                    Increase rr by result of bshr with (wq multiplied by 26, 8)
-                    Increase gg by result of bshr with (wq multiplied by 72, 8)
-                    Increase bb by result of bshr with (wq multiplied by 148, 8)
+                    Decrease rr by result of bshr with ((rr minus pr) multiplied by wq, 8)
+                End if
+                If pg is at least gg
+                    Increase gg by result of bshr with ((pg minus gg) multiplied by wq, 8)
+                Otherwise
+                    Decrease gg by result of bshr with ((gg minus pg) multiplied by wq, 8)
+                End if
+                If pb is at least bb
+                    Increase bb by result of bshr with ((pb minus bb) multiplied by wq, 8)
+                Otherwise
+                    Decrease bb by result of bshr with ((bb minus pb) multiplied by wq, 8)
+                End if
+            End if
+            Set wy2 to 712 plus result of bshr with (x, 3) minus result of bshr with (xc multiplied by xc, 12)
+            Set dw2 to y minus wy2
+            If dw2 is below 0
+                Set dw2 to 0 minus dw2
+            End if
+            If dw2 is below 70
+                Set wq to result of gfx idiv with ((70 minus dw2) multiplied by 256, 70)
+                Set wq to result of bshr with (wq multiplied by wq, 8)
+                Set wq to result of bshr with (wq multiplied by 56, 8)
+                Set pr to result of ui wall pal with (kind, 11, 0)
+                Set pg to result of ui wall pal with (kind, 11, 1)
+                Set pb to result of ui wall pal with (kind, 11, 2)
+                If pr is at least rr
+                    Increase rr by result of bshr with ((pr minus rr) multiplied by wq, 8)
+                Otherwise
+                    Decrease rr by result of bshr with ((rr minus pr) multiplied by wq, 8)
+                End if
+                If pg is at least gg
+                    Increase gg by result of bshr with ((pg minus gg) multiplied by wq, 8)
+                Otherwise
+                    Decrease gg by result of bshr with ((gg minus pg) multiplied by wq, 8)
+                End if
+                If pb is at least bb
+                    Increase bb by result of bshr with ((pb minus bb) multiplied by wq, 8)
+                Otherwise
+                    Decrease bb by result of bshr with ((bb minus pb) multiplied by wq, 8)
                 End if
             End if
 
@@ -272,6 +578,15 @@ Define ui render wallpaper kind with wall buf as whole number and kind as whole 
             End if
             If bb is greater than 255
                 Set bb to 255
+            End if
+            If rr is below 0
+                Set rr to 0
+            End if
+            If gg is below 0
+                Set gg to 0
+            End if
+            If bb is below 0
+                Set bb to 0
             End if
             Set col to result of gfx rgb with (rr, gg, bb)
             Set col64 to result of bor with (col, result of bshl with (col, 32))

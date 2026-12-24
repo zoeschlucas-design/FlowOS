@@ -184,8 +184,8 @@ Define ui render full browser with ctx as whole number and ks as whole number an
     Set bmarked to result of mem read u64 with (uist plus 432)
     Set sdial to result of mem read u64 with (uist plus 440)
     Set load pct to result of mem read u64 with (uist plus 448)
-    Set white to result of gfx rgb with (248, 250, 252)
-    Set muted to result of gfx rgb with (154, 172, 198)
+    Set white to result of gfx rgb with (28, 28, 30)
+    Set muted to result of gfx rgb with (72, 72, 80)
     Set bs to dom buf plus 32768
     Set wx to 30
     Set wy to 36
@@ -200,7 +200,7 @@ Define ui render full browser with ctx as whole number and ks as whole number an
     Run ui wm draw traffic lights with ctx, wx, wy, 1, 1
 
     # Active raised 3D tab
-    Run gfx fill rrect vgrad alpha with ctx, (wx plus 78), (wy plus 6), 220, 32, 46, 62, 88, 34, 46, 68, 255
+    Run gfx fill rrect vgrad alpha with ctx, (wx plus 78), (wy plus 6), 220, 32, 255, 255, 255, 244, 247, 252, 255
     Run gfx hline alpha with ctx, (wx plus 82), (wy plus 7), 212, acc, 220
     Run gfx fill circle with ctx, (wx plus 96), (wy plus 22), 6, 3638527
     Run gfx fill rect with ctx, (wx plus 91), (wy plus 22), 11, 1, 16777215
@@ -211,51 +211,51 @@ Define ui render full browser with ctx as whole number and ks as whole number an
         If dlen is greater than 22
             Set dlen to 22
         End if
-        Run gfx draw mem str with ctx, (wx plus 110), (wy plus 14), (dom buf plus 80), dlen, 16186109
+        Run gfx draw mem str with ctx, (wx plus 110), (wy plus 14), (dom buf plus 80), dlen, 1842206
     Otherwise
-        Run gfx draw str with ctx, (wx plus 110), (wy plus 14), "New Tab", 16186109
+        Run gfx draw str with ctx, (wx plus 110), (wy plus 14), "New Tab", 1842206
     End if
 
     # Secondary tab ("CSS + JS Lab") + "+" Speed Dial button
-    Run gfx fill rrect alpha with ctx, (wx plus 306), (wy plus 9), 130, 26, 16777215, 16
-    Run gfx draw str with ctx, (wx plus 322), (wy plus 14), "CSS + JS Lab", 10794435
-    Run gfx fill rrect alpha with ctx, (wx plus 444), (wy plus 9), 28, 26, 16777215, 18
-    Run gfx fill rect with ctx, (wx plus 457), (wy plus 16), 2, 12, white
-    Run gfx fill rect with ctx, (wx plus 452), (wy plus 21), 12, 2, white
+    Run gfx fill rrect alpha with ctx, (wx plus 306), (wy plus 9), 130, 26, (result of gfx rgb with (120, 120, 128)), 28
+    Run gfx draw str with ctx, (wx plus 322), (wy plus 14), "CSS + JS Lab", 4802896
+    Run gfx fill rrect alpha with ctx, (wx plus 444), (wy plus 9), 28, 26, (result of gfx rgb with (120, 120, 128)), 36
+    Run gfx fill rect with ctx, (wx plus 457), (wy plus 16), 2, 12, (result of gfx rgb with (28, 28, 30))
+    Run gfx fill rect with ctx, (wx plus 452), (wy plus 21), 12, 2, (result of gfx rgb with (28, 28, 30))
 
     # Right security badges: TLS 1.3 Live + FlowGuard
     Set https mode to result of mem read u64 with (bs plus 32)
     If https mode is 1
-        Run ui w pill badge with ctx, (wx plus ww minus 238), (wy plus 9), "TLS 1.3 Live", (result of gfx rgb with (20, 66, 52)), (result of gfx rgb with (111, 234, 158))
+        Run ui w pill badge with ctx, (wx plus ww minus 238), (wy plus 9), "TLS 1.3 Live", (result of gfx rgb with (214, 244, 224)), (result of gfx rgb with (28, 128, 62))
     Otherwise if https mode is 2
-        Run ui w pill badge with ctx, (wx plus ww minus 238), (wy plus 9), "PQC-TLS 1.3", (result of gfx rgb with (20, 66, 52)), (result of gfx rgb with (111, 234, 158))
+        Run ui w pill badge with ctx, (wx plus ww minus 238), (wy plus 9), "PQC-TLS 1.3", (result of gfx rgb with (214, 244, 224)), (result of gfx rgb with (28, 128, 62))
     Otherwise
-        Run ui w pill badge with ctx, (wx plus ww minus 238), (wy plus 9), "FlowCSS+JS", (result of gfx rgb with (34, 52, 92)), (result of gfx rgb with (147, 197, 253))
+        Run ui w pill badge with ctx, (wx plus ww minus 238), (wy plus 9), "FlowCSS+JS", (result of gfx rgb with (214, 232, 255)), (result of gfx rgb with (0, 102, 214))
     End if
-    Run ui w pill badge with ctx, (wx plus ww minus 122), (wy plus 9), "FlowGuard", (result of gfx rgb with (22, 62, 54)), (result of gfx rgb with (167, 243, 208))
+    Run ui w pill badge with ctx, (wx plus ww minus 122), (wy plus 9), "FlowGuard", (result of gfx rgb with (214, 244, 224)), (result of gfx rgb with (28, 128, 62))
 
     # 3. Navigation Toolbar (y = wy+38 .. wy+82) with #81 Crisp Vector Icons
-    Run gfx fill rect with ctx, (wx plus 1), (wy plus 38), (ww minus 2), 44, (result of gfx rgb with (30, 41, 60))
+    Run gfx fill rect with ctx, (wx plus 1), (wy plus 38), (ww minus 2), 44, (result of gfx rgb with (242, 242, 247))
     Run gfx hline alpha with ctx, (wx plus 2), (wy plus 38), (ww minus 4), 16777215, 36
-    Run gfx fill rrect vgrad alpha with ctx, (wx plus 14), (wy plus 45), 32, 30, 50, 66, 94, 36, 48, 70, 230
-    Run gfx fill rrect vgrad alpha with ctx, (wx plus 52), (wy plus 45), 32, 30, 50, 66, 94, 36, 48, 70, 230
-    Run gfx fill rrect vgrad alpha with ctx, (wx plus 90), (wy plus 45), 32, 30, 50, 66, 94, 36, 48, 70, 230
-    Run gfx fill rrect vgrad alpha with ctx, (wx plus 128), (wy plus 45), 32, 30, 50, 66, 94, 36, 48, 70, 230
-    Run fbrowser draw vec icons with ctx, wx, wy, white
+    Run gfx fill rrect vgrad alpha with ctx, (wx plus 14), (wy plus 45), 32, 30, 255, 255, 255, 232, 234, 240, 255
+    Run gfx fill rrect vgrad alpha with ctx, (wx plus 52), (wy plus 45), 32, 30, 255, 255, 255, 232, 234, 240, 255
+    Run gfx fill rrect vgrad alpha with ctx, (wx plus 90), (wy plus 45), 32, 30, 255, 255, 255, 232, 234, 240, 255
+    Run gfx fill rrect vgrad alpha with ctx, (wx plus 128), (wy plus 45), 32, 30, 255, 255, 255, 232, 234, 240, 255
+    Run fbrowser draw vec icons with ctx, wx, wy, (result of gfx rgb with (0, 122, 255))
 
     # Centered Pill Address / Search Bar (x = wx+170 .. wx+814) with #85 Bookmark Star
     Set ubx to wx plus 170
     Set ubw to 644
-    Run gfx fill rrect with ctx, ubx, (wy plus 45), ubw, 30, (result of gfx rgb with (15, 22, 35))
-    Run gfx stroke rrect with ctx, ubx, (wy plus 45), ubw, 30, (result of gfx rgb with (66, 94, 134))
+    Run gfx fill rrect with ctx, ubx, (wy plus 45), ubw, 30, (result of gfx rgb with (255, 255, 255))
+    Run gfx stroke rrect with ctx, ubx, (wy plus 45), ubw, 30, (result of gfx rgb with (209, 209, 214))
     # Green HTTPS padlock
     Run gfx fill rrect with ctx, (ubx plus 12), (wy plus 56), 10, 9, 3463553
     Run gfx stroke rrect with ctx, (ubx plus 14), (wy plus 51), 6, 6, 3463553
     Set ulen to result of mem read u64 with (bs plus 0)
     If ulen is greater than 0
-        Run gfx draw mem str with ctx, (ubx plus 30), (wy plus 52), (bs plus 64), ulen, 15463420
+        Run gfx draw mem str with ctx, (ubx plus 30), (wy plus 52), (bs plus 64), ulen, 1842206
     Otherwise
-        Run gfx draw str with ctx, (ubx plus 30), (wy plus 52), "Search or enter website name", 8031650
+        Run gfx draw str with ctx, (ubx plus 30), (wy plus 52), "Search or enter website name", 7039856
     End if
     # #85 Bookmark Star inside right of address bar
     Set star col to muted
@@ -278,18 +278,18 @@ Define ui render full browser with ctx as whole number and ks as whole number an
     Run ui w progress bar with ctx, (wx plus 2), (wy plus 80), (ww minus 4), 3, load pct, acc id
 
     # 4. Clean Bookmarks Bar (y = wy+83 .. wy+112) — NO raw FlowCSS/FlowJS clutter by default!
-    Run gfx fill rect with ctx, (wx plus 1), (wy plus 83), (ww minus 2), 29, (result of gfx rgb with (24, 33, 49))
+    Run gfx fill rect with ctx, (wx plus 1), (wy plus 83), (ww minus 2), 29, (result of gfx rgb with (248, 248, 252))
     Run gfx hline alpha with ctx, (wx plus 2), (wy plus 111), (ww minus 4), 0, 120
-    Run gfx draw str with ctx, (wx plus 18), (wy plus 89), "Bookmarks:", 8228766
-    Run gfx fill rrect alpha with ctx, (wx plus 106), (wy plus 87), 104, 20, 16777215, 20
-    Run gfx draw str with ctx, (wx plus 116), (wy plus 89), "example.com", 13622518
-    Run gfx fill rrect alpha with ctx, (wx plus 218), (wy plus 87), 116, 20, 16777215, 20
-    Run gfx draw str with ctx, (wx plus 228), (wy plus 89), "CSS + JS Lab", 13622518
-    Run gfx fill rrect alpha with ctx, (wx plus 342), (wy plus 87), 104, 20, 16777215, 20
-    Run gfx draw str with ctx, (wx plus 352), (wy plus 89), "Speed Dial", 13622518
+    Run gfx draw str with ctx, (wx plus 18), (wy plus 89), "Bookmarks:", 4802896
+    Run gfx fill rrect alpha with ctx, (wx plus 106), (wy plus 87), 104, 20, (result of gfx rgb with (120, 120, 128)), 26
+    Run gfx draw str with ctx, (wx plus 116), (wy plus 89), "example.com", 1842206
+    Run gfx fill rrect alpha with ctx, (wx plus 218), (wy plus 87), 116, 20, (result of gfx rgb with (120, 120, 128)), 26
+    Run gfx draw str with ctx, (wx plus 228), (wy plus 89), "CSS + JS Lab", 1842206
+    Run gfx fill rrect alpha with ctx, (wx plus 342), (wy plus 87), 104, 20, (result of gfx rgb with (120, 120, 128)), 26
+    Run gfx draw str with ctx, (wx plus 352), (wy plus 89), "Speed Dial", 1842206
 
     # Right side of bookmarks bar: #86 Zoom (A- 100% A+) + #84 Collapsible DevTools Toggle
-    Run gfx fill rrect alpha with ctx, (wx plus ww minus 226), (wy plus 87), 108, 20, (result of gfx rgb with (34, 48, 74)), 220
+    Run gfx fill rrect alpha with ctx, (wx plus ww minus 226), (wy plus 87), 108, 20, (result of gfx rgb with (229, 229, 234)), 220
     Run gfx draw str with ctx, (wx plus ww minus 218), (wy plus 89), "A-", muted
     Set zx to result of gfx draw dec with (ctx, wx plus ww minus 192, wy plus 89, zoom pct, white)
     Run gfx draw str with ctx, zx, (wy plus 89), "%", muted
@@ -297,7 +297,7 @@ Define ui render full browser with ctx as whole number and ks as whole number an
     If dt open is 1
         Run ui w pill badge with ctx, (wx plus ww minus 108), (wy plus 86), "DevTools", acc, white
     Otherwise
-        Run ui w pill badge with ctx, (wx plus ww minus 108), (wy plus 86), "DevTools", (result of gfx rgb with (34, 48, 74)), muted
+        Run ui w pill badge with ctx, (wx plus ww minus 108), (wy plus 86), "DevTools", (result of gfx rgb with (229, 229, 234)), muted
     End if
 
     # 5. Live Styled Web Page Viewport (x = wx+2 .. wx+ww-2, y = wy+112 .. wy+wh-4)
@@ -420,14 +420,14 @@ Define ui render full browser with ctx as whole number and ks as whole number an
         End while
 
         # #83 Bottom-Left Hover URL Pill for clickable hyperlinks
-        Run gfx fill rrect alpha with ctx, (vx plus 10), (vy plus vh minus 28), 264, 22, (result of gfx rgb with (18, 28, 46)), 228
-        Run gfx draw str with ctx, (vx plus 20), (vy plus vh minus 24), "https://iana.org/domains/example", (result of gfx rgb with (125, 211, 252))
+        Run gfx fill rrect alpha with ctx, (vx plus 10), (vy plus vh minus 28), 264, 22, (result of gfx rgb with (242, 242, 247)), 228
+        Run gfx draw str with ctx, (vx plus 20), (vy plus vh minus 24), "https://iana.org/domains/example", (result of gfx rgb with (0, 102, 214))
     End if
 
     # #84 Collapsible DevTools Drawer (only visible when toggled ON!)
     If dt open is 1
         Set dty to vy plus vh
-        Run gfx fill rect with ctx, vx, dty, vw, 116, (result of gfx rgb with (14, 20, 34))
+        Run gfx fill rect with ctx, vx, dty, vw, 116, (result of gfx rgb with (242, 242, 247))
         Run gfx hline alpha with ctx, vx, dty, vw, acc, 220
         Run gfx draw str with ctx, (vx plus 16), (dty plus 10), "FlowBrowser DevTools  |  DOM Inspector & Console", white
         Set rc to result of mem read u64 with (dom buf plus 8)
@@ -435,9 +435,9 @@ Define ui render full browser with ctx as whole number and ks as whole number an
         Run gfx draw str with ctx, (vx plus 16), (dty plus 38), "FlowCSS Rules Applied:", muted
         Set rx2 to result of gfx draw dec with (ctx, vx plus 188, dty plus 38, rc, acc)
         Run gfx draw str with ctx, (rx2 plus 24), (dty plus 38), "FlowJS Scripts Executed:", muted
-        Set jx2 to result of gfx draw dec with (ctx, rx2 plus 206, dty plus 38, js, (result of gfx rgb with (74, 222, 128)))
-        Run gfx draw str with ctx, (vx plus 16), (dty plus 66), "DOM Tree: <html> -> <body> -> <div> -> <h1>, <p>, <a href>", (result of gfx rgb with (198, 214, 236))
-        Run gfx draw str with ctx, (vx plus 16), (dty plus 90), "Console: [FlowGuard] Safe DOM sandbox verified (0 unsafe eval/cookie calls)", (result of gfx rgb with (74, 222, 128))
+        Set jx2 to result of gfx draw dec with (ctx, rx2 plus 206, dty plus 38, js, (result of gfx rgb with (30, 140, 62)))
+        Run gfx draw str with ctx, (vx plus 16), (dty plus 66), "DOM Tree: <html> -> <body> -> <div> -> <h1>, <p>, <a href>", (result of gfx rgb with (28, 28, 30))
+        Run gfx draw str with ctx, (vx plus 16), (dty plus 90), "Console: [FlowGuard] Safe DOM sandbox verified (0 unsafe eval/cookie calls)", (result of gfx rgb with (30, 140, 62))
     End if
 
     # Thin Overlay Scrollbar (#74)
