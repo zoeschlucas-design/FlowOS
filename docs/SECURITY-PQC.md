@@ -42,3 +42,8 @@ FlowOS integrates NIST-standardized Post-Quantum Cryptography, x86-64 CPU isolat
 ## 6. Security Caveat
 
 While all cryptographic primitives match official NIST and RFC test vectors, any brand-new operating system crypto implementation should undergo an independent constant-time security audit before guarding high-stakes production secrets.
+
+## RFC 7748 X25519 + RFC 8446 TLS 1.3 (FlowOS v0.5)
+- **`crypto/x25519.flow`:** Constant-time Montgomery ladder over `GF(2^255 - 19)` using 16 non-negative 16-bit limbs; verified bit-exact against RFC 7748 Section 6.1 (`4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742`, test 13/13).
+- **`kernel/tls13.flow`:** Full RFC 8446 TLS 1.3 client handshake (`TLS_CHACHA20_POLY1305_SHA256`, `X25519` key share, SNI, HKDF-Expand-Label key schedule, encrypted handshake & application records) verified live against `https://example.com:443`, alongside `ML-KEM-768` PQC-TLS 1.3.
+- **FlowGuard Script Inspection:** Inspects inline `<script>` blocks before FlowJS v1 execution, allowing benign DOM updates while blocking `eval(` and `document.cookie` exfiltration patterns.

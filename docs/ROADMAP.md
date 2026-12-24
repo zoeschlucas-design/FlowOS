@@ -28,3 +28,8 @@
 - [ ] Full X.509 / PQC certificate chain verification & multi-tab FlowBrowser navigation history
 - [ ] Bare-metal USB xHCI HID (keyboard/mouse) & NVMe/AHCI storage drivers for physical hardware boot
 - [ ] Audio subsystem (Intel HDA) & Flow Studio / native app SDK
+
+## FlowOS v0.5 (Completed — Dec 24, 2026)
+- [x] **3D Glassmorphic UI & Animations:** Volumetric aurora wallpaper, feathered multi-layer drop shadows, specular glass rims, sculpted 3D gradient squircle icons, Dock hover lift, and smooth window open transitions.
+- [x] **RFC 7748 X25519 + RFC 8446 Live TLS 1.3:** Verified `13/13` crypto tests and live public-internet HTTPS fetch to `https://example.com/`.
+- [x] **Full-Window FlowBrowser v1.0 + FlowCSS v1 + FlowJS v1:** Standalone Safari/Chrome-style browser window with native CSS cascade and JavaScript DOM engine verified in QEMU/OVMF.

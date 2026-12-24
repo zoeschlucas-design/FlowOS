@@ -177,11 +177,47 @@ Define gfx blendpx with ctx as whole number and x as whole number and y as whole
 End definition
 
 Define gfx fill rect alpha with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and col as whole number and alpha as whole number
-    Set cy to 0
-    While cy is below rh
-        Set cx to 0
-        While cx is below rw
-            Run gfx blendpx with ctx, (x plus cx), (y plus cy), col, alpha
+    If alpha is at most 0 or rw is at most 0 or rh is at most 0
+        Return
+    End if
+    Set w to result of mem read u64 with (ctx plus 16)
+    Set h to result of mem read u64 with (ctx plus 24)
+    Set buf to result of mem read u64 with (ctx plus 0)
+    Set pitch to result of mem read u64 with (ctx plus 32)
+    Set x0 to x
+    Set y0 to y
+    Set x1 to x plus rw
+    Set y1 to y plus rh
+    If x0 is below 0
+        Set x0 to 0
+    End if
+    If y0 is below 0
+        Set y0 to 0
+    End if
+    If x1 is greater than w
+        Set x1 to w
+    End if
+    If y1 is greater than h
+        Set y1 to h
+    End if
+    Set inv to 255 minus alpha
+    Set fr to result of band with (result of bshr with (col, 16), 255)
+    Set fg to result of band with (result of bshr with (col, 8), 255)
+    Set fb to result of band with (col, 255)
+    Set cy to y0
+    While cy is below y1
+        Set row to buf plus cy multiplied by pitch
+        Set cx to x0
+        While cx is below x1
+            Set addr to row plus cx multiplied by 4
+            Set bg to result of mem read u32 with (addr)
+            Set br to result of band with (result of bshr with (bg, 16), 255)
+            Set bgc to result of band with (result of bshr with (bg, 8), 255)
+            Set bb to result of band with (bg, 255)
+            Set rr to result of bshr with (fr multiplied by alpha plus br multiplied by inv plus 128, 8)
+            Set gg to result of bshr with (fg multiplied by alpha plus bgc multiplied by inv plus 128, 8)
+            Set b2 to result of bshr with (fb multiplied by alpha plus bb multiplied by inv plus 128, 8)
+            Run mem write u32 with addr, (result of bor with (result of bor with (result of bshl with (rr, 16), result of bshl with (gg, 8)), b2))
             Increase cx by 1
         End while
         Increase cy by 1
@@ -497,4 +533,196 @@ Define gfx present with ctx as whole number
         End while
         Increase y by 1
     End while
+End definition
+
+# ==============================================================================
+# FlowOS v0.5 3D Shading, Glassmorphism, Soft Drop Shadows & Fast Blit Primitives
+# ==============================================================================
+
+Define gfx blit fast with ctx as whole number and src buf as whole number
+    Set dst to result of mem read u64 with (ctx plus 0)
+    Set w to result of mem read u64 with (ctx plus 16)
+    Set h to result of mem read u64 with (ctx plus 24)
+    Set tot bytes to w multiplied by h multiplied by 4
+    Set off to 0
+    While off plus 8 is at most tot bytes
+        Run mem write u64 with (dst plus off), (result of mem read u64 with (src buf plus off))
+        Increase off by 8
+    End while
+End definition
+
+# Fast horizontal alpha-blended scanline (used by shadows, glass, and 3D squircles)
+Define gfx hline alpha with ctx as whole number and x as whole number and y as whole number and rw as whole number and col as whole number and alpha as whole number
+    If alpha is at most 0 or rw is at most 0
+        Return
+    End if
+    Set w to result of mem read u64 with (ctx plus 16)
+    Set h to result of mem read u64 with (ctx plus 24)
+    If y is below 0 or y is at least h
+        Return
+    End if
+    Set x0 to x
+    Set x1 to x plus rw
+    If x0 is below 0
+        Set x0 to 0
+    End if
+    If x1 is greater than w
+        Set x1 to w
+    End if
+    If x0 is at least x1
+        Return
+    End if
+    Set buf to result of mem read u64 with (ctx plus 0)
+    Set pitch to result of mem read u64 with (ctx plus 32)
+    Set row to buf plus y multiplied by pitch
+    Set inv to 255 minus alpha
+    Set fr to result of band with (result of bshr with (col, 16), 255)
+    Set fg to result of band with (result of bshr with (col, 8), 255)
+    Set fb to result of band with (col, 255)
+    Set cx to x0
+    While cx is below x1
+        Set addr to row plus cx multiplied by 4
+        Set bg to result of mem read u32 with (addr)
+        Set br to result of band with (result of bshr with (bg, 16), 255)
+        Set bgc to result of band with (result of bshr with (bg, 8), 255)
+        Set bb to result of band with (bg, 255)
+        Set rr to result of bshr with (fr multiplied by alpha plus br multiplied by inv plus 128, 8)
+        Set gg to result of bshr with (fg multiplied by alpha plus bgc multiplied by inv plus 128, 8)
+        Set b2 to result of bshr with (fb multiplied by alpha plus bb multiplied by inv plus 128, 8)
+        Run mem write u32 with addr, (result of bor with (result of bor with (result of bshl with (rr, 16), result of bshl with (gg, 8)), b2))
+        Increase cx by 1
+    End while
+End definition
+
+# Multi-layer feathered soft drop shadow under floating 3D cards, windows & dock
+Define gfx draw shadow rrect with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number
+    # Feathered 4-layer soft drop shadow around left, right, and bottom edges (zero redundant interior overdraw!)
+    Set layer to 4
+    While layer is at least 1
+        Set pad to layer multiplied by 3
+        Set yoff to layer multiplied by 3 plus 1
+        Set al to 46 minus layer multiplied by 9
+        # Bottom shadow band
+        Run gfx fill rect alpha with ctx, (x minus pad plus 4), (y plus rh), (rw plus pad multiplied by 2 minus 8), yoff, 0, al
+        # Left & right shadow margins
+        Run gfx fill rect alpha with ctx, (x minus pad), (y plus yoff), pad, (rh minus yoff), 0, al
+        Run gfx fill rect alpha with ctx, (x plus rw), (y plus yoff), pad, (rh minus yoff), 0, al
+        Decrease layer by 1
+    End while
+End definition
+
+# Subtle tighter drop shadow for 3D icons and buttons
+Define gfx draw shadow small with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number
+    Run gfx fill rrect alpha with ctx, (x minus 3), (y plus 5), (rw plus 6), (rh plus 3), 0, 24
+    Run gfx fill rrect alpha with ctx, (x minus 1), (y plus 3), (rw plus 2), (rh plus 1), 0, 42
+End definition
+
+# Smooth vertical-gradient rounded rectangle with alpha blending (glassmorphism & 3D surfaces)
+Define gfx fill rrect vgrad alpha with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and r0 as whole number and g0 as whole number and b0 as whole number and r1 as whole number and g1 as whole number and b1 as whole number and alpha as whole number
+    If rw is below 12 or rh is below 12
+        Return
+    End if
+    Set cy to 0
+    Set t to 0
+    Set acc to 0
+    While cy is below rh
+        Set inset to 0
+        If cy is 0 or cy is rh minus 1
+            Set inset to 4
+        Otherwise if cy is 1 or cy is rh minus 2
+            Set inset to 2
+        Otherwise if cy is 2 or cy is 3 or cy is rh minus 3 or cy is rh minus 4
+            Set inset to 1
+        End if
+        Set rr to r0 plus result of bshr with ((r1 minus r0) multiplied by t, 8)
+        If r1 is below r0
+            Set rr to r0 minus result of bshr with ((r0 minus r1) multiplied by t, 8)
+        End if
+        Set gg to g0 plus result of bshr with ((g1 minus g0) multiplied by t, 8)
+        If g1 is below g0
+            Set gg to g0 minus result of bshr with ((g0 minus g1) multiplied by t, 8)
+        End if
+        Set bb to b0 plus result of bshr with ((b1 minus b0) multiplied by t, 8)
+        If b1 is below b0
+            Set bb to b0 minus result of bshr with ((b0 minus b1) multiplied by t, 8)
+        End if
+        Increase acc by 256
+        While acc is at least rh
+            Decrease acc by rh
+            Increase t by 1
+        End while
+        If rr is below 0
+            Set rr to 0
+        End if
+        If rr is greater than 255
+            Set rr to 255
+        End if
+        If gg is below 0
+            Set gg to 0
+        End if
+        If gg is greater than 255
+            Set gg to 255
+        End if
+        If bb is below 0
+            Set bb to 0
+        End if
+        If bb is greater than 255
+            Set bb to 255
+        End if
+        Set col to result of gfx rgb with (rr, gg, bb)
+        Run gfx hline alpha with ctx, (x plus inset), (y plus cy), (rw minus inset multiplied by 2), col, alpha
+        Increase cy by 1
+    End while
+End definition
+
+# 3D Glassmorphic Card: feathered shadow + translucent gradient body + specular top rim + glass border
+Define gfx draw glass card with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and r0 as whole number and g0 as whole number and b0 as whole number and r1 as whole number and g1 as whole number and b1 as whole number and alpha as whole number
+    Run gfx draw shadow rrect with ctx, x, y, rw, rh
+    Run gfx fill rrect vgrad alpha with ctx, x, y, rw, rh, r0, g0, b0, r1, g1, b1, alpha
+    # Soft outer glass border
+    Run gfx hline alpha with ctx, (x plus 4), y, (rw minus 8), 11585535, 88
+    Run gfx hline alpha with ctx, (x plus 4), (y plus rh minus 1), (rw minus 8), 0, 120
+    # Crisp 1px top specular highlight rim (gives 3D physical glass thickness)
+    Run gfx hline alpha with ctx, (x plus 5), (y plus 1), (rw minus 10), 16777215, 72
+    Run gfx hline alpha with ctx, (x plus 6), (y plus 2), (rw minus 12), 16777215, 24
+    # Subtle side glass edges
+    Set sy to 4
+    While sy is below rh minus 4
+        Run gfx blendpx with ctx, x, (y plus sy), 11585535, 58
+        Run gfx blendpx with ctx, (x plus rw minus 1), (y plus sy), 11585535, 58
+        Increase sy by 1
+    End while
+End definition
+
+# 3D Sculpted Button: drop shadow + vertical gradient + top gloss sheen + bright specular rim + centered text
+Define gfx draw btn3d with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and r0 as whole number and g0 as whole number and b0 as whole number and r1 as whole number and g1 as whole number and b1 as whole number and label as text
+    Run gfx draw shadow small with ctx, x, y, rw, rh
+    Run gfx fill rrect vgrad alpha with ctx, x, y, rw, rh, r0, g0, b0, r1, g1, b1, 255
+    # Top glossy sheen band
+    Set gh to result of bshr with (rh, 1) minus 2
+    If gh is greater than 2
+        Run gfx fill rrect vgrad alpha with ctx, (x plus 2), (y plus 1), (rw minus 4), gh, 255, 255, 255, 255, 255, 255, 28
+    End if
+    # Specular top rim & bottom bevel
+    Run gfx hline alpha with ctx, (x plus 4), (y plus 1), (rw minus 8), 16777215, 115
+    Run gfx hline alpha with ctx, (x plus 4), (y plus rh minus 1), (rw minus 8), 0, 90
+    Set tw to result of gfx measure str with (ctx, label, 0)
+    Set tx to x plus result of bshr with (rw minus tw, 1)
+    Set ty to y plus result of bshr with (rh minus 16, 1)
+    Run gfx draw str with ctx, tx, (ty plus 1), label, 855832
+    Run gfx draw str with ctx, tx, ty, label, 16777215
+End definition
+
+# 3D Sculpted Squircle Icon Body (for Desktop & Dock icons)
+Define gfx draw squircle3d with ctx as whole number and x as whole number and y as whole number and sz as whole number and r0 as whole number and g0 as whole number and b0 as whole number and r1 as whole number and g1 as whole number and b1 as whole number
+    Run gfx draw shadow small with ctx, x, y, sz, sz
+    Run gfx fill rrect vgrad alpha with ctx, x, y, sz, sz, r0, g0, b0, r1, g1, b1, 255
+    # Upper glossy 3D highlight dome
+    Set gh to result of bshr with (sz, 1) minus 4
+    If gh is greater than 4
+        Run gfx fill rrect vgrad alpha with ctx, (x plus 3), (y plus 2), (sz minus 6), gh, 255, 255, 255, 255, 255, 255, 36
+    End if
+    # Crisp 1px top specular rim & bottom shadow lip
+    Run gfx hline alpha with ctx, (x plus 4), (y plus 1), (sz minus 8), 16777215, 128
+    Run gfx hline alpha with ctx, (x plus 4), (y plus sz minus 1), (sz minus 8), 0, 110
 End definition

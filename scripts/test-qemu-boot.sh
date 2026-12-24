@@ -304,13 +304,22 @@ wait_marker("[FLOW-UI] HOME_SCREEN_RENDERED", 10.0)
 time.sleep(0.3)
 send_mon("screendump build/verify/flow-home-screen.ppm")
 
-# 4. Open FlowBrowser v0.3 showing live PQC-TLS 1.3 HTTPS 200 page!
+# 4. Open Full-Window FlowBrowser v1.0 showing LIVE public-internet https://example.com/ (RFC 8446 TLS 1.3 + FlowCSS v1)!
 type_cmd("open browser")
+wait_marker("[FLOW-UI] ANIM_TRANSITION_OK", 15.0)
 time.sleep(0.4)
+send_mon("screendump build/verify/flow-browser-live.ppm")
 send_mon("screendump build/verify/flow-desktop-boot.ppm")
+
+# 4b. Verify FlowCSS v1 + FlowJS v1 live DOM mutation in FlowBrowser Lab!
+type_cmd("browse-lab")
+wait_marker("[FLOW-JS] SCRIPT_EXECUTED_OK", 15.0)
+time.sleep(0.4)
+send_mon("screendump build/verify/flow-browser-lab.ppm")
 
 # 5. Persist user file to ATA disk, test FlowGuard unsigned exec block + EICAR quarantine + ps!
 type_cmd("save")
+time.sleep(0.6)
 wait_marker("[VAULTFS] DISK_SAVED_OK", 15.0)
 type_cmd("exec")
 wait_marker("[FLOWGUARD] EXEC_BLOCKED_UNSIGNED", 15.0)
@@ -325,7 +334,7 @@ send_mon("screendump build/verify/flow-guard-view.ppm")
 send_mon("quit")
 s.close()
 
-for name in ("flow-bios-boot", "flow-oobe-setup", "flow-home-screen", "flow-desktop-boot", "flow-guard-view"):
+for name in ("flow-bios-boot", "flow-oobe-setup", "flow-home-screen", "flow-browser-live", "flow-browser-lab", "flow-desktop-boot", "flow-guard-view"):
     ppm = f"build/verify/{name}.ppm"
     png = f"docs/verification/{name}.png"
     if os.path.exists(ppm):
@@ -336,7 +345,7 @@ PYEOF
 wait "$QEMU_PID" 2>/dev/null || true
 QEMU_PID=""
 
-for m in     "[FLOW-BIOS] PQC_SIG_VERIFIED"     "[FLOW-KERNEL] GDT_LOADED_OK"     "[FLOW-KERNEL] IDT_LOADED_OK"     "[FLOW-KERNEL] PAGING_CR3_VERIFIED"     "[FLOW-KERNEL] SCHEDULER_TASKS_READY"     "[FLOW-NET] NIC_E1000_READY"     "[FLOW-NET] DNS_RESOLVED"     "[FLOW-TLS] PQC_HANDSHAKE_OK"     "[FLOW-BROWSER] HTTPS_PQC_200_RENDERED"     "[FLOW-OOBE] FIRST_BOOT_SETUP_STARTED"     "[FLOW-OOBE] SETUP_COMPLETE_SAVED"     "[FLOW-UI] HOME_SCREEN_RENDERED"     "[VAULTFS] DISK_SAVED_OK"     "[FLOWGUARD] EXEC_BLOCKED_UNSIGNED"     "[FLOWGUARD] FLOWGUARD_THREAT_QUARANTINED"     "[FLOW-KERNEL] PS_5_TASKS_ACTIVE"; do
+for m in     "[FLOW-BIOS] PQC_SIG_VERIFIED"     "[FLOW-KERNEL] GDT_LOADED_OK"     "[FLOW-KERNEL] IDT_LOADED_OK"     "[FLOW-KERNEL] PAGING_CR3_VERIFIED"     "[FLOW-KERNEL] SCHEDULER_TASKS_READY"     "[FLOW-NET] NIC_E1000_READY"     "[FLOW-NET] DNS_RESOLVED"     "[FLOW-TLS] PQC_HANDSHAKE_OK"     "[FLOW-BROWSER] HTTPS_PQC_200_RENDERED"     "[FLOW-OOBE] FIRST_BOOT_SETUP_STARTED"     "[FLOW-OOBE] SETUP_COMPLETE_SAVED"     "[FLOW-UI] HOME_SCREEN_RENDERED"     "[VAULTFS] DISK_SAVED_OK"     "[FLOWGUARD] EXEC_BLOCKED_UNSIGNED"     "[FLOWGUARD] FLOWGUARD_THREAT_QUARANTINED"     "[FLOW-KERNEL] PS_5_TASKS_ACTIVE" "[FLOW-TLS] TLS13_HANDSHAKE_OK" "[FLOW-TLS] TLS13_LIVE_INTERNET_OK" "[FLOW-BROWSER] LIVE_PAGE_RENDERED" "[FLOW-CSS] STYLES_APPLIED_OK" "[FLOW-JS] SCRIPT_EXECUTED_OK" "[FLOW-UI] ANIM_TRANSITION_OK"; do
     grep -Fq "$m" "$SERIAL1" || { echo "FAIL: Boot #1 missing $m"; cat "$SERIAL1"; exit 1; }
 done
 echo "PASS: Boot #1 verified ALL Milestone 1–4 proofs!"

@@ -1,0 +1,270 @@
+# Pure-Flow RFC 7748 X25519 Elliptic Curve Diffie-Hellman over GF(2^255 - 19)
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# Field element representation: 16 non-negative i64 limbs (128 bytes), radix 2^16.
+
+Define x25519 fe clr with po as whole number
+    Set i to 0
+    While i is below 16
+        Run mem write u64 with (po plus i multiplied by 8), 0
+        Increase i by 1
+    End while
+End definition
+
+Define x25519 fe set1 with po as whole number
+    Run x25519 fe clr with po
+    Run mem write u64 with po, 1
+End definition
+
+Define x25519 fe copy with po as whole number and pa as whole number
+    Set i to 0
+    While i is below 16
+        Run mem write u64 with (po plus i multiplied by 8), (result of mem read u64 with (pa plus i multiplied by 8))
+        Increase i by 1
+    End while
+End definition
+
+Define x25519 fe car with po as whole number
+    Set pass to 0
+    While pass is below 2
+        Set i to 0
+        While i is below 16
+            Set v to result of mem read u64 with (po plus i multiplied by 8)
+            Set cv to result of bshr with (v, 16)
+            Run mem write u64 with (po plus i multiplied by 8), (result of band with (v, 65535))
+            If i is below 15
+                Set nxt to result of mem read u64 with (po plus (i plus 1) multiplied by 8)
+                Run mem write u64 with (po plus (i plus 1) multiplied by 8), (nxt plus cv)
+            Otherwise
+                Set v0 to result of mem read u64 with (po)
+                Run mem write u64 with po, (v0 plus cv multiplied by 38)
+            End if
+            Increase i by 1
+        End while
+        Increase pass by 1
+    End while
+End definition
+
+Define x25519 fe sum with po as whole number and pa as whole number and pb as whole number
+    Set i to 0
+    While i is below 16
+        Set va to result of mem read u64 with (pa plus i multiplied by 8)
+        Set vb to result of mem read u64 with (pb plus i multiplied by 8)
+        Run mem write u64 with (po plus i multiplied by 8), (va plus vb)
+        Increase i by 1
+    End while
+    Run x25519 fe car with po
+End definition
+
+Define x25519 fe dif with po as whole number and pa as whole number and pb as whole number
+    Set va0 to result of mem read u64 with (pa)
+    Set vb0 to result of mem read u64 with (pb)
+    Run mem write u64 with po, (va0 plus 130996 minus vb0)
+    Set i to 1
+    While i is below 16
+        Set va to result of mem read u64 with (pa plus i multiplied by 8)
+        Set vb to result of mem read u64 with (pb plus i multiplied by 8)
+        Run mem write u64 with (po plus i multiplied by 8), (va plus 131070 minus vb)
+        Increase i by 1
+    End while
+    Run x25519 fe car with po
+End definition
+
+Define x25519 fe prd with po as whole number and pa as whole number and pb as whole number and tbuf as whole number
+    Set i to 0
+    While i is below 31
+        Run mem write u64 with (tbuf plus i multiplied by 8), 0
+        Increase i by 1
+    End while
+    Set i to 0
+    While i is below 16
+        Set ai to result of mem read u64 with (pa plus i multiplied by 8)
+        Set j to 0
+        While j is below 16
+            Set bj to result of mem read u64 with (pb plus j multiplied by 8)
+            Set idx to (i plus j) multiplied by 8
+            Set cur to result of mem read u64 with (tbuf plus idx)
+            Run mem write u64 with (tbuf plus idx), (cur plus ai multiplied by bj)
+            Increase j by 1
+        End while
+        Increase i by 1
+    End while
+    Set i to 0
+    While i is below 15
+        Set lo to result of mem read u64 with (tbuf plus i multiplied by 8)
+        Set hi to result of mem read u64 with (tbuf plus (i plus 16) multiplied by 8)
+        Run mem write u64 with (po plus i multiplied by 8), (lo plus hi multiplied by 38)
+        Increase i by 1
+    End while
+    Run mem write u64 with (po plus 120), (result of mem read u64 with (tbuf plus 120))
+    Run x25519 fe car with po
+End definition
+
+Define x25519 fe m121665 with po as whole number and pa as whole number
+    Set i to 0
+    While i is below 16
+        Set va to result of mem read u64 with (pa plus i multiplied by 8)
+        Run mem write u64 with (po plus i multiplied by 8), (va multiplied by 121665)
+        Increase i by 1
+    End while
+    Run x25519 fe car with po
+End definition
+
+Define x25519 fe cswap with pp as whole number and pq as whole number and bitv as whole number
+    Set mask to 0 minus bitv
+    Set i to 0
+    While i is below 16
+        Set vp to result of mem read u64 with (pp plus i multiplied by 8)
+        Set vq to result of mem read u64 with (pq plus i multiplied by 8)
+        Set tv to result of band with (result of bxor with (vp, vq), mask)
+        Run mem write u64 with (pp plus i multiplied by 8), (result of bxor with (vp, tv))
+        Run mem write u64 with (pq plus i multiplied by 8), (result of bxor with (vq, tv))
+        Increase i by 1
+    End while
+End definition
+
+Define x25519 fe unpack with po as whole number and in32 as whole number
+    Set i to 0
+    While i is below 16
+        Set b0 to result of mem read u8 with (in32 plus i multiplied by 2)
+        Set b1 to result of mem read u8 with (in32 plus i multiplied by 2 plus 1)
+        If i is 15
+            Set b1 to result of band with (b1, 127)
+        End if
+        Run mem write u64 with (po plus i multiplied by 8), (b0 plus result of bshl with (b1, 8))
+        Increase i by 1
+    End while
+End definition
+
+Define x25519 fe pack with out32 as whole number and pn as whole number and pt as whole number and pm as whole number
+    Run x25519 fe copy with pt, pn
+    Run x25519 fe car with pt
+    Run x25519 fe car with pt
+    Set hi to result of mem read u64 with (pt plus 120)
+    Set top to result of bshr with (hi, 15)
+    Run mem write u64 with (pt plus 120), (result of band with (hi, 32767))
+    Run mem write u64 with pt, (result of mem read u64 with (pt) plus top multiplied by 19)
+    Run x25519 fe car with pt
+
+    Set pass to 0
+    While pass is below 2
+        Set borrow to 0
+        Set i to 0
+        While i is below 16
+            Set pv to 65535
+            If i is 0
+                Set pv to 65517
+            End if
+            If i is 15
+                Set pv to 32767
+            End if
+            Set tv to result of mem read u64 with (pt plus i multiplied by 8)
+            Set diff to tv minus pv minus borrow
+            If diff is below 0
+                Run mem write u64 with (pm plus i multiplied by 8), (diff plus 65536)
+                Set borrow to 1
+            Otherwise
+                Run mem write u64 with (pm plus i multiplied by 8), diff
+                Set borrow to 0
+            End if
+            Increase i by 1
+        End while
+        Set sw to 1 minus borrow
+        Run x25519 fe cswap with pt, pm, sw
+        Increase pass by 1
+    End while
+
+    Set i to 0
+    While i is below 16
+        Set v to result of mem read u64 with (pt plus i multiplied by 8)
+        Run mem write u8 with (out32 plus i multiplied by 2), (result of band with (v, 255))
+        Run mem write u8 with (out32 plus i multiplied by 2 plus 1), (result of band with (result of bshr with (v, 8), 255))
+        Increase i by 1
+    End while
+End definition
+
+Define x25519 fe inv with po as whole number and pa as whole number and pc as whole number and tbuf as whole number
+    Run x25519 fe copy with pc, pa
+    Set i to 253
+    While i is at least 0
+        Run x25519 fe prd with pc, pc, pc, tbuf
+        If i is not 2 and i is not 4
+            Run x25519 fe prd with pc, pc, pa, tbuf
+        End if
+        Decrease i by 1
+    End while
+    Run x25519 fe copy with po, pc
+End definition
+
+Define x25519 scalarmult with out32 as whole number and k32 as whole number and u32 as whole number and scr as whole number
+    Set x1 to scr plus 0
+    Set x2 to scr plus 128
+    Set z2 to scr plus 256
+    Set x3 to scr plus 384
+    Set z3 to scr plus 512
+    Set pa to scr plus 640
+    Set pb to scr plus 768
+    Set pc to scr plus 896
+    Set pd to scr plus 1024
+    Set pe to scr plus 1152
+    Set pf to scr plus 1280
+    Set pg to scr plus 1408
+    Set tbuf to scr plus 1536
+    Set cl to scr plus 1792
+
+    Run pqc memcpy with cl, k32, 32
+    Run mem write u8 with cl, (result of band with (result of mem read u8 with (cl), 248))
+    Run mem write u8 with (cl plus 31), (result of bor with (result of band with (result of mem read u8 with (cl plus 31), 127), 64))
+
+    Run x25519 fe unpack with x1, u32
+    Run x25519 fe set1 with x2
+    Run x25519 fe clr with z2
+    Run x25519 fe copy with x3, x1
+    Run x25519 fe set1 with z3
+
+    Set sw to 0
+    Set pos to 254
+    While pos is at least 0
+        Set bidx to result of bshr with (pos, 3)
+        Set bitpos to result of band with (pos, 7)
+        Set rv to result of band with (result of bshr with (result of mem read u8 with (cl plus bidx), bitpos), 1)
+        Set sw to result of bxor with (sw, rv)
+        Run x25519 fe cswap with x2, x3, sw
+        Run x25519 fe cswap with z2, z3, sw
+        Set sw to rv
+
+        Run x25519 fe sum with pa, x2, z2
+        Run x25519 fe prd with pf, pa, pa, tbuf
+        Run x25519 fe dif with pb, x2, z2
+        Run x25519 fe prd with pg, pb, pb, tbuf
+        Run x25519 fe dif with pe, pf, pg
+        Run x25519 fe sum with pc, x3, z3
+        Run x25519 fe dif with pd, x3, z3
+        Run x25519 fe prd with pd, pd, pa, tbuf
+        Run x25519 fe prd with pc, pc, pb, tbuf
+        Run x25519 fe sum with x3, pd, pc
+        Run x25519 fe prd with x3, x3, x3, tbuf
+        Run x25519 fe dif with z3, pd, pc
+        Run x25519 fe prd with z3, z3, z3, tbuf
+        Run x25519 fe prd with z3, z3, x1, tbuf
+        Run x25519 fe prd with x2, pf, pg, tbuf
+        Run x25519 fe m121665 with pc, pe
+        Run x25519 fe sum with pc, pc, pf
+        Run x25519 fe prd with z2, pe, pc, tbuf
+
+        Decrease pos by 1
+    End while
+
+    Run x25519 fe cswap with x2, x3, sw
+    Run x25519 fe cswap with z2, z3, sw
+
+    Run x25519 fe inv with pc, z2, pa, tbuf
+    Run x25519 fe prd with x2, x2, pc, tbuf
+    Run x25519 fe pack with out32, x2, pa, pb
+End definition
+
+Define x25519 pubkey with pub32 as whole number and priv32 as whole number and scr as whole number
+    Set bp to scr plus 1856
+    Run pqc memzero with bp, 32
+    Run mem write u8 with bp, 9
+    Run x25519 scalarmult with pub32, priv32, bp, scr
+End definition

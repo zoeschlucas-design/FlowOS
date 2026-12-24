@@ -310,3 +310,591 @@ Define tls13 https get with net base as whole number and rx tmp as whole number 
     Run com1 putln with "[FLOW-BROWSER] HTTPS_PQC_200_RENDERED"
     Return pt len
 End definition
+
+# ==============================================================================
+# Standard RFC 8446 TLS 1.3 Client (X25519 + TLS_CHACHA20_POLY1305_SHA256)
+# Connects over Pure-Flow e1000 TCP to real public-internet HTTPS servers (port 443).
+# Uses dedicated 64 KiB workspace at tls_live (bss + 720896):
+#   +0..31       : c_priv (32 B)
+#   +32..63      : c_pub (32 B)
+#   +64..95      : s_pub (32 B)
+#   +96..127     : shared_secret (32 B)
+#   +128..159    : zeros32 (32 B)
+#   +160..191    : empty_sha256 (32 B)
+#   +192..223    : early_secret (32 B)
+#   +224..255    : derived_secret (32 B)
+#   +256..287    : handshake_secret (32 B)
+#   +288..319    : c_hs_secret (32 B)
+#   +320..351    : s_hs_secret (32 B)
+#   +352..383    : c_hs_key (32 B)
+#   +384..399    : c_hs_iv (12 B)
+#   +400..431    : s_hs_key (32 B)
+#   +432..447    : s_hs_iv (12 B)
+#   +448..479    : master_secret (32 B)
+#   +480..511    : c_ap_secret (32 B)
+#   +512..543    : s_ap_secret (32 B)
+#   +544..575    : c_ap_key (32 B)
+#   +576..591    : c_ap_iv (12 B)
+#   +592..623    : s_ap_key (32 B)
+#   +624..639    : s_ap_iv (12 B)
+#   +640..671    : thash (32 B)
+#   +672..703    : fin_key (32 B)
+#   +704..735    : verify_data (32 B)
+#   +736..767    : nonce_tmp (12 B) + tag_tmp (16 B at +752)
+#   +768..895    : hkdf_info_tmp (128 B)
+#   +896..927    : tcp_sa (seq, ack, fin_seen, rx_len)
+#   +1024..2047  : tx_rec (1024 B)
+#   +2048..18431 : transcript_buf (16 KiB)
+#   +18432..34815: dec_buf (16 KiB)
+#   +34816..65535: rx_stream (30 KiB)
+# ==============================================================================
+
+Define tls13 hkdf label with secret as whole number and lbl as text and ctx ptr as whole number and ctx len as whole number and out ptr as whole number and out len as whole number and tmp as whole number and scr as whole number
+    Run net put be16 with (tmp plus 0), out len
+    Set llen to length of lbl
+    Run mem write u8 with (tmp plus 2), (6 plus llen)
+    Run mem write u8 with (tmp plus 3), 116
+    Run mem write u8 with (tmp plus 4), 108
+    Run mem write u8 with (tmp plus 5), 115
+    Run mem write u8 with (tmp plus 6), 49
+    Run mem write u8 with (tmp plus 7), 51
+    Run mem write u8 with (tmp plus 8), 32
+    Set i to 1
+    While i is at most llen
+        Run mem write u8 with (tmp plus 8 plus i), (byte i of lbl)
+        Increase i by 1
+    End while
+    Set pos to 9 plus llen
+    Run mem write u8 with (tmp plus pos), ctx len
+    Increase pos by 1
+    If ctx len is greater than 0
+        Run pqc memcpy with (tmp plus pos), ctx ptr, ctx len
+        Increase pos by ctx len
+    End if
+    Run hkdf sha256 expand with secret, tmp, pos, out ptr, out len, scr
+End definition
+
+# Poll TCP stream until rx_buf has at least need_bytes (from rx_pos) or FIN/timeout.
+# sa layout: +0 seq, +8 ack, +16 fin_seen, +24 rx_total
+Define tls13 stream ensure with net base as whole number and rx tmp as whole number and sport as whole number and dst port as whole number and sa ptr as whole number and rx buf as whole number and rx max as whole number and need total as whole number returning whole number
+    Set seq to result of mem read u64 with (sa ptr plus 0)
+    Set ack to result of mem read u64 with (sa ptr plus 8)
+    Set fin to result of mem read u64 with (sa ptr plus 16)
+    Set tot to result of mem read u64 with (sa ptr plus 24)
+    If tot is at least need total or fin is 1
+        Return tot
+    End if
+    Set idle to 0
+    While idle is below 900000
+        Set rlen to result of e1000 poll rx with (net base, rx tmp)
+        If rlen is at least 54
+            If result of net rd be16 with (rx tmp plus 12) is 2048 and result of mem read u8 with (rx tmp plus 23) is 6
+                Set ihl to result of band with (result of mem read u8 with (rx tmp plus 14), 15) multiplied by 4
+                Set tot ip to result of net rd be16 with (rx tmp plus 16)
+                Set th to rx tmp plus 14 plus ihl
+                If result of net rd be16 with (th plus 2) is sport
+                    Set doff to result of bshr with (result of mem read u8 with (th plus 12), 4) multiplied by 4
+                    Set fl to result of mem read u8 with (th plus 13)
+                    Set plen to tot ip minus ihl minus doff
+                    Set pseq to result of net rd be32 with (th plus 4)
+                    If plen is greater than 0 and pseq is ack
+                        Set copy n to plen
+                        If tot plus copy n is greater than rx max
+                            Set copy n to rx max minus tot
+                        End if
+                        If copy n is greater than 0
+                            Run pqc memcpy with (rx buf plus tot), (th plus doff), copy n
+                            Increase tot by copy n
+                        End if
+                        Increase ack by plen
+                        Run net send tcp with net base, sport, dst port, seq, ack, 16, 0, 0
+                        Set idle to 0
+                    End if
+                    If result of band with (fl, 1) is 1
+                        Increase ack by 1
+                        Run net send tcp with net base, sport, dst port, seq, ack, 16, 0, 0
+                        Set fin to 1
+                        Break
+                    End if
+                    If result of band with (fl, 4) is 4
+                        Set fin to 1
+                        Break
+                    End if
+                    If tot is at least need total
+                        Break
+                    End if
+                End if
+            End if
+        End if
+        Run cpu pause
+        Increase idle by 1
+    End while
+    Run mem write u64 with (sa ptr plus 0), seq
+    Run mem write u64 with (sa ptr plus 8), ack
+    Run mem write u64 with (sa ptr plus 16), fin
+    Run mem write u64 with (sa ptr plus 24), tot
+    Return tot
+End definition
+
+# Perform real RFC 8446 TLS 1.3 HTTPS GET against dst_ip:dst_port (SNI = host_ptr[0..host_len])
+# Returns decrypted HTTP response length in out_buf (0 on failure).
+Define tls13 live https get with net base as whole number and rx tmp as whole number and tl as whole number and pool ptr as whole number and dst ip as whole number and dst port as whole number and host ptr as whole number and host len as whole number and path ptr as whole number and path len as whole number and out buf as whole number and max out as whole number and scr as whole number returning whole number
+    Set ctl to net base plus 384
+    If result of mem read u64 with (ctl plus 8) is 0
+        Return 0
+    End if
+    If result of net arp resolve gw with (net base, rx tmp) is 0
+        Return 0
+    End if
+
+    Run pqc memzero with tl, 1024
+    Set saved dst to result of mem read u64 with (ctl plus 64)
+    Run mem write u64 with (ctl plus 64), dst ip
+
+    # 1. Generate ephemeral X25519 keypair from CSPRNG + RDTSC
+    Set c priv to tl plus 0
+    Set c pub to tl plus 32
+    Set s pub to tl plus 64
+    Set ss to tl plus 96
+    Set z32 to tl plus 128
+    Set esha to tl plus 160
+    Set early s to tl plus 192
+    Set deriv s to tl plus 224
+    Set hs s to tl plus 256
+    Set c hs s to tl plus 288
+    Set s hs s to tl plus 320
+    Set c hs k to tl plus 352
+    Set c hs iv to tl plus 384
+    Set s hs k to tl plus 400
+    Set s hs iv to tl plus 432
+    Set m s to tl plus 448
+    Set c ap s to tl plus 480
+    Set s ap s to tl plus 512
+    Set c ap k to tl plus 544
+    Set c ap iv to tl plus 576
+    Set s ap k to tl plus 592
+    Set s ap iv to tl plus 624
+    Set thash to tl plus 640
+    Set fin k to tl plus 672
+    Set vdata to tl plus 704
+    Set ntmp to tl plus 736
+    Set ttmp to tl plus 752
+    Set htmp to tl plus 768
+    Set sa ptr to tl plus 896
+    Set tx rec to tl plus 1024
+    Set tr buf to tl plus 2048
+    Set dec buf to tl plus 18432
+    Set rx buf to tl plus 34816
+    Set rx max to 30000
+
+    Run mem write u64 with (htmp plus 0), (result of cpu rdtsc)
+    Run mem write u64 with (htmp plus 8), (result of cpu rdrand64)
+    Run pqc memcpy with (htmp plus 16), pool ptr, 32
+    Run shake256 with htmp, 48, c priv, 32, scr
+    Run x25519 pubkey with c pub, c priv, scr
+    Run sha256 hash with z32, 0, esha, scr
+
+    # 2. TCP 3-way handshake to dst_ip:dst_port
+    Set sport to 50100 plus result of band with (result of cpu rdtsc, 1023)
+    Set seq to 412345678
+    Set ack to 0
+    Run net send tcp with net base, sport, dst port, seq, 0, 2, 0, 0
+    Increase seq by 1
+
+    Set conn ok to 0
+    Set tries to 0
+    While tries is below 900000
+        Set rlen to result of e1000 poll rx with (net base, rx tmp)
+        If rlen is at least 54 and result of net rd be16 with (rx tmp plus 12) is 2048 and result of mem read u8 with (rx tmp plus 23) is 6
+            Set ihl to result of band with (result of mem read u8 with (rx tmp plus 14), 15) multiplied by 4
+            Set th to rx tmp plus 14 plus ihl
+            If result of net rd be16 with (th plus 0) is dst port and result of net rd be16 with (th plus 2) is sport
+                Set fl to result of mem read u8 with (th plus 13)
+                If result of band with (fl, 18) is 18
+                    Set ack to result of net rd be32 with (th plus 4) plus 1
+                    Set conn ok to 1
+                    Break
+                End if
+            End if
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+    If conn ok is 0
+        Run mem write u64 with (ctl plus 64), saved dst
+        Return 0
+    End if
+    Run net send tcp with net base, sport, dst port, seq, ack, 16, 0, 0
+
+    # 3. Build RFC 8446 ClientHello in tx_rec (record hdr at +0..4, handshake body at +5..)
+    Set p to 5
+    # Handshake header: type=1, len24 placeholder
+    Run mem write u8 with (tx rec plus p), 1
+    Run mem write u8 with (tx rec plus p plus 1), 0
+    Run mem write u8 with (tx rec plus p plus 2), 0
+    Run mem write u8 with (tx rec plus p plus 3), 0
+    Increase p by 4
+    # legacy_version = 0x0303
+    Run net put be16 with (tx rec plus p), 771
+    Increase p by 2
+    # client_random (32 B)
+    Run shake256 with c pub, 32, (tx rec plus p), 32, scr
+    Increase p by 32
+    # legacy_session_id (32 B for middlebox compatibility)
+    Run mem write u8 with (tx rec plus p), 32
+    Increase p by 1
+    Run shake256 with (tx rec plus 11), 32, (tx rec plus p), 32, scr
+    Increase p by 32
+    # cipher_suites: length 2, TLS_CHACHA20_POLY1305_SHA256 (0x1303 = 4867)
+    Run net put be16 with (tx rec plus p), 2
+    Run net put be16 with (tx rec plus p plus 2), 4867
+    Increase p by 4
+    # legacy_compression_methods: length 1, null (0)
+    Run mem write u8 with (tx rec plus p), 1
+    Run mem write u8 with (tx rec plus p plus 1), 0
+    Increase p by 2
+
+    # Extensions length placeholder
+    Set ext len pos to p
+    Increase p by 2
+    Set ext start to p
+
+    # Ext 1: server_name (0x0000)
+    Run net put be16 with (tx rec plus p), 0
+    Run net put be16 with (tx rec plus p plus 2), (host len plus 5)
+    Run net put be16 with (tx rec plus p plus 4), (host len plus 3)
+    Run mem write u8 with (tx rec plus p plus 6), 0
+    Run net put be16 with (tx rec plus p plus 7), host len
+    Run pqc memcpy with (tx rec plus p plus 9), host ptr, host len
+    Increase p by (9 plus host len)
+
+    # Ext 2: supported_groups (0x000a = 10) -> [x25519 = 29]
+    Run net put be16 with (tx rec plus p), 10
+    Run net put be16 with (tx rec plus p plus 2), 4
+    Run net put be16 with (tx rec plus p plus 4), 2
+    Run net put be16 with (tx rec plus p plus 6), 29
+    Increase p by 8
+
+    # Ext 3: signature_algorithms (0x000d = 13) -> [0x0403, 0x0804, 0x0401, 0x0807]
+    Run net put be16 with (tx rec plus p), 13
+    Run net put be16 with (tx rec plus p plus 2), 10
+    Run net put be16 with (tx rec plus p plus 4), 8
+    Run net put be16 with (tx rec plus p plus 6), 1027
+    Run net put be16 with (tx rec plus p plus 8), 2052
+    Run net put be16 with (tx rec plus p plus 10), 1025
+    Run net put be16 with (tx rec plus p plus 12), 2055
+    Increase p by 14
+
+    # Ext 4: supported_versions (0x002b = 43) -> [TLS 1.3 = 0x0304 = 772]
+    Run net put be16 with (tx rec plus p), 43
+    Run net put be16 with (tx rec plus p plus 2), 3
+    Run mem write u8 with (tx rec plus p plus 4), 2
+    Run net put be16 with (tx rec plus p plus 5), 772
+    Increase p by 7
+
+    # Ext 5: key_share (0x0033 = 51) -> x25519 (29), 32 bytes c_pub
+    Run net put be16 with (tx rec plus p), 51
+    Run net put be16 with (tx rec plus p plus 2), 38
+    Run net put be16 with (tx rec plus p plus 4), 36
+    Run net put be16 with (tx rec plus p plus 6), 29
+    Run net put be16 with (tx rec plus p plus 8), 32
+    Run pqc memcpy with (tx rec plus p plus 10), c pub, 32
+    Increase p by 42
+
+    # Patch lengths
+    Set ext tot to p minus ext start
+    Run net put be16 with (tx rec plus ext len pos), ext tot
+    Set ch body len to p minus 5
+    Set ch hs payload to ch body len minus 4
+    Run mem write u8 with (tx rec plus 6), (result of band with (result of bshr with (ch hs payload, 16), 255))
+    Run mem write u8 with (tx rec plus 7), (result of band with (result of bshr with (ch hs payload, 8), 255))
+    Run mem write u8 with (tx rec plus 8), (result of band with (ch hs payload, 255))
+    # TLS record header: 0x16, 0x03, 0x01, ch_body_len
+    Run mem write u8 with (tx rec plus 0), 22
+    Run mem write u8 with (tx rec plus 1), 3
+    Run mem write u8 with (tx rec plus 2), 1
+    Run net put be16 with (tx rec plus 3), ch body len
+
+    # Transcript starts with ClientHello handshake message
+    Run pqc memcpy with tr buf, (tx rec plus 5), ch body len
+    Set tr len to ch body len
+
+    # Send ClientHello
+    Run net send tcp with net base, sport, dst port, seq, ack, 24, tx rec, p
+    Increase seq by p
+
+    # 4. Stream-receive ServerHello & extract server X25519 key_share
+    Run mem write u64 with (sa ptr plus 0), seq
+    Run mem write u64 with (sa ptr plus 8), ack
+    Run mem write u64 with (sa ptr plus 16), 0
+    Run mem write u64 with (sa ptr plus 24), 0
+    Set rpos to 0
+
+    Set avail to result of tls13 stream ensure with (net base, rx tmp, sport, dst port, sa ptr, rx buf, rx max, 5)
+    If avail is below 5 or result of mem read u8 with (rx buf plus 0) is not 22
+        Run mem write u64 with (ctl plus 64), saved dst
+        Return 0
+    End if
+    Set sh rec len to result of net rd be16 with (rx buf plus 3)
+    Set avail to result of tls13 stream ensure with (net base, rx tmp, sport, dst port, sa ptr, rx buf, rx max, (5 plus sh rec len))
+    If avail is below (5 plus sh rec len)
+        Run mem write u64 with (ctl plus 64), saved dst
+        Return 0
+    End if
+    Set sh ptr to rx buf plus 5
+    If result of mem read u8 with (sh ptr plus 0) is not 2
+        Run mem write u64 with (ctl plus 64), saved dst
+        Return 0
+    End if
+    # Append ServerHello to transcript
+    Run pqc memcpy with (tr buf plus tr len), sh ptr, sh rec len
+    Increase tr len by sh rec len
+    Set rpos to 5 plus sh rec len
+
+    # Parse ServerHello extensions to find X25519 key_share (0x0033, group 0x001d)
+    Set sid len to result of mem read u8 with (sh ptr plus 38)
+    Set epos to 39 plus sid len plus 3
+    Set eend to epos plus 2 plus result of net rd be16 with (sh ptr plus epos)
+    Increase epos by 2
+    Set got spub to 0
+    While epos plus 4 is at most eend and epos plus 4 is at most sh rec len
+        Set etype to result of net rd be16 with (sh ptr plus epos)
+        Set elen to result of net rd be16 with (sh ptr plus epos plus 2)
+        If etype is 51 and elen is at least 36
+            Set grp to result of net rd be16 with (sh ptr plus epos plus 4)
+            Set klen to result of net rd be16 with (sh ptr plus epos plus 6)
+            If grp is 29 and klen is 32
+                Run pqc memcpy with s pub, (sh ptr plus epos plus 8), 32
+                Set got spub to 1
+                Break
+            End if
+        End if
+        Increase epos by (4 plus elen)
+    End while
+    If got spub is 0
+        Run mem write u64 with (ctl plus 64), saved dst
+        Return 0
+    End if
+
+    # 5. X25519 ECDH + RFC 8446 Section 7.1 Handshake Key Schedule
+    Run x25519 scalarmult with ss, c priv, s pub, scr
+    Run hkdf sha256 extract with z32, 32, z32, 32, early s, scr
+    Run tls13 hkdf label with early s, "derived", esha, 32, deriv s, 32, htmp, scr
+    Run hkdf sha256 extract with deriv s, 32, ss, 32, hs s, scr
+    Run sha256 hash with tr buf, tr len, thash, scr
+    Run tls13 hkdf label with hs s, "c hs traffic", thash, 32, c hs s, 32, htmp, scr
+    Run tls13 hkdf label with hs s, "s hs traffic", thash, 32, s hs s, 32, htmp, scr
+    Run tls13 hkdf label with c hs s, "key", z32, 0, c hs k, 32, htmp, scr
+    Run tls13 hkdf label with c hs s, "iv", z32, 0, c hs iv, 12, htmp, scr
+    Run tls13 hkdf label with s hs s, "key", z32, 0, s hs k, 32, htmp, scr
+    Run tls13 hkdf label with s hs s, "iv", z32, 0, s hs iv, 12, htmp, scr
+
+    # 6. Decrypt server encrypted handshake records until Server Finished (htype=20)
+    Set s hs seq to 0
+    Set got sfin to 0
+    Set hs iter to 0
+    While got sfin is 0 and hs iter is below 24
+        Increase hs iter by 1
+        Set avail to result of tls13 stream ensure with (net base, rx tmp, sport, dst port, sa ptr, rx buf, rx max, (rpos plus 5))
+        If avail is below (rpos plus 5)
+            Break
+        End if
+        Set rtype to result of mem read u8 with (rx buf plus rpos)
+        Set rlen2 to result of net rd be16 with (rx buf plus rpos plus 3)
+        Set avail to result of tls13 stream ensure with (net base, rx tmp, sport, dst port, sa ptr, rx buf, rx max, (rpos plus 5 plus rlen2))
+        If avail is below (rpos plus 5 plus rlen2)
+            Break
+        End if
+        If rtype is 20
+            # ChangeCipherSpec (middlebox compat) -> skip
+            Increase rpos by (5 plus rlen2)
+            Continue
+        End if
+        If rtype is not 23 or rlen2 is below 17
+            Break
+        End if
+        Set clen to rlen2 minus 16
+        If clen is greater than 16000
+            Break
+        End if
+        Run tls build nonce with s hs iv, s hs seq, ntmp
+        Set dec ok to result of aead chacha20 poly1305 open with (s hs k, ntmp, (rx buf plus rpos), 5, (rx buf plus rpos plus 5), clen, (rx buf plus rpos plus 5 plus clen), dec buf, scr)
+        Increase rpos by (5 plus rlen2)
+        If dec ok is not 1
+            Run com1 putln with "[FLOW-TLS] ERR_HS_AEAD_FAIL"
+            Run mem write u64 with (ctl plus 64), saved dst
+            Return 0
+        End if
+        Increase s hs seq by 1
+        # Strip trailing zero padding to find inner content type
+        Set endi to clen minus 1
+        While endi is greater than 0 and result of mem read u8 with (dec buf plus endi) is 0
+            Decrease endi by 1
+        End while
+        Set itype to result of mem read u8 with (dec buf plus endi)
+        If itype is 22
+            # Handshake fragment(s) -> append to transcript & scan for Finished (20)
+            If tr len plus endi is at most 16000
+                Run pqc memcpy with (tr buf plus tr len), dec buf, endi
+                Increase tr len by endi
+            End if
+            # Check if transcript ends with Server Finished (htype=20, len=32 -> 36 bytes at end)
+            If tr len is at least 36
+                Set ft to result of mem read u8 with (tr buf plus tr len minus 36)
+                Set fl0 to result of mem read u8 with (tr buf plus tr len minus 35)
+                Set fl1 to result of mem read u8 with (tr buf plus tr len minus 34)
+                Set fl2 to result of mem read u8 with (tr buf plus tr len minus 33)
+                If ft is 20 and fl0 is 0 and fl1 is 0 and fl2 is 32
+                    Set got sfin to 1
+                End if
+            End if
+        End if
+    End while
+
+    If got sfin is 0
+        Run com1 putln with "[FLOW-TLS] ERR_NO_SERVER_FINISHED"
+        Run mem write u64 with (ctl plus 64), saved dst
+        Return 0
+    End if
+
+    # 7. Derive Application Traffic Keys + Send Client Finished
+    Run sha256 hash with tr buf, tr len, thash, scr
+    Run tls13 hkdf label with hs s, "derived", esha, 32, deriv s, 32, htmp, scr
+    Run hkdf sha256 extract with deriv s, 32, z32, 32, m s, scr
+    Run tls13 hkdf label with m s, "c ap traffic", thash, 32, c ap s, 32, htmp, scr
+    Run tls13 hkdf label with m s, "s ap traffic", thash, 32, s ap s, 32, htmp, scr
+    Run tls13 hkdf label with c ap s, "key", z32, 0, c ap k, 32, htmp, scr
+    Run tls13 hkdf label with c ap s, "iv", z32, 0, c ap iv, 12, htmp, scr
+    Run tls13 hkdf label with s ap s, "key", z32, 0, s ap k, 32, htmp, scr
+    Run tls13 hkdf label with s ap s, "iv", z32, 0, s ap iv, 12, htmp, scr
+
+    # Client Finished verify_data = HMAC-SHA256(finished_key, thash)
+    Run tls13 hkdf label with c hs s, "finished", z32, 0, fin k, 32, htmp, scr
+    Run hmac sha256 with fin k, 32, thash, 32, vdata, scr
+
+    # Build Client Finished plaintext (36 B handshake + 1 B inner type 0x16 = 37 B)
+    Run mem write u8 with (dec buf plus 0), 20
+    Run mem write u8 with (dec buf plus 1), 0
+    Run mem write u8 with (dec buf plus 2), 0
+    Run mem write u8 with (dec buf plus 3), 32
+    Run pqc memcpy with (dec buf plus 4), vdata, 32
+    Run mem write u8 with (dec buf plus 36), 22
+
+    # Encrypt Client Finished record (seq=0 under c_hs_k/iv)
+    Run mem write u8 with (tx rec plus 0), 23
+    Run mem write u8 with (tx rec plus 1), 3
+    Run mem write u8 with (tx rec plus 2), 3
+    Run net put be16 with (tx rec plus 3), 53
+    Run tls build nonce with c hs iv, 0, ntmp
+    Run aead chacha20 poly1305 seal with c hs k, ntmp, tx rec, 5, dec buf, 37, (tx rec plus 5), (tx rec plus 42), scr
+
+    Set seq to result of mem read u64 with (sa ptr plus 0)
+    Set ack to result of mem read u64 with (sa ptr plus 8)
+    Run net send tcp with net base, sport, dst port, seq, ack, 24, tx rec, 58
+    Increase seq by 58
+
+    # 8. Build & send encrypted HTTP/1.1 GET request under c_ap_k/iv (seq=0)
+    Set hp to 0
+    Increase hp by result of tls write label with (dec buf plus hp, "GET ")
+    Run pqc memcpy with (dec buf plus hp), path ptr, path len
+    Increase hp by path len
+    Increase hp by result of tls write label with (dec buf plus hp, " HTTP/1.1")
+    Run mem write u8 with (dec buf plus hp), 13
+    Run mem write u8 with (dec buf plus hp plus 1), 10
+    Increase hp by 2
+    Increase hp by result of tls write label with (dec buf plus hp, "Host: ")
+    Run pqc memcpy with (dec buf plus hp), host ptr, host len
+    Increase hp by host len
+    Run mem write u8 with (dec buf plus hp), 13
+    Run mem write u8 with (dec buf plus hp plus 1), 10
+    Increase hp by 2
+    Increase hp by result of tls write label with (dec buf plus hp, "User-Agent: FlowBrowser/1.0")
+    Run mem write u8 with (dec buf plus hp), 13
+    Run mem write u8 with (dec buf plus hp plus 1), 10
+    Increase hp by 2
+    Increase hp by result of tls write label with (dec buf plus hp, "Accept-Encoding: identity")
+    Run mem write u8 with (dec buf plus hp), 13
+    Run mem write u8 with (dec buf plus hp plus 1), 10
+    Increase hp by 2
+    Increase hp by result of tls write label with (dec buf plus hp, "Connection: close")
+    Run mem write u8 with (dec buf plus hp), 13
+    Run mem write u8 with (dec buf plus hp plus 1), 10
+    Run mem write u8 with (dec buf plus hp plus 2), 13
+    Run mem write u8 with (dec buf plus hp plus 3), 10
+    Increase hp by 4
+    # Inner content type 0x17 (Application Data)
+    Run mem write u8 with (dec buf plus hp), 23
+    Increase hp by 1
+
+    Run mem write u8 with (tx rec plus 0), 23
+    Run mem write u8 with (tx rec plus 1), 3
+    Run mem write u8 with (tx rec plus 2), 3
+    Run net put be16 with (tx rec plus 3), (hp plus 16)
+    Run tls build nonce with c ap iv, 0, ntmp
+    Run aead chacha20 poly1305 seal with c ap k, ntmp, tx rec, 5, dec buf, hp, (tx rec plus 5), (tx rec plus 5 plus hp), scr
+    Run net send tcp with net base, sport, dst port, seq, ack, 24, tx rec, (5 plus hp plus 16)
+    Increase seq by (5 plus hp plus 16)
+    Run mem write u64 with (sa ptr plus 0), seq
+
+    # 9. Receive & decrypt server ApplicationData records (HTTP response)
+    Set s ap seq to 0
+    Set out len to 0
+    Set ap iter to 0
+    While ap iter is below 32
+        Increase ap iter by 1
+        Set avail to result of tls13 stream ensure with (net base, rx tmp, sport, dst port, sa ptr, rx buf, rx max, (rpos plus 5))
+        If avail is below (rpos plus 5)
+            Break
+        End if
+        Set rtype to result of mem read u8 with (rx buf plus rpos)
+        Set rlen2 to result of net rd be16 with (rx buf plus rpos plus 3)
+        Set avail to result of tls13 stream ensure with (net base, rx tmp, sport, dst port, sa ptr, rx buf, rx max, (rpos plus 5 plus rlen2))
+        If avail is below (rpos plus 5 plus rlen2)
+            Break
+        End if
+        If rtype is not 23 or rlen2 is below 17
+            Increase rpos by (5 plus rlen2)
+            Continue
+        End if
+        Set clen to rlen2 minus 16
+        If clen is greater than 16000
+            Break
+        End if
+        Run tls build nonce with s ap iv, s ap seq, ntmp
+        Set dec ok to result of aead chacha20 poly1305 open with (s ap k, ntmp, (rx buf plus rpos), 5, (rx buf plus rpos plus 5), clen, (rx buf plus rpos plus 5 plus clen), dec buf, scr)
+        Increase rpos by (5 plus rlen2)
+        If dec ok is not 1
+            Break
+        End if
+        Increase s ap seq by 1
+        Set endi to clen minus 1
+        While endi is greater than 0 and result of mem read u8 with (dec buf plus endi) is 0
+            Decrease endi by 1
+        End while
+        Set itype to result of mem read u8 with (dec buf plus endi)
+        If itype is 23
+            Set cp to endi
+            If out len plus cp is greater than max out
+                Set cp to max out minus out len
+            End if
+            If cp is greater than 0
+                Run pqc memcpy with (out buf plus out len), dec buf, cp
+                Increase out len by cp
+            End if
+        Otherwise if itype is 21
+            # TLS Alert (e.g. close_notify) -> done cleanly
+            Break
+        End if
+    End while
+
+    Set seq to result of mem read u64 with (sa ptr plus 0)
+    Set ack to result of mem read u64 with (sa ptr plus 8)
+    Run net send tcp with net base, sport, dst port, seq, ack, 17, 0, 0
+    Run mem write u64 with (ctl plus 64), saved dst
+
+    If out len is greater than 0
+        Run com1 putln with "[FLOW-TLS] TLS13_HANDSHAKE_OK (RFC8446 X25519 + ChaCha20-Poly1305-SHA256)"
+        Run com1 putln with "[FLOW-TLS] TLS13_LIVE_INTERNET_OK"
+    End if
+    Return out len
+End definition

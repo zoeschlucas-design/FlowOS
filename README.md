@@ -16,7 +16,7 @@ FlowOS is an original x86-64 UEFI operating system engineered from first princip
 ### 2. macOS-Inspired Home Screen & Spotlight Launcher
 ![FlowOS Home Screen](docs/verification/flow-home-screen.png)
 
-### 3. FlowOS v0.4 Desktop — Live FlowBrowser v0.3 (`PQC-TLS 1.3` over Intel `e1000`)
+### 3. FlowOS v0.5 Desktop — Live FlowBrowser v0.3 (`PQC-TLS 1.3` over Intel `e1000`)
 ![FlowOS Desktop with Live PQC-TLS 1.3 FlowBrowser](docs/verification/flow-desktop-boot.png)
 
 ### 4. Cold-Reboot Lock Screen (VaultFS Persisted Account Unlock)
@@ -54,7 +54,7 @@ Every single binary in FlowOS (`BOOTX64.EFI`, `KERNEL.ELF`, host `pqc_tool`) is 
 ## Build & Verify in QEMU/OVMF
 
 ```bash
-# 1. Build 100% pure-Flow PQC suite (12/12 NIST/RFC tests), BOOTX64.EFI, KERNEL.ELF, KERNEL.SIG & flowos.img
+# 1. Build 100% pure-Flow PQC suite (13/13 NIST/RFC tests), BOOTX64.EFI, KERNEL.ELF, KERNEL.SIG & flowos.img
 bash scripts/build-image.sh
 
 # 2. Run full 3-test QEMU/OVMF suite (Boot #1 OOBE/Home/PQC-TLS/FlowGuard, Boot #2 Lock Screen & Persistence, Test 3 Tamper Rejection)
@@ -62,3 +62,9 @@ bash scripts/test-qemu-boot.sh
 ```
 
 *Security note: All cryptographic primitives pass official NIST/RFC test vectors, but any new OS cryptographic implementation should undergo an independent constant-time security audit before protecting high-stakes production secrets.*
+
+## FlowOS v0.5 Highlights (100% Pure Flow)
+- **3D Glassmorphism, Volumetric Aurora Wallpaper & Smooth Animations:** Pre-rendered 1024×768 volumetric aurora wallpaper with diagonal silk ribbon and radial blooms, 4-layer feathered soft drop shadows, translucent glass cards with crisp 1px white specular top rims, sculpted 3D gradient squircle icons, Dock hover lift, and 6-frame double-buffered window open animations (`[FLOW-UI] ANIM_TRANSITION_OK`).
+- **Full-Window Live-Internet FlowBrowser v1.0:** Standalone Safari/Chrome-style browser window with tabs, Back/Forward/Reload, centered HTTPS address bar, bookmarks, word-wrapped viewport, and **RFC 8446 TLS 1.3** (`X25519` + `TLS_CHACHA20_POLY1305_SHA256`) verified live against `https://example.com/` over Intel `e1000` + UDP DNS.
+- **FlowCSS v1 & FlowJS v1 Engines:** Native pure-Flow CSS parser/cascade (`<style>` tag/`#id`/`.class` + inline `style="..."`, `color`, `background`, `light-dark()`, `font-size`, `padding`, `border-radius`, `text-align`) and pure-Flow JavaScript interpreter (`let`/`const`/`var`, expressions, `if`, `document.getElementById().innerText`/`.style.*`, `console.log`) with FlowGuard script threat inspection.
+- **13/13 NIST/RFC Crypto Vectors Verified:** Added RFC 7748 Section 6.1 `X25519` ECDH (`crypto/x25519.flow`) alongside NIST FIPS 202/203/205, FIPS 180-4 SHA-256, RFC 5869 HKDF-SHA256, and RFC 8439 ChaCha20-Poly1305.

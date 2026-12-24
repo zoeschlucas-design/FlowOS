@@ -523,6 +523,16 @@ Define ui render desktop with ctx as whole number and ks as whole number
         Run gfx present with ctx
         Return
     End if
+    If view id is 0
+        Set dom buf to result of mem read u64 with (ks plus 144)
+        Run ui draw wallpaper with ctx
+        Run ui draw macos menubar with ctx, ks, "FlowBrowser", oobe st
+        Run ui render full browser with ctx, ks, dom buf
+        Run ui draw macos dock with ctx, 0
+        Run gfx draw cursor with ctx, (result of mem read u64 with (mstate plus 0)), (result of mem read u64 with (mstate plus 8))
+        Run gfx present with ctx
+        Return
+    End if
 
     Set ksha to boot info plus 96
     Set bdr to result of gfx rgb with (42, 62, 94)
@@ -681,6 +691,10 @@ Define kernel main with boot info as whole number
     Set cpu st to bss plus 524288
     Set tls st to bss plus 589824
     Set oobe st to bss plus 655360
+    Set tls live to bss plus 720896
+    Set http big to bss plus 786432
+    Set dom buf to bss plus 851968
+    Set wall buf to bss plus 1048576
     Set bbuf to bss plus 4194304
 
     # 1. Validate FlowBootInfo v2
@@ -702,6 +716,7 @@ Define kernel main with boot info as whole number
     Set cpu ok to result of cpu isolation init with (cpu st)
 
     Run gfx init with gfx ctx, bbuf, (result of mem read u64 with (boot info plus 16)), (result of mem read u64 with (boot info plus 24)), (result of mem read u64 with (boot info plus 32)), (result of mem read u64 with (boot info plus 40)), font ptr
+    Run ui init wallpaper with wall buf
     Run ps2 mouse init with mstate
     Run pqc memzero with fg state, 128
     Run mem write u64 with (fg state plus 64), vfs base
@@ -799,6 +814,14 @@ Define kernel main with boot info as whole number
         If tlen is greater than 0
             Set page cnt to result of browser parse http with (http resp, tlen, page lines, fg state, dec tmp, scr)
         End if
+
+        # Live Public-Internet HTTPS Fetch (RFC 8446 TLS 1.3 X25519 + ChaCha20-Poly1305 -> https://example.com/)
+        Set live len to result of fbrowser fetch live https with (net base, rx tmp, tls live, pool ptr, dom buf, http big, fg state, dec tmp, scr, "example.com", "/")
+        If live len is greater than 0
+            Run fbrowser put url str with dom buf, "https://example.com/"
+        Otherwise
+            Run fbrowser load css js lab with dom buf, http big, fg state, dec tmp
+        End if
     End if
 
     # 7. Populate initial Flow Terminal scrollback
@@ -824,6 +847,7 @@ Define kernel main with boot info as whole number
     Run mem write u64 with (ks plus 120), cpu st
     Run mem write u64 with (ks plus 128), tls st
     Run mem write u64 with (ks plus 136), oobe st
+    Run mem write u64 with (ks plus 144), dom buf
     Run mem write u64 with (ks plus 0), boot info
     Run mem write u64 with (ks plus 8), ss ptr
     Run mem write u64 with (ks plus 16), rng sample
@@ -842,6 +866,7 @@ Define kernel main with boot info as whole number
     Run mem write u64 with (ks plus 120), cpu st
     Run mem write u64 with (ks plus 128), tls st
     Run mem write u64 with (ks plus 136), oobe st
+    Run mem write u64 with (ks plus 144), dom buf
     Run ui render desktop with gfx ctx, ks
     Run com1 putln with "[FLOW-KERNEL] DESKTOP_RENDERED"
     Run com1 putln with "[FLOW-KERNEL] READY_INTERACTIVE"
@@ -1002,8 +1027,20 @@ Define kernel main with boot info as whole number
                     Set view id to 2
                     Run term push line with term base, "Switched view -> VaultFS Encrypted Storage"
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "open browser") is 1
+                    Run ui animate open with gfx ctx, 30, 36, 964, 644
                     Set view id to 0
-                    Run term push line with term base, "Switched view -> FlowBrowser v0.2"
+                    Run term push line with term base, "Switched view -> FlowBrowser v1.0"
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "browse-live") is 1
+                    Set live2 to result of fbrowser fetch live https with (net base, rx tmp, tls live, pool ptr, dom buf, http big, fg state, dec tmp, scr, "example.com", "/")
+                    If live2 is greater than 0
+                        Run fbrowser put url str with dom buf, "https://example.com/"
+                    End if
+                    Run ui animate open with gfx ctx, 30, 36, 964, 644
+                    Set view id to 0
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "browse-lab") is 1
+                    Run fbrowser load css js lab with dom buf, http big, fg state, dec tmp
+                    Run ui animate open with gfx ctx, 30, 36, 964, 644
+                    Set view id to 0
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "open set") is 1
                     Set view id to 3
                     Run term push line with term base, "Switched view -> System Settings"

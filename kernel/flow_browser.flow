@@ -1,0 +1,348 @@
+# ==============================================================================
+# FlowOS v0.5 — Full-Window Safari/Chrome-Style FlowBrowser v1.0
+# Standalone 3D-shaded internet browser with Tabs, Address Bar, Bookmarks,
+# Word-Wrapped FlowCSS v1 + FlowJS v1 Viewport, and Live RFC 8446 TLS 1.3 HTTPS!
+# ==============================================================================
+
+Define fbrowser put url str with dom buf as whole number and s as text
+    Set bs to dom buf plus 32768
+    Set n to length of s
+    If n is greater than 120
+        Set n to 120
+    End if
+    Run mem write u64 with (bs plus 0), n
+    Set i to 1
+    While i is at most n
+        Run mem write u8 with (bs plus 64 plus i minus 1), (byte i of s)
+        Increase i by 1
+    End while
+    Run mem write u8 with (bs plus 64 plus n), 0
+End definition
+
+# Fetch a live public-internet HTTPS URL (e.g. "example.com", "/") via UDP DNS (10.0.2.3:53) + RFC 8446 TLS 1.3
+Define fbrowser fetch live https with net base as whole number and rx tmp as whole number and tl as whole number and pool ptr as whole number and dom buf as whole number and http buf as whole number and fg state as whole number and tmp as whole number and scr as whole number and host str as text and path str as text returning whole number
+    Set bs to dom buf plus 32768
+    Set hptr to bs plus 192
+    Set pptr to bs plus 256
+    Set hlen to result of k write str with (host str, hptr)
+    Set plen to result of k write str with (path str, pptr)
+    Run mem write u64 with (bs plus 320), hlen
+    Run mem write u64 with (bs plus 328), plen
+
+    # Resolve host via QEMU SLIRP DNS 10.0.2.3:53 (167772675)
+    Set ip out to tmp plus 600
+    Run mem write u64 with ip out, 0
+    Set dns ok to result of net dns resolve mem with (net base, rx tmp, 167772675, 53, hptr, hlen, ip out)
+    If dns ok is 0
+        Return 0
+    End if
+    Set dst ip to result of mem read u64 with (ip out)
+
+    # Real RFC 8446 TLS 1.3 HTTPS GET on port 443!
+    Set rlen to result of tls13 live https get with (net base, rx tmp, tl, pool ptr, dst ip, 443, hptr, hlen, pptr, plen, http buf, 32768, scr)
+    If rlen is at most 0
+        Return 0
+    End if
+
+    # Parse HTML -> DOM + FlowCSS v1 + FlowJS v1
+    Run fweb parse html document with dom buf, http buf, rlen, fg state, tmp
+    Run mem write u64 with (bs plus 24), 200
+    Run mem write u64 with (bs plus 32), 1
+    Run mem write u64 with (bs plus 48), 1
+    Run com1 putln with "[FLOW-BROWSER] LIVE_PAGE_RENDERED"
+    Return rlen
+End definition
+
+# Fetch built-in FlowCSS + FlowJS interactive showcase page (also verifiable via local HTTPS/JS)
+Define fbrowser load css js lab with dom buf as whole number and http buf as whole number and fg state as whole number and tmp as whole number
+    Set p to 0
+    Increase p by result of k write str with ("<html><head><title>FlowBrowser Lab</title><style>", http buf plus p)
+    Increase p by result of k write str with ("body{background:#f0f4fa;color:#1b2432;text-align:left}", http buf plus p)
+    Increase p by result of k write str with ("h1{color:#0f4c9c;font-size:26px}", http buf plus p)
+    Increase p by result of k write str with (".card{background:#ffffff;padding:14px;border-radius:10px}", http buf plus p)
+    Increase p by result of k write str with ("#js-status{color:#0d7a43;background:#e6f7ee;padding:8px;border-radius:6px}", http buf plus p)
+    Increase p by result of k write str with ("</style></head><body>", http buf plus p)
+    Increase p by result of k write str with ("<h1>FlowBrowser v1.0 - CSS & JS Engine</h1>", http buf plus p)
+    Increase p by result of k write str with ("<div class='card'>Real 100% Pure-Flow DOM, FlowCSS v1, and FlowJS v1 running natively in FlowOS.</div>", http buf plus p)
+    Increase p by result of k write str with ("<p id='js-status'>Waiting for FlowJS...</p>", http buf plus p)
+    Increase p by result of k write str with ("<p id='js-calc'>Computing...</p>", http buf plus p)
+    Increase p by result of k write str with ("<a href='https://example.com/'>Open live https://example.com/</a>", http buf plus p)
+    Increase p by result of k write str with ("<script>", http buf plus p)
+    Increase p by result of k write str with ("let engine = 'FlowJS v1'; let ver = 5; let next = ver + 1;", http buf plus p)
+    Increase p by result of k write str with ("if (ver == 5) { document.getElementById('js-status').innerText = 'FlowJS v1 Active: DOM updated live by pure-Flow JavaScript!'; }", http buf plus p)
+    Increase p by result of k write str with ("document.getElementById('js-calc').innerText = 'Computed in ' + engine + ': 5 + 1 = ' + next;", http buf plus p)
+    Increase p by result of k write str with ("console.log('FlowJS v1 executed cleanly on FlowOS v0.5');", http buf plus p)
+    Increase p by result of k write str with ("</script></body></html>", http buf plus p)
+
+    Run fweb parse html document with dom buf, http buf, p, fg state, tmp
+    Run fbrowser put url str with dom buf, "flow://css-js-lab"
+    Set bs to dom buf plus 32768
+    Run mem write u64 with (bs plus 24), 200
+    Run mem write u64 with (bs plus 32), 3
+    Run mem write u64 with (bs plus 48), 1
+End definition
+
+# Word-wrapped anti-aliased text drawer for FlowBrowser viewport. Returns new Y coordinate.
+Define fbrowser draw wrapped mem with ctx as whole number and ptr as whole number and len as whole number and x as whole number and y as whole number and max w as whole number and lim y as whole number and col as whole number and face as whole number and align as whole number returning whole number
+    Set line h to 22
+    If face is 1
+        Set line h to 34
+    End if
+    Set cy to y
+    Set pos to 0
+    While pos is below len and cy plus line h is at most lim y
+        # Skip leading spaces on each line
+        While pos is below len and result of mem read u8 with (ptr plus pos) is 32
+            Increase pos by 1
+        End while
+        If pos is at least len
+            Break
+        End if
+        # Measure how many characters fit in max_w, breaking on word boundary
+        Set i to pos
+        Set last sp to 0 minus 1
+        Set w acc to 0
+        Set fptr to result of mem read u64 with (ctx plus 48)
+        While i is below len
+            Set ch to result of mem read u8 with (ptr plus i)
+            Set adv to 8
+            If ch is at least 32 and ch is at most 126
+                Set g to fptr plus face multiplied by 1520 plus (ch minus 32) multiplied by 16
+                Set adv to result of mem read u16 with (g plus 12)
+            End if
+            If w acc plus adv is greater than max w and i is greater than pos
+                Break
+            End if
+            If ch is 32
+                Set last sp to i
+            End if
+            Increase w acc by adv
+            Increase i by 1
+        End while
+        Set endp to i
+        If endp is below len and last sp is greater than pos
+            Set endp to last sp
+        End if
+
+        # Compute exact line width for center/right alignment
+        Set lw to 0
+        Set k to pos
+        While k is below endp
+            Set ch to result of mem read u8 with (ptr plus k)
+            If ch is at least 32 and ch is at most 126
+                Set g to fptr plus face multiplied by 1520 plus (ch minus 32) multiplied by 16
+                Increase lw by result of mem read u16 with (g plus 12)
+            End if
+            Increase k by 1
+        End while
+        Set dx to x
+        If align is 1
+            Set dx to x plus result of bshr with (max w minus lw, 1)
+        Otherwise if align is 2
+            Set dx to x plus max w minus lw
+        End if
+        Set k to pos
+        While k is below endp
+            Set ch to result of mem read u8 with (ptr plus k)
+            Increase dx by result of gfx draw glyph with (ctx, dx, cy, ch, col, face)
+            Increase k by 1
+        End while
+        Increase cy by line h
+        Set pos to endp
+    End while
+    Return cy
+End definition
+
+# Render full-window Safari/Chrome-style FlowBrowser v1.0 (standalone 964x648 3D glass window)
+Define ui render full browser with ctx as whole number and ks as whole number and dom buf as whole number
+    Set bs to dom buf plus 32768
+    Set wx to 30
+    Set wy to 36
+    Set ww to 964
+    Set wh to 644
+
+    # 1. Floating 3D Glass Window Shell with feathered drop shadow & specular top rim
+    Run gfx draw glass card with ctx, wx, wy, ww, wh, 28, 38, 56, 18, 25, 38, 244
+
+    # 2. Tab Bar (y = wy .. wy + 38)
+    Run ui draw traffic lights with ctx, (wx plus 16), (wy plus 19)
+
+    # Active raised 3D tab (x = wx+78 .. wx+298, y = wy+6 .. wy+38)
+    Run gfx fill rrect vgrad alpha with ctx, (wx plus 78), (wy plus 6), 220, 32, 46, 62, 88, 34, 46, 68, 255
+    Run gfx hline alpha with ctx, (wx plus 82), (wy plus 7), 212, 16777215, 85
+    # Mini globe icon on tab
+    Run gfx fill circle with ctx, (wx plus 96), (wy plus 22), 6, 3638527
+    Run gfx fill rect with ctx, (wx plus 91), (wy plus 22), 11, 1, 16777215
+    Run gfx fill rect with ctx, (wx plus 96), (wy plus 17), 1, 11, 16777215
+    Set tlen to result of mem read u64 with (dom buf plus 72)
+    If tlen is greater than 0
+        Set dlen to tlen
+        If dlen is greater than 22
+            Set dlen to 22
+        End if
+        Run gfx draw mem str with ctx, (wx plus 110), (wy plus 14), (dom buf plus 80), dlen, 16186109
+    Otherwise
+        Run gfx draw str with ctx, (wx plus 110), (wy plus 14), "New Tab", 16186109
+    End if
+
+    # Secondary tab ("CSS+JS Lab") + "+" button
+    Run gfx fill rrect alpha with ctx, (wx plus 306), (wy plus 9), 130, 26, 16777215, 16
+    Run gfx draw str with ctx, (wx plus 322), (wy plus 14), "CSS + JS Lab", 10794435
+    Run gfx fill rrect alpha with ctx, (wx plus 444), (wy plus 9), 28, 26, 16777215, 18
+    Run gfx draw str with ctx, (wx plus 453), (wy plus 14), "+", 13097192
+
+    # Right badges: TLS 1.3 + FlowGuard Safe
+    Set https mode to result of mem read u64 with (bs plus 32)
+    If https mode is 1
+        Run gfx fill rrect alpha with ctx, (wx plus ww minus 236), (wy plus 10), 104, 22, 1732425, 90
+        Run gfx draw str with ctx, (wx plus ww minus 224), (wy plus 13), "TLS 1.3 Live", 7334574
+    Otherwise if https mode is 2
+        Run gfx fill rrect alpha with ctx, (wx plus ww minus 236), (wy plus 10), 104, 22, 1732425, 90
+        Run gfx draw str with ctx, (wx plus ww minus 224), (wy plus 13), "PQC-TLS 1.3", 7334574
+    Otherwise
+        Run gfx fill rrect alpha with ctx, (wx plus ww minus 236), (wy plus 10), 104, 22, 2443628, 90
+        Run gfx draw str with ctx, (wx plus ww minus 224), (wy plus 13), "FlowCSS+JS", 9684479
+    End if
+    Run gfx fill rrect alpha with ctx, (wx plus ww minus 124), (wy plus 10), 108, 22, 1528629, 100
+    Run gfx fill circle with ctx, (wx plus ww minus 110), (wy plus 21), 4, 3463553
+    Run gfx draw str with ctx, (wx plus ww minus 100), (wy plus 13), "FlowGuard", 12447958
+
+    # 3. Navigation Toolbar (y = wy+38 .. wy+82)
+    Run gfx fill rect with ctx, (wx plus 1), (wy plus 38), (ww minus 2), 44, (result of gfx rgb with (30, 41, 60))
+    Run gfx hline alpha with ctx, (wx plus 2), (wy plus 38), (ww minus 4), 16777215, 36
+    # Back, Forward, Reload 3D glass buttons
+    Run gfx fill rrect vgrad alpha with ctx, (wx plus 14), (wy plus 45), 32, 30, 50, 66, 94, 36, 48, 70, 230
+    Run gfx draw str with ctx, (wx plus 25), (wy plus 52), "<", 14806518
+    Run gfx fill rrect vgrad alpha with ctx, (wx plus 52), (wy plus 45), 32, 30, 50, 66, 94, 36, 48, 70, 230
+    Run gfx draw str with ctx, (wx plus 63), (wy plus 52), ">", 14806518
+    Run gfx fill rrect vgrad alpha with ctx, (wx plus 90), (wy plus 45), 32, 30, 50, 66, 94, 36, 48, 70, 230
+    Run gfx draw str with ctx, (wx plus 101), (wy plus 52), "R", 14806518
+
+    # Centered Pill Address / Search Bar (x = wx+134 .. wx+814)
+    Set ubx to wx plus 134
+    Set ubw to 680
+    Run gfx fill rrect with ctx, ubx, (wy plus 45), ubw, 30, (result of gfx rgb with (15, 22, 35))
+    Run gfx stroke rrect with ctx, ubx, (wy plus 45), ubw, 30, (result of gfx rgb with (66, 94, 134))
+    # Green HTTPS padlock
+    Run gfx fill rrect with ctx, (ubx plus 12), (wy plus 56), 10, 9, 3463553
+    Run gfx stroke rrect with ctx, (ubx plus 14), (wy plus 51), 6, 6, 3463553
+    Set ulen to result of mem read u64 with (bs plus 0)
+    If ulen is greater than 0
+        Run gfx draw mem str with ctx, (ubx plus 30), (wy plus 52), (bs plus 64), ulen, 15463420
+    Otherwise
+        Run gfx draw str with ctx, (ubx plus 30), (wy plus 52), "Search or enter website name", 8031650
+    End if
+    # 3D Go button
+    Run gfx draw btn3d with ctx, (wx plus 824), (wy plus 45), 56, 30, 58, 148, 250, 30, 102, 212, "Go"
+    # 3D Close / Home button
+    Run gfx draw btn3d with ctx, (wx plus 888), (wy plus 45), 62, 30, 62, 78, 108, 42, 54, 78, "Home"
+
+    # 4. Bookmarks Bar (y = wy+82 .. wy+110)
+    Run gfx fill rect with ctx, (wx plus 1), (wy plus 82), (ww minus 2), 28, (result of gfx rgb with (24, 33, 49))
+    Run gfx hline alpha with ctx, (wx plus 2), (wy plus 109), (ww minus 4), 0, 120
+    Run gfx draw str with ctx, (wx plus 18), (wy plus 88), "Bookmarks:", 8228766
+    Run gfx fill rrect alpha with ctx, (wx plus 106), (wy plus 86), 104, 20, 16777215, 20
+    Run gfx draw str with ctx, (wx plus 116), (wy plus 88), "example.com", 13622518
+    Run gfx fill rrect alpha with ctx, (wx plus 218), (wy plus 86), 116, 20, 16777215, 20
+    Run gfx draw str with ctx, (wx plus 228), (wy plus 88), "CSS + JS Lab", 13622518
+    Run gfx fill rrect alpha with ctx, (wx plus 342), (wy plus 86), 104, 20, 16777215, 20
+    Run gfx draw str with ctx, (wx plus 352), (wy plus 88), "FlowOS PQC", 13622518
+    # Engine stats on right of bookmarks bar
+    Set rc to result of mem read u64 with (dom buf plus 8)
+    Set js to result of mem read u64 with (dom buf plus 64)
+    Run gfx draw str with ctx, (wx plus ww minus 226), (wy plus 88), "FlowCSS:", 8228766
+    Set nx to result of gfx draw dec with (ctx, wx plus ww minus 162, wy plus 88, rc, 9684479)
+    Run gfx draw str with ctx, (nx plus 10), (wy plus 88), "FlowJS:", 8228766
+    Set nx2 to result of gfx draw dec with (ctx, nx plus 66, wy plus 88, js, 7334574)
+
+    # 5. Live Styled Web Page Viewport (x = wx+2 .. wx+ww-2, y = wy+110 .. wy+wh-4)
+    Set vx to wx plus 2
+    Set vy to wy plus 110
+    Set vw to ww minus 4
+    Set vh to wh minus 114
+    Set pbg to result of mem read u64 with (dom buf plus 24)
+    Set pfg to result of mem read u64 with (dom buf plus 32)
+    Set palign to result of mem read u64 with (dom buf plus 40)
+    Run gfx fill rect with ctx, vx, vy, vw, vh, pbg
+
+    # Render centered paper card when page uses centered layout (like https://example.com!)
+    Set cx to vx plus 44
+    Set cw to vw minus 104
+    Set cy to vy plus 28
+    If palign is 1
+        Set cw to 620
+        Set cx to vx plus result of bshr with (vw minus cw, 1)
+        # Soft floating white paper card with subtle shadow
+        Run gfx fill rrect alpha with ctx, (cx minus 24), (cy plus 6), (cw plus 48), 320, 0, 18
+        Run gfx fill rrect alpha with ctx, (cx minus 22), (cy plus 3), (cw plus 44), 316, 0, 26
+        Run gfx fill rrect with ctx, (cx minus 24), cy, (cw plus 48), 312, 16645631
+        Run gfx stroke rrect with ctx, (cx minus 24), cy, (cw plus 48), 312, 14475746
+        Increase cy by 28
+        # If page has a <title> and no <h1>, display clean page heading
+        Set tlen2 to result of mem read u64 with (dom buf plus 72)
+        If tlen2 is greater than 0
+            Set cy to result of fbrowser draw wrapped mem with (ctx, dom buf plus 80, tlen2, cx, cy, cw, vy plus vh minus 24, 1515564, 1, 1)
+            Increase cy by 10
+        End if
+    End if
+
+    # Render DOM nodes with real FlowCSS v1 computed styles!
+    Set nodes base to dom buf plus 128
+    Set ncnt to result of mem read u64 with (dom buf plus 0)
+    Set lim y to vy plus vh minus 18
+    Set ni to 0
+    While ni is below ncnt and cy is below lim y
+        Set ns to nodes base plus ni multiplied by 448
+        Set tt to result of mem read u64 with (ns plus 0)
+        Set tlen3 to result of mem read u64 with (ns plus 56)
+        If tlen3 is greater than 0
+            Set ncol to result of mem read u64 with (ns plus 8)
+            If ncol is below 0
+                If tt is 5
+                    Set ncol to 2191056
+                Otherwise
+                    Set ncol to pfg
+                End if
+            End if
+            Set nbg to result of mem read u64 with (ns plus 16)
+            Set nfs to result of mem read u64 with (ns plus 24)
+            Set npad to result of mem read u64 with (ns plus 32)
+            Set nalign to result of mem read u64 with (ns plus 48)
+            If nalign is below 0
+                Set nalign to palign
+            End if
+            Set face to 0
+            If tt is 1 or tt is 2 or nfs is at least 20
+                Set face to 1
+            End if
+            If nbg is at least 0
+                Set pad to npad
+                If pad is below 6
+                    Set pad to 10
+                End if
+                Run gfx fill rrect with ctx, (cx minus 8), (cy minus 4), (cw plus 16), (pad multiplied by 2 plus 24), nbg
+                Run gfx stroke rrect with ctx, (cx minus 8), (cy minus 4), (cw plus 16), (pad multiplied by 2 plus 24), 13950436
+                Increase cy by pad
+                Set cy to result of fbrowser draw wrapped mem with (ctx, ns plus 192, tlen3, cx plus 6, cy, cw minus 12, lim y, ncol, face, nalign)
+                Increase cy by (pad plus 8)
+            Otherwise
+                If tt is 4
+                    Run gfx fill circle with ctx, (cx plus 6), (cy plus 8), 3, ncol
+                    Set cy to result of fbrowser draw wrapped mem with (ctx, ns plus 192, tlen3, cx plus 18, cy, cw minus 18, lim y, ncol, face, nalign)
+                Otherwise
+                    Set cy to result of fbrowser draw wrapped mem with (ctx, ns plus 192, tlen3, cx, cy, cw, lim y, ncol, face, nalign)
+                End if
+                If tt is 5
+                    # Underline link
+                    Run gfx fill rect with ctx, cx, (cy minus 3), 180, 1, ncol
+                End if
+                Increase cy by 10
+            End if
+        End if
+        Increase ni by 1
+    End while
+
+    # Sleek right-side scrollbar track + 3D thumb
+    Run gfx fill rect with ctx, (vx plus vw minus 12), (vy plus 4), 8, (vh minus 8), (result of gfx rgb with (216, 222, 232))
+    Run gfx fill rrect with ctx, (vx plus vw minus 12), (vy plus 16), 8, 120, (result of gfx rgb with (138, 152, 174))
+End definition

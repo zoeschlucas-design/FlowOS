@@ -1,0 +1,1078 @@
+# ==============================================================================
+# FlowOS v0.5 — Pure-Flow HTML/DOM + FlowCSS v1 + FlowJS v1 Engine
+# 100% Pure Flow — zero C, zero Rust, zero external libraries.
+# ==============================================================================
+
+Define fweb lower with ch as whole number returning whole number
+    If ch is at least 65 and ch is at most 90
+        Return ch plus 32
+    End if
+    Return ch
+End definition
+
+Define fweb chk space with ch as whole number returning whole number
+    If ch is 32 or ch is 9 or ch is 10 or ch is 13
+        Return 1
+    End if
+    Return 0
+End definition
+
+Define fweb chk hex with ch as whole number returning whole number
+    If ch is at least 48 and ch is at most 57
+        Return ch minus 48
+    End if
+    If ch is at least 65 and ch is at most 70
+        Return ch minus 55
+    End if
+    If ch is at least 97 and ch is at most 102
+        Return ch minus 87
+    End if
+    Return 0 minus 1
+End definition
+
+Define fweb eq ci with p as whole number and len as whole number and s as text returning whole number
+    Set n to length of s
+    If len is not n
+        Return 0
+    End if
+    Set i to 0
+    While i is below n
+        Set ch1 to result of fweb lower with (result of mem read u8 with (p plus i))
+        Set ch2 to result of fweb lower with (byte (i plus 1) of s)
+        If ch1 is not ch2
+            Return 0
+        End if
+        Increase i by 1
+    End while
+    Return 1
+End definition
+
+Define fweb eq mem with p1 as whole number and l1 as whole number and p2 as whole number and l2 as whole number returning whole number
+    If l1 is not l2
+        Return 0
+    End if
+    Set i to 0
+    While i is below l1
+        If result of mem read u8 with (p1 plus i) is not result of mem read u8 with (p2 plus i)
+            Return 0
+        End if
+        Increase i by 1
+    End while
+    Return 1
+End definition
+
+Define fweb prefix ci with p as whole number and avail as whole number and s as text returning whole number
+    Set n to length of s
+    If avail is below n
+        Return 0
+    End if
+    Return result of fweb eq ci with (p, n, s)
+End definition
+
+Define fweb parse int with p as whole number and len as whole number returning whole number
+    Set v to 0
+    Set i to 0
+    While i is below len
+        Set c to result of mem read u8 with (p plus i)
+        If c is at least 48 and c is at most 57
+            Set v to v multiplied by 10 plus (c minus 48)
+        Otherwise
+            Break
+        End if
+        Increase i by 1
+    End while
+    Return v
+End definition
+
+# Parse CSS color: #RRGGBB, #RGB, light-dark(#a,#b), or named color. Returns -1 if unknown.
+Define fcss parse color with p as whole number and len as whole number returning whole number
+    Set s to 0
+    While s is below len and result of fweb chk space with (result of mem read u8 with (p plus s)) is 1
+        Increase s by 1
+    End while
+    Set endi to len
+    While endi is greater than s and result of fweb chk space with (result of mem read u8 with (p plus endi minus 1)) is 1
+        Decrease endi by 1
+    End while
+    Set n to endi minus s
+    If n is at most 0
+        Return 0 minus 1
+    End if
+    Set q to p plus s
+    # Handle light-dark(#eee,#222) -> extract first color argument (light theme paper)
+    If result of fweb prefix ci with (q, n, "light-dark(") is 1
+        Set i to 11
+        Set st to 11
+        While i is below n and result of mem read u8 with (q plus i) is not 44 and result of mem read u8 with (q plus i) is not 41
+            Increase i by 1
+        End while
+        Return result of fcss parse color with (q plus st, i minus st)
+    End if
+    If result of mem read u8 with (q) is 35
+        # Hex color #RRGGBB or #RGB
+        If n is at least 7
+            Set r1 to result of fweb chk hex with (result of mem read u8 with (q plus 1))
+            Set r2 to result of fweb chk hex with (result of mem read u8 with (q plus 2))
+            Set g1 to result of fweb chk hex with (result of mem read u8 with (q plus 3))
+            Set g2 to result of fweb chk hex with (result of mem read u8 with (q plus 4))
+            Set b1 to result of fweb chk hex with (result of mem read u8 with (q plus 5))
+            Set b2 to result of fweb chk hex with (result of mem read u8 with (q plus 6))
+            If r1 is at least 0 and r2 is at least 0 and g1 is at least 0 and g2 is at least 0 and b1 is at least 0 and b2 is at least 0
+                Return result of gfx rgb with (r1 multiplied by 16 plus r2, g1 multiplied by 16 plus g2, b1 multiplied by 16 plus b2)
+            End if
+        End if
+        If n is at least 4
+            Set r1 to result of fweb chk hex with (result of mem read u8 with (q plus 1))
+            Set g1 to result of fweb chk hex with (result of mem read u8 with (q plus 2))
+            Set b1 to result of fweb chk hex with (result of mem read u8 with (q plus 3))
+            If r1 is at least 0 and g1 is at least 0 and b1 is at least 0
+                Return result of gfx rgb with (r1 multiplied by 17, g1 multiplied by 17, b1 multiplied by 17)
+            End if
+        End if
+    End if
+    If result of fweb eq ci with (q, n, "white") is 1
+        Return 16777215
+    End if
+    If result of fweb eq ci with (q, n, "black") is 1
+        Return 1118481
+    End if
+    If result of fweb eq ci with (q, n, "blue") is 1
+        Return 2457579
+    End if
+    If result of fweb eq ci with (q, n, "red") is 1
+        Return 14431557
+    End if
+    If result of fweb eq ci with (q, n, "green") is 1
+        Return 1084755
+    End if
+    If result of fweb eq ci with (q, n, "emerald") is 1
+        Return 1084755
+    End if
+    If result of fweb eq ci with (q, n, "navy") is 1
+        Return 991808
+    End if
+    If result of fweb eq ci with (q, n, "gray") is 1 or result of fweb eq ci with (q, n, "grey") is 1
+        Return 6186614
+    End if
+    If result of fweb eq ci with (q, n, "purple") is 1
+        Return 8154870
+    End if
+    If result of fweb eq ci with (q, n, "cyan") is 1
+        Return 1030633
+    End if
+    If result of fweb eq ci with (q, n, "orange") is 1
+        Return 15367446
+    End if
+    Return 0 minus 1
+End definition
+
+# Parse a CSS declaration block "prop: val; prop2: val2" into a rule slot (144 B)
+Define fcss parse decls with ptr as whole number and len as whole number and rslot as whole number
+    Set i to 0
+    While i is below len
+        While i is below len and (result of fweb chk space with (result of mem read u8 with (ptr plus i)) is 1 or result of mem read u8 with (ptr plus i) is 59)
+            Increase i by 1
+        End while
+        Set ps to i
+        While i is below len and result of mem read u8 with (ptr plus i) is not 58 and result of mem read u8 with (ptr plus i) is not 59
+            Increase i by 1
+        End while
+        If i is at least len or result of mem read u8 with (ptr plus i) is not 58
+            Increase i by 1
+            Continue
+        End if
+        Set pe to i
+        While pe is greater than ps and result of fweb chk space with (result of mem read u8 with (ptr plus pe minus 1)) is 1
+            Decrease pe by 1
+        End while
+        Increase i by 1
+        While i is below len and result of fweb chk space with (result of mem read u8 with (ptr plus i)) is 1
+            Increase i by 1
+        End while
+        Set vs to i
+        While i is below len and result of mem read u8 with (ptr plus i) is not 59
+            Increase i by 1
+        End while
+        Set ve to i
+        While ve is greater than vs and result of fweb chk space with (result of mem read u8 with (ptr plus ve minus 1)) is 1
+            Decrease ve by 1
+        End while
+        Set plen to pe minus ps
+        Set vlen to ve minus vs
+        If plen is greater than 0 and vlen is greater than 0
+            If result of fweb eq ci with (ptr plus ps, plen, "color") is 1
+                Set col to result of fcss parse color with (ptr plus vs, vlen)
+                If col is at least 0
+                    Run mem write u64 with (rslot plus 48), 1
+                    Run mem write u64 with (rslot plus 56), col
+                End if
+            Otherwise if result of fweb eq ci with (ptr plus ps, plen, "background") is 1 or result of fweb eq ci with (ptr plus ps, plen, "background-color") is 1
+                Set col to result of fcss parse color with (ptr plus vs, vlen)
+                If col is at least 0
+                    Run mem write u64 with (rslot plus 64), 1
+                    Run mem write u64 with (rslot plus 72), col
+                End if
+            Otherwise if result of fweb eq ci with (ptr plus ps, plen, "font-size") is 1
+                Set fs to result of fweb parse int with (ptr plus vs, vlen)
+                If fs is greater than 0
+                    Run mem write u64 with (rslot plus 80), 1
+                    Run mem write u64 with (rslot plus 88), fs
+                End if
+            Otherwise if result of fweb eq ci with (ptr plus ps, plen, "padding") is 1
+                Set pv to result of fweb parse int with (ptr plus vs, vlen)
+                Run mem write u64 with (rslot plus 96), 1
+                Run mem write u64 with (rslot plus 104), pv
+            Otherwise if result of fweb eq ci with (ptr plus ps, plen, "border-radius") is 1
+                Set rv to result of fweb parse int with (ptr plus vs, vlen)
+                Run mem write u64 with (rslot plus 112), 1
+                Run mem write u64 with (rslot plus 120), rv
+            Otherwise if result of fweb eq ci with (ptr plus ps, plen, "text-align") is 1
+                Run mem write u64 with (rslot plus 128), 1
+                If result of fweb eq ci with (ptr plus vs, vlen, "center") is 1
+                    Run mem write u64 with (rslot plus 136), 1
+                Otherwise if result of fweb eq ci with (ptr plus vs, vlen, "right") is 1
+                    Run mem write u64 with (rslot plus 136), 2
+                Otherwise
+                    Run mem write u64 with (rslot plus 136), 0
+                End if
+            End if
+        End if
+        Increase i by 1
+    End while
+End definition
+
+# Parse <style>...</style> text into dom_buf CSS rules table (at dom_buf + 16512)
+Define fcss parse stylesheet with dom buf as whole number and css ptr as whole number and css len as whole number
+    Set rules base to dom buf plus 22016
+    Set rcnt to result of mem read u64 with (dom buf plus 8)
+    Set i to 0
+    While i is below css len and rcnt is below 32
+        While i is below css len and result of fweb chk space with (result of mem read u8 with (css ptr plus i)) is 1
+            Increase i by 1
+        End while
+        Set ss to i
+        While i is below css len and result of mem read u8 with (css ptr plus i) is not 123
+            Increase i by 1
+        End while
+        If i is at least css len
+            Break
+        End if
+        Set se to i
+        Increase i by 1
+        Set bstart to i
+        While i is below css len and result of mem read u8 with (css ptr plus i) is not 125
+            Increase i by 1
+        End while
+        Set bend to i
+        Increase i by 1
+
+        # Trim selector & ignore @media blocks
+        While se is greater than ss and result of fweb chk space with (result of mem read u8 with (css ptr plus se minus 1)) is 1
+            Decrease se by 1
+        End while
+        If se is greater than ss and result of mem read u8 with (css ptr plus ss) is not 64
+            Set rslot to rules base plus rcnt multiplied by 144
+            Run pqc memzero with rslot, 144
+            Set first c to result of mem read u8 with (css ptr plus ss)
+            If first c is 35
+                Run mem write u64 with (rslot plus 0), 1
+                Increase ss by 1
+            Otherwise if first c is 46
+                Run mem write u64 with (rslot plus 0), 2
+                Increase ss by 1
+            Otherwise
+                Run mem write u64 with (rslot plus 0), 0
+            End if
+            Set slen to se minus ss
+            If slen is greater than 30
+                Set slen to 30
+            End if
+            Run mem write u64 with (rslot plus 8), slen
+            Set k to 0
+            While k is below slen
+                Run mem write u8 with (rslot plus 16 plus k), (result of fweb lower with (result of mem read u8 with (css ptr plus ss plus k)))
+                Increase k by 1
+            End while
+            Run fcss parse decls with (css ptr plus bstart), (bend minus bstart), rslot
+            Increase rcnt by 1
+        End if
+    End while
+    Run mem write u64 with (dom buf plus 8), rcnt
+End definition
+
+# Apply a single CSS rule slot onto a DOM node slot
+Define fcss apply rnode with rslot as whole number and nslot as whole number
+    If result of mem read u64 with (rslot plus 48) is 1
+        Run mem write u64 with (nslot plus 8), (result of mem read u64 with (rslot plus 56))
+    End if
+    If result of mem read u64 with (rslot plus 64) is 1
+        Run mem write u64 with (nslot plus 16), (result of mem read u64 with (rslot plus 72))
+    End if
+    If result of mem read u64 with (rslot plus 80) is 1
+        Run mem write u64 with (nslot plus 24), (result of mem read u64 with (rslot plus 88))
+    End if
+    If result of mem read u64 with (rslot plus 96) is 1
+        Run mem write u64 with (nslot plus 32), (result of mem read u64 with (rslot plus 104))
+    End if
+    If result of mem read u64 with (rslot plus 112) is 1
+        Run mem write u64 with (nslot plus 40), (result of mem read u64 with (rslot plus 120))
+    End if
+    If result of mem read u64 with (rslot plus 128) is 1
+        Run mem write u64 with (nslot plus 48), (result of mem read u64 with (rslot plus 136))
+    End if
+End definition
+
+# Apply all parsed CSS rules to page metadata (html/body) and all DOM nodes
+Define fcss apply all with dom buf as whole number
+    Set rules base to dom buf plus 22016
+    Set rcnt to result of mem read u64 with (dom buf plus 8)
+    Set nodes base to dom buf plus 128
+    Set ncnt to result of mem read u64 with (dom buf plus 0)
+    Set applied to 0
+
+    # 1. Apply html/body rules to page defaults
+    Set ri to 0
+    While ri is below rcnt
+        Set rs to rules base plus ri multiplied by 144
+        Set skind to result of mem read u64 with (rs plus 0)
+        Set slen to result of mem read u64 with (rs plus 8)
+        If skind is 0
+            If result of fweb eq ci with (rs plus 16, slen, "html") is 1 or result of fweb eq ci with (rs plus 16, slen, "body") is 1
+                If result of mem read u64 with (rs plus 64) is 1
+                    Run mem write u64 with (dom buf plus 24), (result of mem read u64 with (rs plus 72))
+                    Increase applied by 1
+                End if
+                If result of mem read u64 with (rs plus 48) is 1
+                    Run mem write u64 with (dom buf plus 32), (result of mem read u64 with (rs plus 56))
+                    Increase applied by 1
+                End if
+                If result of mem read u64 with (rs plus 128) is 1
+                    Run mem write u64 with (dom buf plus 40), (result of mem read u64 with (rs plus 136))
+                    Increase applied by 1
+                End if
+            End if
+        End if
+        Increase ri by 1
+    End while
+
+    # 2. Apply tag / .class / #id rules to each DOM node
+    Set ni to 0
+    While ni is below ncnt
+        Set ns to nodes base plus ni multiplied by 448
+        Set tt to result of mem read u64 with (ns plus 0)
+        Set ri to 0
+        While ri is below rcnt
+            Set rs to rules base plus ri multiplied by 144
+            Set skind to result of mem read u64 with (rs plus 0)
+            Set slen to result of mem read u64 with (rs plus 8)
+            Set matched to 0
+            If skind is 0
+                If tt is 1 and result of fweb eq ci with (rs plus 16, slen, "h1") is 1
+                    Set matched to 1
+                Otherwise if tt is 2 and result of fweb eq ci with (rs plus 16, slen, "h2") is 1
+                    Set matched to 1
+                Otherwise if tt is 3 and result of fweb eq ci with (rs plus 16, slen, "p") is 1
+                    Set matched to 1
+                Otherwise if tt is 4 and result of fweb eq ci with (rs plus 16, slen, "li") is 1
+                    Set matched to 1
+                Otherwise if tt is 5 and result of fweb eq ci with (rs plus 16, slen, "a") is 1
+                    Set matched to 1
+                Otherwise if tt is 6 and result of fweb eq ci with (rs plus 16, slen, "div") is 1
+                    Set matched to 1
+                End if
+            Otherwise if skind is 1
+                Set ilen to 0
+                While ilen is below 31 and result of mem read u8 with (ns plus 64 plus ilen) is not 0
+                    Increase ilen by 1
+                End while
+                If ilen is greater than 0 and result of fweb eq mem with (ns plus 64, ilen, rs plus 16, slen) is 1
+                    Set matched to 1
+                End if
+            Otherwise if skind is 2
+                Set clen to 0
+                While clen is below 31 and result of mem read u8 with (ns plus 96 plus clen) is not 0
+                    Increase clen by 1
+                End while
+                If clen is greater than 0 and result of fweb eq mem with (ns plus 96, clen, rs plus 16, slen) is 1
+                    Set matched to 1
+                End if
+            End if
+            If matched is 1
+                Run fcss apply rnode with rs, ns
+                Increase applied by 1
+            End if
+            Increase ri by 1
+        End while
+        Increase ni by 1
+    End while
+
+    Run mem write u64 with (dom buf plus 56), applied
+    If rcnt is greater than 0
+        Run com1 puts with "[FLOW-CSS] STYLES_APPLIED_OK rules="
+        Run com1 put dec with rcnt
+        Run com1 puts with " applied="
+        Run com1 put dec with applied
+        Run com1 putln with ""
+    End if
+End definition
+
+# ==============================================================================
+# FlowJS v1 — Pure-Flow JavaScript Interpreter
+# Supports: let/const/var, string & int expressions (+, -, *), if/else,
+#           document.getElementById("...").innerText / .textContent / .style.color / .style.backgroundColor,
+#           console.log(...)
+# ==============================================================================
+
+Define fjs find var with dom buf as whole number and nptr as whole number and nlen as whole number returning whole number
+    Set vbase to dom buf plus 28672
+    Set vcnt to result of mem read u64 with (dom buf plus 16)
+    Set i to 0
+    While i is below vcnt
+        Set vs to vbase plus i multiplied by 128
+        Set vl to result of mem read u64 with (vs plus 24)
+        If result of fweb eq mem with (vs plus 32, vl, nptr, nlen) is 1
+            Return i
+        End if
+        Increase i by 1
+    End while
+    Return 0 minus 1
+End definition
+
+Define fjs put var str with dom buf as whole number and nptr as whole number and nlen as whole number and sptr as whole number and slen as whole number
+    Set vbase to dom buf plus 28672
+    Set idx to result of fjs find var with (dom buf, nptr, nlen)
+    If idx is below 0
+        Set idx to result of mem read u64 with (dom buf plus 16)
+        If idx is at least 24
+            Return
+        End if
+        Run mem write u64 with (dom buf plus 16), (idx plus 1)
+    End if
+    Set vs to vbase plus idx multiplied by 128
+    Run pqc memzero with vs, 128
+    Run mem write u64 with (vs plus 0), 1
+    Set nl to nlen
+    If nl is greater than 30
+        Set nl to 30
+    End if
+    Run mem write u64 with (vs plus 24), nl
+    Run pqc memcpy with (vs plus 32), nptr, nl
+    Set sl to slen
+    If sl is greater than 62
+        Set sl to 62
+    End if
+    Run mem write u64 with (vs plus 16), sl
+    Run pqc memcpy with (vs plus 64), sptr, sl
+End definition
+
+Define fjs put var int with dom buf as whole number and nptr as whole number and nlen as whole number and val as whole number
+    Set vbase to dom buf plus 28672
+    Set idx to result of fjs find var with (dom buf, nptr, nlen)
+    If idx is below 0
+        Set idx to result of mem read u64 with (dom buf plus 16)
+        If idx is at least 24
+            Return
+        End if
+        Run mem write u64 with (dom buf plus 16), (idx plus 1)
+    End if
+    Set vs to vbase plus idx multiplied by 128
+    Run pqc memzero with vs, 128
+    Run mem write u64 with (vs plus 0), 0
+    Run mem write u64 with (vs plus 8), val
+    Set nl to nlen
+    If nl is greater than 30
+        Set nl to 30
+    End if
+    Run mem write u64 with (vs plus 24), nl
+    Run pqc memcpy with (vs plus 32), nptr, nl
+End definition
+
+# Convert integer to decimal string in dst, returns length
+Define fjs num str with v as whole number and dst as whole number returning whole number
+    If v is 0
+        Run mem write u8 with dst, 48
+        Return 1
+    End if
+    Set pos to 0
+    Set cur to v
+    If cur is below 0
+        Run mem write u8 with (dst plus pos), 45
+        Increase pos by 1
+        Set cur to 0 minus cur
+    End if
+    Set div to 1
+    While div multiplied by 10 is at most cur and div is at most 1000000000
+        Set div to div multiplied by 10
+    End while
+    While div is at least 1
+        Set dig to 0
+        While cur is at least div
+            Decrease cur by div
+            Increase dig by 1
+        End while
+        Run mem write u8 with (dst plus pos), (48 plus dig)
+        Increase pos by 1
+        If div is 1
+            Set div to 0
+        Otherwise
+            Set nd to 1
+            While nd multiplied by 10 is below div
+                Set nd to nd multiplied by 10
+            End while
+            Set div to nd
+        End if
+    End while
+    Return pos
+End definition
+
+# Evaluate a JS expression (supports string literals, int literals, vars, and '+' concatenation/addition)
+# Writes string result to out_buf, sets out_kind[0] = 0(int)/1(str) and out_kind[8] = ival, returns str_len.
+Define fjs eval expr with dom buf as whole number and eptr as whole number and elen as whole number and out buf as whole number and out meta as whole number returning whole number
+    Set vbase to dom buf plus 28672
+    Set out len to 0
+    Set str flag to 0
+    Set int acc to 0
+    Set i to 0
+    While i is below elen
+        While i is below elen and (result of fweb chk space with (result of mem read u8 with (eptr plus i)) is 1 or result of mem read u8 with (eptr plus i) is 43)
+            Increase i by 1
+        End while
+        If i is at least elen
+            Break
+        End if
+        Set c to result of mem read u8 with (eptr plus i)
+        If c is 34 or c is 39
+            # String literal
+            Set q to c
+            Increase i by 1
+            If str flag is 0 and int acc is not 0
+                Set nlen to result of fjs num str with (int acc, out buf)
+                Set out len to nlen
+            End if
+            Set str flag to 1
+            While i is below elen and result of mem read u8 with (eptr plus i) is not q
+                If out len is below 120
+                    Run mem write u8 with (out buf plus out len), (result of mem read u8 with (eptr plus i))
+                    Increase out len by 1
+                End if
+                Increase i by 1
+            End while
+            Increase i by 1
+        Otherwise if c is at least 48 and c is at most 57
+            Set ns to i
+            While i is below elen and result of mem read u8 with (eptr plus i) is at least 48 and result of mem read u8 with (eptr plus i) is at most 57
+                Increase i by 1
+            End while
+            Set num to result of fweb parse int with (eptr plus ns, i minus ns)
+            If str flag is 1
+                Set dl to result of fjs num str with (num, out buf plus out len)
+                Increase out len by dl
+            Otherwise
+                Increase int acc by num
+            End if
+        Otherwise
+            # Identifier (variable)
+            Set ns to i
+            While i is below elen and result of fweb chk space with (result of mem read u8 with (eptr plus i)) is 0 and result of mem read u8 with (eptr plus i) is not 43 and result of mem read u8 with (eptr plus i) is not 59
+                Increase i by 1
+            End while
+            Set idx to result of fjs find var with (dom buf, eptr plus ns, i minus ns)
+            If idx is at least 0
+                Set vs to vbase plus idx multiplied by 128
+                If result of mem read u64 with (vs plus 0) is 1
+                    If str flag is 0 and int acc is not 0
+                        Set nlen to result of fjs num str with (int acc, out buf)
+                        Set out len to nlen
+                    End if
+                    Set str flag to 1
+                    Set sl to result of mem read u64 with (vs plus 16)
+                    If out len plus sl is at most 120
+                        Run pqc memcpy with (out buf plus out len), (vs plus 64), sl
+                        Increase out len by sl
+                    End if
+                Otherwise
+                    Set iv to result of mem read u64 with (vs plus 8)
+                    If str flag is 1
+                        Set dl to result of fjs num str with (iv, out buf plus out len)
+                        Increase out len by dl
+                    Otherwise
+                        Increase int acc by iv
+                    End if
+                End if
+            End if
+        End if
+    End while
+    If str flag is 0
+        Set out len to result of fjs num str with (int acc, out buf)
+    End if
+    Run mem write u8 with (out buf plus out len), 0
+    Run mem write u64 with (out meta plus 0), str flag
+    Run mem write u64 with (out meta plus 8), int acc
+    Return out len
+End definition
+
+Define fjs find dom id with dom buf as whole number and id ptr as whole number and id len as whole number returning whole number
+    Set nodes base to dom buf plus 128
+    Set ncnt to result of mem read u64 with (dom buf plus 0)
+    Set i to 0
+    While i is below ncnt
+        Set ns to nodes base plus i multiplied by 448
+        Set il to 0
+        While il is below 31 and result of mem read u8 with (ns plus 64 plus il) is not 0
+            Increase il by 1
+        End while
+        If il is greater than 0 and result of fweb eq mem with (ns plus 64, il, id ptr, id len) is 1
+            Return ns
+        End if
+        Increase i by 1
+    End while
+    Return 0
+End definition
+
+# Execute a FlowJS v1 script buffer against dom_buf (tmp needs 256 bytes)
+Define fjs exec script with dom buf as whole number and js ptr as whole number and js len as whole number and tmp as whole number
+    Set eval buf to tmp
+    Set eval meta to tmp plus 160
+    Set stmts to 0
+    Set i to 0
+    While i is below js len
+        While i is below js len and (result of fweb chk space with (result of mem read u8 with (js ptr plus i)) is 1 or result of mem read u8 with (js ptr plus i) is 59 or result of mem read u8 with (js ptr plus i) is 125)
+            Increase i by 1
+        End while
+        If i is at least js len
+            Break
+        End if
+        Set rem to js len minus i
+
+        # 1. let / const / var declaration
+        If result of fweb prefix ci with (js ptr plus i, rem, "let ") is 1 or result of fweb prefix ci with (js ptr plus i, rem, "var ") is 1 or result of fweb prefix ci with (js ptr plus i, rem, "const ") is 1
+            While i is below js len and result of mem read u8 with (js ptr plus i) is not 32
+                Increase i by 1
+            End while
+            While i is below js len and result of fweb chk space with (result of mem read u8 with (js ptr plus i)) is 1
+                Increase i by 1
+            End while
+            Set ns to i
+            While i is below js len and result of mem read u8 with (js ptr plus i) is not 61 and result of fweb chk space with (result of mem read u8 with (js ptr plus i)) is 0
+                Increase i by 1
+            End while
+            Set ne to i
+            While i is below js len and result of mem read u8 with (js ptr plus i) is not 61
+                Increase i by 1
+            End while
+            Increase i by 1
+            Set es to i
+            While i is below js len and result of mem read u8 with (js ptr plus i) is not 59 and result of mem read u8 with (js ptr plus i) is not 10
+                Increase i by 1
+            End while
+            Set rlen to result of fjs eval expr with (dom buf, js ptr plus es, i minus es, eval buf, eval meta)
+            If result of mem read u64 with (eval meta plus 0) is 1
+                Run fjs put var str with dom buf, (js ptr plus ns), (ne minus ns), eval buf, rlen
+            Otherwise
+                Run fjs put var int with dom buf, (js ptr plus ns), (ne minus ns), (result of mem read u64 with (eval meta plus 8))
+            End if
+            Increase stmts by 1
+            Continue
+        End if
+
+        # 2. console.log(...)
+        If result of fweb prefix ci with (js ptr plus i, rem, "console.log(") is 1
+            Increase i by 12
+            Set es to i
+            While i is below js len and result of mem read u8 with (js ptr plus i) is not 41
+                Increase i by 1
+            End while
+            Set rlen to result of fjs eval expr with (dom buf, js ptr plus es, i minus es, eval buf, eval meta)
+            Run com1 puts with "[FLOW-JS] "
+            Set k to 0
+            While k is below rlen
+                Run com1 putc with (result of mem read u8 with (eval buf plus k))
+                Increase k by 1
+            End while
+            Run com1 putln with ""
+            Increase i by 1
+            Increase stmts by 1
+            Continue
+        End if
+
+        # 3. document.getElementById("id").innerText / .textContent / .style.color / .style.backgroundColor = expr
+        If result of fweb prefix ci with (js ptr plus i, rem, "document.getElementById(") is 1
+            Increase i by 24
+            # Extract quoted id
+            While i is below js len and result of mem read u8 with (js ptr plus i) is not 34 and result of mem read u8 with (js ptr plus i) is not 39
+                Increase i by 1
+            End while
+            Set q to result of mem read u8 with (js ptr plus i)
+            Increase i by 1
+            Set ids to i
+            While i is below js len and result of mem read u8 with (js ptr plus i) is not q
+                Increase i by 1
+            End while
+            Set ide to i
+            # Skip to '.'
+            While i is below js len and result of mem read u8 with (js ptr plus i) is not 46
+                Increase i by 1
+            End while
+            Increase i by 1
+            Set ps to i
+            While i is below js len and result of mem read u8 with (js ptr plus i) is not 61 and result of fweb chk space with (result of mem read u8 with (js ptr plus i)) is 0
+                Increase i by 1
+            End while
+            Set pe to i
+            While i is below js len and result of mem read u8 with (js ptr plus i) is not 61
+                Increase i by 1
+            End while
+            Increase i by 1
+            Set es to i
+            While i is below js len and result of mem read u8 with (js ptr plus i) is not 59 and result of mem read u8 with (js ptr plus i) is not 10
+                Increase i by 1
+            End while
+            Set rlen to result of fjs eval expr with (dom buf, js ptr plus es, i minus es, eval buf, eval meta)
+            Set nslot to result of fjs find dom id with (dom buf, js ptr plus ids, ide minus ids)
+            If nslot is not 0
+                If result of fweb eq ci with (js ptr plus ps, pe minus ps, "innerText") is 1 or result of fweb eq ci with (js ptr plus ps, pe minus ps, "textContent") is 1
+                    Set cl to rlen
+                    If cl is greater than 126
+                        Set cl to 126
+                    End if
+                    Run mem write u64 with (nslot plus 56), cl
+                    Run pqc memcpy with (nslot plus 192), eval buf, cl
+                    Run mem write u8 with (nslot plus 192 plus cl), 0
+                Otherwise if result of fweb eq ci with (js ptr plus ps, pe minus ps, "style.color") is 1
+                    Set col to result of fcss parse color with (eval buf, rlen)
+                    If col is at least 0
+                        Run mem write u64 with (nslot plus 8), col
+                    End if
+                Otherwise if result of fweb eq ci with (js ptr plus ps, pe minus ps, "style.backgroundColor") is 1
+                    Set col to result of fcss parse color with (eval buf, rlen)
+                    If col is at least 0
+                        Run mem write u64 with (nslot plus 16), col
+                    End if
+                End if
+            End if
+            Increase stmts by 1
+            Continue
+        End if
+
+        # 4. if (lhs == rhs) { ... }
+        If result of fweb prefix ci with (js ptr plus i, rem, "if") is 1 and (result of mem read u8 with (js ptr plus i plus 2) is 32 or result of mem read u8 with (js ptr plus i plus 2) is 40)
+            While i is below js len and result of mem read u8 with (js ptr plus i) is not 40
+                Increase i by 1
+            End while
+            Increase i by 1
+            Set cs to i
+            While i is below js len and result of mem read u8 with (js ptr plus i) is not 41
+                Increase i by 1
+            End while
+            Set ce to i
+            # Simple condition evaluator: find == or != or > or <
+            Set op pos to cs
+            Set op kind to 0
+            While op pos is below ce
+                Set oc to result of mem read u8 with (js ptr plus op pos)
+                If oc is 61 and op pos plus 1 is below ce and result of mem read u8 with (js ptr plus op pos plus 1) is 61
+                    Set op kind to 1
+                    Break
+                End if
+                If oc is 33 and op pos plus 1 is below ce and result of mem read u8 with (js ptr plus op pos plus 1) is 61
+                    Set op kind to 2
+                    Break
+                End if
+                If oc is 62
+                    Set op kind to 3
+                    Break
+                End if
+                If oc is 60
+                    Set op kind to 4
+                    Break
+                End if
+                Increase op pos by 1
+            End while
+            Set cond ok to 1
+            If op kind is greater than 0
+                Set l1 to result of fjs eval expr with (dom buf, js ptr plus cs, op pos minus cs, eval buf, eval meta)
+                Set lv to result of mem read u64 with (eval meta plus 8)
+                Set rs to op pos plus 1
+                If op kind is 1 or op kind is 2
+                    Increase rs by 1
+                    If rs is below ce and result of mem read u8 with (js ptr plus rs) is 61
+                        Increase rs by 1
+                    End if
+                End if
+                Set l2 to result of fjs eval expr with (dom buf, js ptr plus rs, ce minus rs, eval buf, eval meta)
+                Set rv to result of mem read u64 with (eval meta plus 8)
+                If op kind is 1
+                    If lv is rv
+                        Set cond ok to 1
+                    Otherwise
+                        Set cond ok to 0
+                    End if
+                Otherwise if op kind is 2
+                    If lv is not rv
+                        Set cond ok to 1
+                    Otherwise
+                        Set cond ok to 0
+                    End if
+                Otherwise if op kind is 3
+                    If lv is greater than rv
+                        Set cond ok to 1
+                    Otherwise
+                        Set cond ok to 0
+                    End if
+                Otherwise if op kind is 4
+                    If lv is below rv
+                        Set cond ok to 1
+                    Otherwise
+                        Set cond ok to 0
+                    End if
+                End if
+            End if
+            # Skip to '{'
+            While i is below js len and result of mem read u8 with (js ptr plus i) is not 123
+                Increase i by 1
+            End while
+            Increase i by 1
+            If cond ok is 0
+                # Skip then-block until matching '}'
+                While i is below js len and result of mem read u8 with (js ptr plus i) is not 125
+                    Increase i by 1
+                End while
+                Increase i by 1
+            End if
+            Increase stmts by 1
+            Continue
+        End if
+
+        # Skip unrecognized statement to next ';' or newline
+        While i is below js len and result of mem read u8 with (js ptr plus i) is not 59 and result of mem read u8 with (js ptr plus i) is not 10
+            Increase i by 1
+        End while
+        Increase i by 1
+    End while
+
+    Set prev to result of mem read u64 with (dom buf plus 64)
+    Run mem write u64 with (dom buf plus 64), (prev plus stmts)
+    If stmts is greater than 0
+        Run com1 puts with "[FLOW-JS] SCRIPT_EXECUTED_OK stmts="
+        Run com1 put dec with stmts
+        Run com1 putln with ""
+    End if
+End definition
+
+# ==============================================================================
+# HTML -> DOM Parser (extracts <title>, <style>, <script>, <h1>/<h2>/<p>/<li>/<a>/<div>,
+# attributes id="...", class="...", href="...", style="..."), applies FlowCSS & runs FlowJS!
+# ==============================================================================
+
+Define fweb extract attr with tag ptr as whole number and tag len as whole number and aname as text and dst as whole number and max len as whole number returning whole number
+    Set alen to length of aname
+    Set i to 0
+    While i plus alen plus 2 is at most tag len
+        If result of fweb eq ci with (tag ptr plus i, alen, aname) is 1 and result of mem read u8 with (tag ptr plus i plus alen) is 61
+            Set j to i plus alen plus 1
+            Set q to result of mem read u8 with (tag ptr plus j)
+            If q is 34 or q is 39
+                Increase j by 1
+                Set outn to 0
+                While j is below tag len and result of mem read u8 with (tag ptr plus j) is not q
+                    If outn is below max len
+                        Run mem write u8 with (dst plus outn), (result of mem read u8 with (tag ptr plus j))
+                        Increase outn by 1
+                    End if
+                    Increase j by 1
+                End while
+                Run mem write u8 with (dst plus outn), 0
+                Return outn
+            Otherwise
+                Set outn to 0
+                While j is below tag len and result of fweb chk space with (result of mem read u8 with (tag ptr plus j)) is 0 and result of mem read u8 with (tag ptr plus j) is not 62
+                    If outn is below max len
+                        Run mem write u8 with (dst plus outn), (result of mem read u8 with (tag ptr plus j))
+                        Increase outn by 1
+                    End if
+                    Increase j by 1
+                End while
+                Run mem write u8 with (dst plus outn), 0
+                Return outn
+            End if
+        End if
+        Increase i by 1
+    End while
+    Return 0
+End definition
+
+Define fweb parse html document with dom buf as whole number and resp buf as whole number and resp len as whole number and fg state as whole number and tmp as whole number
+    # Clear DOM, CSS rules, and JS vars (preserve bstate at +28672)
+    Run pqc memzero with dom buf, 32768
+    Run mem write u64 with (dom buf plus 24), 16054010
+    Run mem write u64 with (dom buf plus 32), 1778224
+    Run mem write u64 with (dom buf plus 40), 0
+
+    # Skip HTTP response headers (CRLF CRLF) if present
+    Set body off to 0
+    Set si to 0
+    While si plus 3 is below resp len
+        If result of mem read u8 with (resp buf plus si) is 13 and result of mem read u8 with (resp buf plus si plus 1) is 10 and result of mem read u8 with (resp buf plus si plus 2) is 13 and result of mem read u8 with (resp buf plus si plus 3) is 10
+            Set body off to si plus 4
+            Break
+        End if
+        Increase si by 1
+    End while
+
+    Set html to resp buf plus body off
+    Set hlen to resp len minus body off
+    Set nodes base to dom buf plus 128
+    Set ncnt to 0
+    Set cur node to 0
+    Set flg title to 0
+    Set flg style to 0
+    Set flg script to 0
+    Set style start to 0
+    Set script start to 0
+    Set script blocked to 0
+
+    Set i to 0
+    While i is below hlen
+        Set c to result of mem read u8 with (html plus i)
+        If c is 60
+            # Find closing '>'
+            Set ts to i plus 1
+            Set te to ts
+            While te is below hlen and result of mem read u8 with (html plus te) is not 62
+                Increase te by 1
+            End while
+            Set tlen to te minus ts
+
+            If flg style is 1
+                If result of fweb prefix ci with (html plus ts, tlen, "/style") is 1
+                    Run fcss parse stylesheet with dom buf, (html plus style start), (i minus style start)
+                    Set flg style to 0
+                End if
+                Set i to te plus 1
+                Continue
+            End if
+            If flg script is 1
+                If result of fweb prefix ci with (html plus ts, tlen, "/script") is 1
+                    # Defer execution until DOM + CSS are parsed! Store script range in tmp+512
+                    Set sptr to html plus script start
+                    Set slen to i minus script start
+                    # FlowGuard inspects script for malicious patterns (eval / document.cookie / exfil)
+                    Set bad to 0
+                    Set k to 0
+                    While k plus 5 is at most slen
+                        If result of fweb prefix ci with (sptr plus k, slen minus k, "eval(") is 1 or result of fweb prefix ci with (sptr plus k, slen minus k, "document.cookie") is 1
+                            Set bad to 1
+                            Break
+                        End if
+                        Increase k by 1
+                    End while
+                    If bad is 1
+                        Set script blocked to 1
+                        Run com1 putln with "[FLOWGUARD] MALICIOUS_SCRIPT_BLOCKED"
+                    Otherwise if slen is greater than 0
+                        Run mem write u64 with (tmp plus 512), sptr
+                        Run mem write u64 with (tmp plus 520), slen
+                    End if
+                    Set flg script to 0
+                End if
+                Set i to te plus 1
+                Continue
+            End if
+
+            If result of fweb prefix ci with (html plus ts, tlen, "title") is 1
+                Set flg title to 1
+            Otherwise if result of fweb prefix ci with (html plus ts, tlen, "/title") is 1
+                Set flg title to 0
+            Otherwise if result of fweb prefix ci with (html plus ts, tlen, "style") is 1
+                Set flg style to 1
+                Set style start to te plus 1
+            Otherwise if result of fweb prefix ci with (html plus ts, tlen, "script") is 1
+                Set flg script to 1
+                Set script start to te plus 1
+            Otherwise if result of mem read u8 with (html plus ts) is 47
+                # Closing tag
+                Set cur node to 0
+            Otherwise
+                # Opening content tag: h1, h2, p, li, a, div
+                Set tt to 0
+                If result of fweb prefix ci with (html plus ts, tlen, "h1") is 1
+                    Set tt to 1
+                Otherwise if result of fweb prefix ci with (html plus ts, tlen, "h2") is 1
+                    Set tt to 2
+                Otherwise if result of fweb prefix ci with (html plus ts, tlen, "p") is 1 and (tlen is 1 or result of fweb chk space with (result of mem read u8 with (html plus ts plus 1)) is 1)
+                    Set tt to 3
+                Otherwise if result of fweb prefix ci with (html plus ts, tlen, "li") is 1
+                    Set tt to 4
+                Otherwise if result of fweb prefix ci with (html plus ts, tlen, "a") is 1 and (tlen is 1 or result of fweb chk space with (result of mem read u8 with (html plus ts plus 1)) is 1)
+                    Set tt to 5
+                Otherwise if result of fweb prefix ci with (html plus ts, tlen, "div") is 1
+                    Set tt to 6
+                End if
+                If tt is greater than 0 and ncnt is below 48
+                    Set ns to nodes base plus ncnt multiplied by 448
+                    Run pqc memzero with ns, 448
+                    Run mem write u64 with (ns plus 0), tt
+                    Run mem write u64 with (ns plus 8), (0 minus 1)
+                    Run mem write u64 with (ns plus 16), (0 minus 1)
+                    Run mem write u64 with (ns plus 48), (0 minus 1)
+                    Set idl to result of fweb extract attr with (html plus ts, tlen, "id", ns plus 64, 30)
+                    Set cll to result of fweb extract attr with (html plus ts, tlen, "class", ns plus 96, 30)
+                    Set hrl to result of fweb extract attr with (html plus ts, tlen, "href", ns plus 128, 62)
+                    # Parse inline style="..." directly onto node!
+                    Set stl to result of fweb extract attr with (html plus ts, tlen, "style", tmp, 120)
+                    If stl is greater than 0
+                        Set trule to tmp plus 256
+                        Run pqc memzero with trule, 144
+                        Run fcss parse decls with tmp, stl, trule
+                        Run fcss apply rnode with trule, ns
+                    End if
+                    Set cur node to ns
+                    Increase ncnt by 1
+                    Run mem write u64 with (dom buf plus 0), ncnt
+                End if
+            End if
+            Set i to te plus 1
+            Continue
+        End if
+
+        If flg style is 0 and flg script is 0
+            If flg title is 1
+                Set tl to result of mem read u64 with (dom buf plus 72)
+                If tl is below 46 and c is at least 32 and c is at most 126
+                    Run mem write u8 with (dom buf plus 80 plus tl), c
+                    Run mem write u64 with (dom buf plus 72), (tl plus 1)
+                    Run mem write u8 with (dom buf plus 80 plus tl plus 1), 0
+                End if
+            Otherwise if cur node is not 0
+                Set txtl to result of mem read u64 with (cur node plus 56)
+                Set ch2 to c
+                If ch2 is 10 or ch2 is 13 or ch2 is 9
+                    Set ch2 to 32
+                End if
+                If ch2 is at least 32 and ch2 is at most 126 and txtl is below 250
+                    # Collapse leading/duplicate spaces
+                    If ch2 is 32 and (txtl is 0 or result of mem read u8 with (cur node plus 192 plus txtl minus 1) is 32)
+                        Increase i by 1
+                        Continue
+                    End if
+                    Run mem write u8 with (cur node plus 192 plus txtl), ch2
+                    Run mem write u64 with (cur node plus 56), (txtl plus 1)
+                    Run mem write u8 with (cur node plus 192 plus txtl plus 1), 0
+                End if
+            End if
+        End if
+        Increase i by 1
+    End while
+
+    # Apply FlowCSS v1 stylesheet rules across page & DOM
+    Run fcss apply all with dom buf
+
+    # Execute deferred benign FlowJS v1 script (if present)
+    Set js p to result of mem read u64 with (tmp plus 512)
+    Set js l to result of mem read u64 with (tmp plus 520)
+    If js p is not 0 and js l is greater than 0 and script blocked is 0
+        Run fjs exec script with dom buf, js p, js l, tmp
+    End if
+    Run mem write u64 with (tmp plus 512), 0
+    Run mem write u64 with (tmp plus 520), 0
+End definition

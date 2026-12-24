@@ -716,3 +716,122 @@ Define net dns resolve with net base as whole number and rx tmp as whole number 
     End while
     Return 0
 End definition
+
+# Dynamic-buffer RFC 1035 UDP DNS A-record resolver (scans all Answer RRs for Type A)
+Define net dns resolve mem with net base as whole number and rx tmp as whole number and dns ip as whole number and dns port as whole number and host ptr as whole number and host len as whole number and out ip ptr as whole number returning whole number
+    Set ctl to net base plus 384
+    If result of mem read u64 with (ctl plus 8) is 0
+        Return 0
+    End if
+    If result of net arp resolve gw with (net base, rx tmp) is 0
+        Return 0
+    End if
+    Set qbuf to net base plus 2048
+    Run pqc memzero with qbuf, 256
+    Run net put be16 with (qbuf plus 0), 17997
+    Run net put be16 with (qbuf plus 2), 256
+    Run net put be16 with (qbuf plus 4), 1
+    Run net put be16 with (qbuf plus 6), 0
+    Run net put be16 with (qbuf plus 8), 0
+    Run net put be16 with (qbuf plus 10), 0
+
+    Set qpos to 12
+    Set lbl start to qpos
+    Increase qpos by 1
+    Set lbl cnt to 0
+    Set hi to 0
+    While hi is below host len
+        Set hc to result of mem read u8 with (host ptr plus hi)
+        If hc is 46
+            Run mem write u8 with (qbuf plus lbl start), lbl cnt
+            Set lbl start to qpos
+            Increase qpos by 1
+            Set lbl cnt to 0
+        Otherwise
+            Run mem write u8 with (qbuf plus qpos), hc
+            Increase qpos by 1
+            Increase lbl cnt by 1
+        End if
+        Increase hi by 1
+    End while
+    Run mem write u8 with (qbuf plus lbl start), lbl cnt
+    Run mem write u8 with (qbuf plus qpos), 0
+    Increase qpos by 1
+    Run net put be16 with (qbuf plus qpos), 1
+    Run net put be16 with (qbuf plus qpos plus 2), 1
+    Increase qpos by 4
+
+    Set sport to 53124 plus result of band with (result of cpu rdtsc, 255)
+    Run net send udp with net base, dns ip, sport, dns port, qbuf, qpos
+
+    Set tries to 0
+    While tries is below 800000
+        Set rlen to result of e1000 poll rx with (net base, rx tmp)
+        If rlen is at least 54
+            If result of net rd be16 with (rx tmp plus 12) is 2048 and result of mem read u8 with (rx tmp plus 23) is 17
+                Set ihl to result of band with (result of mem read u8 with (rx tmp plus 14), 15) multiplied by 4
+                Set uh to rx tmp plus 14 plus ihl
+                If result of net rd be16 with (uh plus 2) is sport
+                    Set dns to uh plus 8
+                    If result of net rd be16 with (dns plus 0) is 17997
+                        Set ancount to result of net rd be16 with (dns plus 6)
+                        If ancount is greater than 0
+                            Set off to 12
+                            While off is below 240
+                                Set ll to result of mem read u8 with (dns plus off)
+                                If ll is 0
+                                    Increase off by 1
+                                    Break
+                                End if
+                                Increase off by (ll plus 1)
+                            End while
+                            Increase off by 4
+                            Set ai to 0
+                            While ai is below ancount and off is below 480
+                                If result of band with (result of mem read u8 with (dns plus off), 192) is 192
+                                    Increase off by 2
+                                Otherwise
+                                    While off is below 480
+                                        Set ll to result of mem read u8 with (dns plus off)
+                                        If ll is 0
+                                            Increase off by 1
+                                            Break
+                                        End if
+                                        Increase off by (ll plus 1)
+                                    End while
+                                End if
+                                Set atype to result of net rd be16 with (dns plus off)
+                                Set rdlen to result of net rd be16 with (dns plus off plus 8)
+                                If atype is 1 and rdlen is 4
+                                    Set res ip to result of net rd be32 with (dns plus off plus 10)
+                                    Run mem write u64 with out ip ptr, res ip
+                                    Run com1 puts with "[FLOW-NET] DNS_RESOLVED "
+                                    Set pi to 0
+                                    While pi is below host len
+                                        Run com1 putc with (result of mem read u8 with (host ptr plus pi))
+                                        Increase pi by 1
+                                    End while
+                                    Run com1 puts with " -> "
+                                    Run com1 put dec with (result of band with (result of bshr with (res ip, 24), 255))
+                                    Run com1 putc with 46
+                                    Run com1 put dec with (result of band with (result of bshr with (res ip, 16), 255))
+                                    Run com1 putc with 46
+                                    Run com1 put dec with (result of band with (result of bshr with (res ip, 8), 255))
+                                    Run com1 putc with 46
+                                    Run com1 put dec with (result of band with (res ip, 255))
+                                    Run com1 putln with ""
+                                    Return 1
+                                End if
+                                Increase off by (10 plus rdlen)
+                                Increase ai by 1
+                            End while
+                        End if
+                    End if
+                End if
+            End if
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+    Return 0
+End definition
