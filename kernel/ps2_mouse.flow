@@ -1,0 +1,107 @@
+# Pure-Flow PS/2 Mouse Driver (0x60/0x64 AUX) & Crisp Desktop Arrow Pointer
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# Mouse state struct (48 bytes at mstate):
+#   +0  : x (0..1023)
+#   +8  : y (0..767)
+#   +16 : buttons (bit 0 = left)
+#   +24 : pkt_idx (0..2)
+#   +32 : pkt[0..2] (3 bytes)
+
+Define ps2 wait write
+    Set t to 0
+    While t is below 10000
+        If result of band with (result of port inb with (100), 2) is 0
+            Return
+        End if
+        Increase t by 1
+    End while
+End definition
+
+Define ps2 wait read
+    Set t to 0
+    While t is below 10000
+        If result of band with (result of port inb with (100), 1) is not 0
+            Return
+        End if
+        Increase t by 1
+    End while
+End definition
+
+Define ps2 mouse init with mstate as whole number
+    Run mem write u64 with (mstate plus 0), 512
+    Run mem write u64 with (mstate plus 8), 384
+    Run mem write u64 with (mstate plus 16), 0
+    Run mem write u64 with (mstate plus 24), 0
+    # Enable AUX device (0xA8)
+    Run ps2 wait write
+    Run port outb with 100, 168
+    # Send Enable Data Reporting (0xF4) to mouse via 0xD4
+    Run ps2 wait write
+    Run port outb with 100, 212
+    Run ps2 wait write
+    Run port outb with 96, 244
+    Run ps2 wait read
+    Set ack to result of port inb with (96)
+End definition
+
+# Feed one AUX byte from port 0x60; returns 1 if cursor/buttons updated
+Define ps2 mouse feed with mstate as whole number and b as whole number returning whole number
+    Set idx to result of mem read u64 with (mstate plus 24)
+    If idx is 0 and result of band with (b, 8) is 0
+        Return 0
+    End if
+    Run mem write u8 with (mstate plus 32 plus idx), b
+    Increase idx by 1
+    If idx is below 3
+        Run mem write u64 with (mstate plus 24), idx
+        Return 0
+    End if
+    Run mem write u64 with (mstate plus 24), 0
+    Set b0 to result of mem read u8 with (mstate plus 32)
+    Set dx to result of mem read u8 with (mstate plus 33)
+    Set dy to result of mem read u8 with (mstate plus 34)
+    If result of band with (b0, 16) is not 0
+        Set dx to dx minus 256
+    End if
+    If result of band with (b0, 32) is not 0
+        Set dy to dy minus 256
+    End if
+    Set mx to result of mem read u64 with (mstate plus 0) plus dx
+    Set my to result of mem read u64 with (mstate plus 8) minus dy
+    If mx is below 0
+        Set mx to 0
+    End if
+    If mx is greater than 1016
+        Set mx to 1016
+    End if
+    If my is below 0
+        Set my to 0
+    End if
+    If my is greater than 756
+        Set my to 756
+    End if
+    Run mem write u64 with (mstate plus 0), mx
+    Run mem write u64 with (mstate plus 8), my
+    Run mem write u64 with (mstate plus 16), (result of band with (b0, 7))
+    Return 1
+End definition
+
+Define gfx draw cursor with ctx as whole number and x as whole number and y as whole number
+    Set white to result of gfx rgb with (248, 250, 252)
+    Set dark to result of gfx rgb with (11, 18, 32)
+    Set r to 0
+    While r is below 14
+        Set w to r plus 1
+        If r is greater than 9
+            Set w to 14 minus r
+        End if
+        Run gfx putpx with ctx, x, (y plus r), dark
+        Set c to 1
+        While c is below w
+            Run gfx putpx with ctx, (x plus c), (y plus r), white
+            Increase c by 1
+        End while
+        Run gfx putpx with ctx, (x plus w), (y plus r), dark
+        Increase r by 1
+    End while
+End definition

@@ -1,0 +1,531 @@
+# Pure-Flow PCI Enumeration, Intel e1000 NIC Driver, ARP/IPv4/TCP & HTTP/1.1 Client
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# Net state layout (40960 bytes at net_base, must be 16-byte aligned in .bss):
+#   +0..255     : RX descriptor ring (16 x 16 B)
+#   +256..383   : TX descriptor ring (8 x 16 B)
+#   +384..511   : Net control struct:
+#                   +0  : bar0 (MMIO base)
+#                   +8  : ready (1 if e1000 found & initialized)
+#                   +16 : rx_cur (0..15)
+#                   +24 : tx_cur (0..7)
+#                   +32 : our_mac (6 bytes)
+#                   +40 : gw_mac (6 bytes)
+#                   +48 : gw_mac_ok (1 if ARP resolved)
+#                   +56 : our_ip (u32 BE: 10.0.2.15 = 0x0A00020F = 167772687)
+#                   +64 : gw_ip  (u32 BE: 10.0.2.2  = 0x0A000202 = 167772674)
+#                   +72 : http_ok (1 if live page fetched)
+#                   +80 : http_status (e.g. 200)
+#   +512..2559  : TX packet buffer (2048 B)
+#   +4096..36863: 16 x 2048 B RX packet buffers (32768 B)
+
+Define pci cfg addr with bus as whole number and dev as whole number and fn as whole number and reg as whole number returning whole number
+    Set base to result of bshl with (1, 31)
+    Set b to result of bshl with (bus, 16)
+    Set d to result of bshl with (dev, 11)
+    Set f to result of bshl with (fn, 8)
+    Set r to result of band with (reg, 252)
+    Return result of bor with (result of bor with (base, b), result of bor with (d, result of bor with (f, r)))
+End definition
+
+Define pci read32 with bus as whole number and dev as whole number and fn as whole number and reg as whole number returning whole number
+    Run port outl with 3320, (result of pci cfg addr with (bus, dev, fn, reg))
+    Return result of port inl with (3324)
+End definition
+
+Define pci write32 with bus as whole number and dev as whole number and fn as whole number and reg as whole number and val as whole number
+    Run port outl with 3320, (result of pci cfg addr with (bus, dev, fn, reg))
+    Run port outl with 3324, val
+End definition
+
+Define net put be16 with dst as whole number and v as whole number
+    Run mem write u8 with (dst plus 0), (result of band with (result of bshr with (v, 8), 255))
+    Run mem write u8 with (dst plus 1), (result of band with (v, 255))
+End definition
+
+Define net rd be16 with src as whole number returning whole number
+    Set b0 to result of mem read u8 with (src plus 0)
+    Set b1 to result of mem read u8 with (src plus 1)
+    Return result of bor with (result of bshl with (b0, 8), b1)
+End definition
+
+Define net put be32 with dst as whole number and v as whole number
+    Run mem write u8 with (dst plus 0), (result of band with (result of bshr with (v, 24), 255))
+    Run mem write u8 with (dst plus 1), (result of band with (result of bshr with (v, 16), 255))
+    Run mem write u8 with (dst plus 2), (result of band with (result of bshr with (v, 8), 255))
+    Run mem write u8 with (dst plus 3), (result of band with (v, 255))
+End definition
+
+Define net rd be32 with src as whole number returning whole number
+    Set b0 to result of mem read u8 with (src plus 0)
+    Set b1 to result of mem read u8 with (src plus 1)
+    Set b2 to result of mem read u8 with (src plus 2)
+    Set b3 to result of mem read u8 with (src plus 3)
+    Return result of bor with (result of bor with (result of bshl with (b0, 24), result of bshl with (b1, 16)), result of bor with (result of bshl with (b2, 8), b3))
+End definition
+
+Define e1000 read eeprom with bar0 as whole number and word as whole number returning whole number
+    Run mem write u32 with (bar0 plus 20), (result of bor with (result of bshl with (word, 8), 1))
+    Set tries to 0
+    While tries is below 100000
+        Set v to result of mem read u32 with (bar0 plus 20)
+        If result of band with (v, 16) is not 0
+            Return result of band with (result of bshr with (v, 16), 65535)
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+    Return 0
+End definition
+
+Define e1000 init with net base as whole number returning whole number
+    Set ctl to net base plus 384
+    Run pqc memzero with net base, 4096
+
+    # Scan PCI Bus 0 for Intel e1000 (8086:100E -> 0x100E8086 = 269385862)
+    Set found dev to 0 minus 1
+    Set d to 0
+    While d is below 32
+        Set id to result of pci read32 with (0, d, 0, 0)
+        If id is 269385862
+            Set found dev to d
+            Break
+        End if
+        Increase d by 1
+    End while
+    If found dev is below 0
+        Return 0
+    End if
+
+    # Read BAR0 MMIO base & enable PCI Memory Space + Bus Master (0x07)
+    Set bar0 to result of band with (result of pci read32 with (0, found dev, 0, 16), 4294967280)
+    If bar0 is 0
+        Return 0
+    End if
+    Set cmd to result of pci read32 with (0, found dev, 0, 4)
+    Run pci write32 with 0, found dev, 0, 4, (result of bor with (cmd, 7))
+
+    Run mem write u64 with (ctl plus 0), bar0
+    Run mem write u64 with (ctl plus 56), 167772687
+    Run mem write u64 with (ctl plus 64), 167772674
+
+    # Disable interrupts & set Link Up (CTRL.SLU = 0x40)
+    Run mem write u32 with (bar0 plus 216), 4294967295
+    Run mem write u32 with (bar0 plus 0), 64
+
+    # Read MAC address from EEPROM words 0..2
+    Set w0 to result of e1000 read eeprom with (bar0, 0)
+    Set w1 to result of e1000 read eeprom with (bar0, 1)
+    Set w2 to result of e1000 read eeprom with (bar0, 2)
+    Run mem write u8 with (ctl plus 32), (result of band with (w0, 255))
+    Run mem write u8 with (ctl plus 33), (result of bshr with (w0, 8))
+    Run mem write u8 with (ctl plus 34), (result of band with (w1, 255))
+    Run mem write u8 with (ctl plus 35), (result of bshr with (w1, 8))
+    Run mem write u8 with (ctl plus 36), (result of band with (w2, 255))
+    Run mem write u8 with (ctl plus 37), (result of bshr with (w2, 8))
+
+    # Setup 16 RX descriptors at net_base+0 pointing to net_base+4096 + i*2048
+    Set i to 0
+    While i is below 16
+        Set rdesc to net base plus i multiplied by 16
+        Run mem write u64 with (rdesc plus 0), (net base plus 4096 plus i multiplied by 2048)
+        Run mem write u64 with (rdesc plus 8), 0
+        Increase i by 1
+    End while
+    Run mem write u32 with (bar0 plus 10240), (result of band with (net base, 4294967295))
+    Run mem write u32 with (bar0 plus 10244), (result of bshr with (net base, 32))
+    Run mem write u32 with (bar0 plus 10248), 256
+    Run mem write u32 with (bar0 plus 10256), 0
+    Run mem write u32 with (bar0 plus 10264), 15
+    # RCTL = EN | UPE | MPE | BAM | SECRC = 0x0400801A = 67141658
+    Run mem write u32 with (bar0 plus 256), 67141658
+
+    # Setup 8 TX descriptors at net_base+256
+    Set tx ring to net base plus 256
+    Set i to 0
+    While i is below 8
+        Set tdesc to tx ring plus i multiplied by 16
+        Run mem write u64 with (tdesc plus 0), (net base plus 512)
+        Run mem write u64 with (tdesc plus 8), 0
+        Run mem write u8 with (tdesc plus 12), 1
+        Increase i by 1
+    End while
+    Run mem write u32 with (bar0 plus 14336), (result of band with (tx ring, 4294967295))
+    Run mem write u32 with (bar0 plus 14340), (result of bshr with (tx ring, 32))
+    Run mem write u32 with (bar0 plus 14344), 128
+    Run mem write u32 with (bar0 plus 14352), 0
+    Run mem write u32 with (bar0 plus 14360), 0
+    # TCTL = EN | PSP | CT=0x10 | COLD=0x40 = 0x0004010A = 262410
+    Run mem write u32 with (bar0 plus 1024), 262410
+    Run mem write u32 with (bar0 plus 1040), 6299658
+
+    Run mem write u64 with (ctl plus 8), 1
+    Run com1 putln with "[FLOW-NET] NIC_E1000_READY"
+    Return 1
+End definition
+
+Define e1000 send with net base as whole number and pkt as whole number and len as whole number
+    Set ctl to net base plus 384
+    Set bar0 to result of mem read u64 with (ctl plus 0)
+    Set tx cur to result of mem read u64 with (ctl plus 24)
+    Set tx buf to net base plus 512
+    If pkt is not tx buf
+        Run pqc memcpy with tx buf, pkt, len
+    End if
+    Set tdesc to net base plus 256 plus tx cur multiplied by 16
+    Run mem write u64 with (tdesc plus 0), tx buf
+    Run mem write u16 with (tdesc plus 8), len
+    Run mem write u8 with (tdesc plus 10), 0
+    # EOP(1) | IFCS(2) | RS(8) = 11
+    Run mem write u8 with (tdesc plus 11), 11
+    Run mem write u8 with (tdesc plus 12), 0
+    Set nxt to result of band with (tx cur plus 1, 7)
+    Run mem write u64 with (ctl plus 24), nxt
+    Run mem write u32 with (bar0 plus 14360), nxt
+    # Wait for DD bit
+    Set tries to 0
+    While tries is below 200000
+        If result of band with (result of mem read u8 with (tdesc plus 12), 1) is not 0
+            Break
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+End definition
+
+# Poll RX ring; if a frame arrived, copies into dst_ptr and returns length, else 0
+Define e1000 poll rx with net base as whole number and dst ptr as whole number returning whole number
+    Set ctl to net base plus 384
+    Set bar0 to result of mem read u64 with (ctl plus 0)
+    Set rx cur to result of mem read u64 with (ctl plus 16)
+    Set rdesc to net base plus rx cur multiplied by 16
+    Set st to result of mem read u8 with (rdesc plus 12)
+    If result of band with (st, 1) is 0
+        Return 0
+    End if
+    Set plen to result of mem read u16 with (rdesc plus 8)
+    Set rbuf to net base plus 4096 plus rx cur multiplied by 2048
+    If plen is greater than 2000
+        Set plen to 2000
+    End if
+    Run pqc memcpy with dst ptr, rbuf, plen
+    Run mem write u8 with (rdesc plus 12), 0
+    Run mem write u32 with (bar0 plus 10264), rx cur
+    Run mem write u64 with (ctl plus 16), (result of band with (rx cur plus 1, 15))
+    Return plen
+End definition
+
+# RFC 1071 16-bit one's complement checksum
+Define net csum16 with ptr as whole number and len as whole number and init sum as whole number returning whole number
+    Set sum to init sum
+    Set i to 0
+    While i plus 1 is below len
+        Increase sum by result of net rd be16 with (ptr plus i)
+        Increase i by 2
+    End while
+    If i is below len
+        Increase sum by result of bshl with (result of mem read u8 with (ptr plus i), 8)
+    End if
+    While result of bshr with (sum, 16) is not 0
+        Set sum to result of band with (sum, 65535) plus result of bshr with (sum, 16)
+    End while
+    Return result of band with (result of bnot with (sum), 65535)
+End definition
+
+# Resolve gateway IP (10.0.2.2) MAC address via ARP
+Define net arp resolve gw with net base as whole number and rx tmp as whole number returning whole number
+    Set ctl to net base plus 384
+    If result of mem read u64 with (ctl plus 48) is 1
+        Return 1
+    End if
+    Set tx to net base plus 512
+    # Build 42-byte Ethernet + ARP request
+    Set i to 0
+    While i is below 6
+        Run mem write u8 with (tx plus i), 255
+        Increase i by 1
+    End while
+    Run pqc memcpy with (tx plus 6), (ctl plus 32), 6
+    Run net put be16 with (tx plus 12), 2054
+    # ARP: HTYPE=1, PTYPE=0x0800, HLEN=6, PLEN=4, OPER=1
+    Run net put be16 with (tx plus 14), 1
+    Run net put be16 with (tx plus 16), 2048
+    Run mem write u8 with (tx plus 18), 6
+    Run mem write u8 with (tx plus 19), 4
+    Run net put be16 with (tx plus 20), 1
+    Run pqc memcpy with (tx plus 22), (ctl plus 32), 6
+    Run net put be32 with (tx plus 28), (result of mem read u64 with (ctl plus 56))
+    Run pqc memzero with (tx plus 32), 6
+    Run net put be32 with (tx plus 38), (result of mem read u64 with (ctl plus 64))
+    Run e1000 send with net base, tx, 42
+
+    Set tries to 0
+    While tries is below 300000
+        Set n to result of e1000 poll rx with (net base, rx tmp)
+        If n is at least 42
+            If result of net rd be16 with (rx tmp plus 12) is 2054 and result of net rd be16 with (rx tmp plus 20) is 2
+                Run pqc memcpy with (ctl plus 40), (rx tmp plus 22), 6
+                Run mem write u64 with (ctl plus 48), 1
+                Return 1
+            End if
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+    Return 0
+End definition
+
+# Send one IPv4 + TCP segment
+Define net send tcp with net base as whole number and src port as whole number and dst port as whole number and seq as whole number and ack as whole number and flags as whole number and pay ptr as whole number and pay len as whole number
+    Set ctl to net base plus 384
+    Set tx to net base plus 512
+    Set our ip to result of mem read u64 with (ctl plus 56)
+    Set dst ip to result of mem read u64 with (ctl plus 64)
+
+    # Ethernet header (14 bytes)
+    Run pqc memcpy with (tx plus 0), (ctl plus 40), 6
+    Run pqc memcpy with (tx plus 6), (ctl plus 32), 6
+    Run net put be16 with (tx plus 12), 2048
+
+    # IPv4 header (20 bytes at tx+14)
+    Set ip to tx plus 14
+    Set ip tot to 40 plus pay len
+    Run mem write u8 with (ip plus 0), 69
+    Run mem write u8 with (ip plus 1), 0
+    Run net put be16 with (ip plus 2), ip tot
+    Run net put be16 with (ip plus 4), (result of band with (seq, 65535))
+    Run net put be16 with (ip plus 6), 16384
+    Run mem write u8 with (ip plus 8), 64
+    Run mem write u8 with (ip plus 9), 6
+    Run net put be16 with (ip plus 10), 0
+    Run net put be32 with (ip plus 12), our ip
+    Run net put be32 with (ip plus 16), dst ip
+    Set ipcs to result of net csum16 with (ip, 20, 0)
+    Run net put be16 with (ip plus 10), ipcs
+
+    # TCP header (20 bytes at tx+34)
+    Set tcp to tx plus 34
+    Set tcp len to 20 plus pay len
+    Run net put be16 with (tcp plus 0), src port
+    Run net put be16 with (tcp plus 2), dst port
+    Run net put be32 with (tcp plus 4), seq
+    Run net put be32 with (tcp plus 8), ack
+    Run mem write u8 with (tcp plus 12), 80
+    Run mem write u8 with (tcp plus 13), flags
+    Run net put be16 with (tcp plus 14), 32768
+    Run net put be16 with (tcp plus 16), 0
+    Run net put be16 with (tcp plus 18), 0
+    If pay len is greater than 0
+        Run pqc memcpy with (tcp plus 20), pay ptr, pay len
+    End if
+
+    # TCP pseudo-header checksum
+    Set psum to result of bshr with (our ip, 16) plus result of band with (our ip, 65535)
+    Increase psum by result of bshr with (dst ip, 16) plus result of band with (dst ip, 65535)
+    Increase psum by 6 plus tcp len
+    Set tcpcs to result of net csum16 with (tcp, tcp len, psum)
+    Run net put be16 with (tcp plus 16), tcpcs
+
+    Run e1000 send with net base, tx, (14 plus ip tot)
+End definition
+
+# Perform live TCP + HTTP/1.1 GET / against gateway 10.0.2.2:dst_port
+# Writes raw HTTP response into resp_buf (up to max_len) and returns bytes received
+Define net http fetch with net base as whole number and dst port as whole number and resp buf as whole number and max len as whole number and rx tmp as whole number returning whole number
+    Set ctl to net base plus 384
+    If result of mem read u64 with (ctl plus 8) is 0
+        Return 0
+    End if
+    If result of net arp resolve gw with (net base, rx tmp) is 0
+        Return 0
+    End if
+
+    Set sport to 49200 plus result of band with (result of cpu rdtsc, 1023)
+    Set seq to 305419896
+    Set ack to 0
+
+    # 1. TCP SYN
+    Run net send tcp with net base, sport, dst port, seq, 0, 2, 0, 0
+    Increase seq by 1
+
+    # 2. Wait for SYN-ACK
+    Set connected to 0
+    Set tries to 0
+    While tries is below 400000
+        Set n to result of e1000 poll rx with (net base, rx tmp)
+        If n is at least 54 and result of net rd be16 with (rx tmp plus 12) is 2048
+            If result of mem read u8 with (rx tmp plus 23) is 6
+                Set ihl to result of band with (result of mem read u8 with (rx tmp plus 14), 15) multiplied by 4
+                Set th to rx tmp plus 14 plus ihl
+                If result of net rd be16 with (th plus 0) is dst port and result of net rd be16 with (th plus 2) is sport
+                    Set fl to result of mem read u8 with (th plus 13)
+                    If result of band with (fl, 18) is 18
+                        Set ack to result of net rd be32 with (th plus 4) plus 1
+                        Set connected to 1
+                        Break
+                    End if
+                End if
+            End if
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+    If connected is 0
+        Return 0
+    End if
+
+    # 3. Send ACK and HTTP/1.1 GET request
+    Run net send tcp with net base, sport, dst port, seq, ack, 16, 0, 0
+    Run com1 putln with "[FLOW-NET] TCP_CONNECTED"
+
+    # Build HTTP/1.1 GET request in rx_tmp+2048
+    Set req to rx tmp plus 2048
+    Set s1 to "GET / HTTP/1.1"
+    Set s2 to "Host: 10.0.2.2"
+    Set s3 to "Connection: close"
+    Set rpos to 0
+    Set i to 1
+    While i is at most length of s1
+        Run mem write u8 with (req plus rpos), (byte i of s1)
+        Increase rpos by 1
+        Increase i by 1
+    End while
+    Run mem write u8 with (req plus rpos), 13
+    Run mem write u8 with (req plus rpos plus 1), 10
+    Increase rpos by 2
+    Set i to 1
+    While i is at most length of s2
+        Run mem write u8 with (req plus rpos), (byte i of s2)
+        Increase rpos by 1
+        Increase i by 1
+    End while
+    Run mem write u8 with (req plus rpos), 13
+    Run mem write u8 with (req plus rpos plus 1), 10
+    Increase rpos by 2
+    Set i to 1
+    While i is at most length of s3
+        Run mem write u8 with (req plus rpos), (byte i of s3)
+        Increase rpos by 1
+        Increase i by 1
+    End while
+    Run mem write u8 with (req plus rpos), 13
+    Run mem write u8 with (req plus rpos plus 1), 10
+    Run mem write u8 with (req plus rpos plus 2), 13
+    Run mem write u8 with (req plus rpos plus 3), 10
+    Increase rpos by 4
+
+    Run net send tcp with net base, sport, dst port, seq, ack, 24, req, rpos
+    Increase seq by rpos
+
+    # 4. Receive HTTP response chunks until FIN or idle timeout
+    Set total to 0
+    Set idle to 0
+    While idle is below 400000
+        Set n to result of e1000 poll rx with (net base, rx tmp)
+        If n is at least 54 and result of net rd be16 with (rx tmp plus 12) is 2048
+            If result of mem read u8 with (rx tmp plus 23) is 6
+                Set ip tot to result of net rd be16 with (rx tmp plus 16)
+                Set ihl to result of band with (result of mem read u8 with (rx tmp plus 14), 15) multiplied by 4
+                Set th to rx tmp plus 14 plus ihl
+                If result of net rd be16 with (th plus 0) is dst port and result of net rd be16 with (th plus 2) is sport
+                    Set thl to result of bshr with (result of mem read u8 with (th plus 12), 4) multiplied by 4
+                    Set plen to ip tot minus ihl minus thl
+                    Set fl to result of mem read u8 with (th plus 13)
+                    If plen is greater than 0
+                        Set copy n to plen
+                        If total plus copy n is greater than max len
+                            Set copy n to max len minus total
+                        End if
+                        If copy n is greater than 0
+                            Run pqc memcpy with (resp buf plus total), (th plus thl), copy n
+                            Increase total by copy n
+                        End if
+                        Increase ack by plen
+                        Run net send tcp with net base, sport, dst port, seq, ack, 16, 0, 0
+                        Set idle to 0
+                    End if
+                    If result of band with (fl, 1) is not 0
+                        Increase ack by 1
+                        Run net send tcp with net base, sport, dst port, seq, ack, 17, 0, 0
+                        Break
+                    End if
+                End if
+            End if
+        End if
+        Run cpu pause
+        Increase idle by 1
+    End while
+    Return total
+End definition
+
+# Parse HTTP/1.1 200 OK body, run FlowGuard Network Threat Filter, and extract clean HTML text lines
+# Writes up to 14 lines x 64 bytes into page_lines; returns line count (0 on failure/block)
+Define browser parse http with resp buf as whole number and resp len as whole number and page lines as whole number and fg state as whole number and tmp as whole number and scr as whole number returning whole number
+    If resp len is below 16
+        Return 0
+    End if
+    # Verify "HTTP/1." and "200" in status line
+    If result of mem read u8 with (resp buf) is not 72 or result of mem read u8 with (resp buf plus 9) is not 50
+        Return 0
+    End if
+    # Find CRLFCRLF body start
+    Set body off to 0
+    Set i to 0
+    While i plus 3 is below resp len
+        If result of mem read u8 with (resp buf plus i) is 13 and result of mem read u8 with (resp buf plus i plus 1) is 10 and result of mem read u8 with (resp buf plus i plus 2) is 13 and result of mem read u8 with (resp buf plus i plus 3) is 10
+            Set body off to i plus 4
+            Break
+        End if
+        Increase i by 1
+    End while
+    If body off is 0 or body off is at least resp len
+        Return 0
+    End if
+    Set body ptr to resp buf plus body off
+    Set body len to resp len minus body off
+
+    # FlowGuard Network Threat Filter: block <script> or malicious payloads
+    Set verdict to result of fg analyze buf with (body ptr, body len, tmp, scr)
+    If verdict is not 0
+        Run mem write u64 with (fg state plus 40), (result of mem read u64 with (fg state plus 40) plus 1)
+        Run com1 putln with "[FLOWGUARD] NET_THREAT_BLOCKED"
+        Return 0
+    End if
+
+    # Strip HTML tags and pack clean readable lines (up to 14 lines x 54 chars)
+    Run pqc memzero with page lines, 896
+    Set lidx to 0
+    Set col to 0
+    Set tag flag to 0
+    Set i to 0
+    While i is below body len and lidx is below 14
+        Set ch to result of mem read u8 with (body ptr plus i)
+        If ch is 60
+            Set tag flag to 1
+            If col is greater than 0
+                Increase lidx by 1
+                Set col to 0
+            End if
+        Otherwise if ch is 62
+            Set tag flag to 0
+        Otherwise if tag flag is 0
+            If ch is 10 or ch is 13
+                If col is greater than 0
+                    Increase lidx by 1
+                    Set col to 0
+                End if
+            Otherwise if ch is at least 32 and ch is at most 126
+                If not (col is 0 and ch is 32)
+                    If col is below 54
+                        Run mem write u8 with (page lines plus lidx multiplied by 64 plus col), ch
+                        Increase col by 1
+                    End if
+                End if
+            End if
+        End if
+        Increase i by 1
+    End while
+    If col is greater than 0 and lidx is below 14
+        Increase lidx by 1
+    End if
+    Return lidx
+End definition

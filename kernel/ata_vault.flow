@@ -1,0 +1,156 @@
+# Pure-Flow ATA PIO Disk Driver (0x1F0 Primary Master) & Persistent Encrypted VaultFS
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# Persists 6 encrypted VaultFS slots (6144 B) + header (64 B) across QEMU reboots on build/vault.img
+# authenticated and encrypted at rest with RFC 8439 ChaCha20-Poly1305.
+
+Define ata wait bsy returning whole number
+    Set tries to 0
+    While tries is below 200000
+        Set st to result of port inb with (503)
+        If st is 255
+            Return 0
+        End if
+        If result of band with (st, 128) is 0
+            Return 1
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+    Return 0
+End definition
+
+Define ata wait drq returning whole number
+    Set tries to 0
+    While tries is below 200000
+        Set st to result of port inb with (503)
+        If result of band with (st, 1) is not 0
+            Return 0
+        End if
+        If result of band with (st, 8) is not 0
+            Return 1
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+    Return 0
+End definition
+
+Define ata probe returning whole number
+    # Select primary master (0xA0) and check floating bus (0xFF)
+    Run port outb with 502, 160
+    Set i to 0
+    While i is below 16
+        Set d to result of port inb with (503)
+        Increase i by 1
+    End while
+    Set st to result of port inb with (503)
+    If st is 255 or st is 0
+        Return 0
+    End if
+    Return 1
+End definition
+
+Define ata read sector with lba as whole number and dst512 as whole number returning whole number
+    If result of ata wait bsy is 0
+        Return 0
+    End if
+    Run port outb with 502, (result of bor with (224, result of band with (result of bshr with (lba, 24), 15)))
+    Run port outb with 498, 1
+    Run port outb with 499, (result of band with (lba, 255))
+    Run port outb with 500, (result of band with (result of bshr with (lba, 8), 255))
+    Run port outb with 501, (result of band with (result of bshr with (lba, 16), 255))
+    Run port outb with 503, 32
+    If result of ata wait drq is 0
+        Return 0
+    End if
+    Set w to 0
+    While w is below 256
+        Set val to result of port inw with (496)
+        Run mem write u16 with (dst512 plus w multiplied by 2), val
+        Increase w by 1
+    End while
+    Return 1
+End definition
+
+Define ata write sector with lba as whole number and src512 as whole number returning whole number
+    If result of ata wait bsy is 0
+        Return 0
+    End if
+    Run port outb with 502, (result of bor with (224, result of band with (result of bshr with (lba, 24), 15)))
+    Run port outb with 498, 1
+    Run port outb with 499, (result of band with (lba, 255))
+    Run port outb with 500, (result of band with (result of bshr with (lba, 8), 255))
+    Run port outb with 501, (result of band with (result of bshr with (lba, 16), 255))
+    Run port outb with 503, 48
+    If result of ata wait drq is 0
+        Return 0
+    End if
+    Set w to 0
+    While w is below 256
+        Set val to result of mem read u16 with (src512 plus w multiplied by 2)
+        Run port outw with 496, val
+        Increase w by 1
+    End while
+    # Cache flush (0xE7)
+    Run port outb with 503, 231
+    Set fl to result of ata wait bsy
+    Return 1
+End definition
+
+# Persistent VaultFS Disk Format (13 sectors = 6656 bytes starting at LBA 0):
+#   Sector 0 (512 B): Header:
+#     +0..7   : magic "FLOWVFS2" = 3626318868538641478
+#     +8..15  : version = 2
+#     +16..23 : payload_len = 6144 (6 VaultFS slots x 1024 B)
+#     +24..35 : 12-byte ChaCha20 nonce
+#     +36..51 : 16-byte Poly1305 AEAD tag
+#   Sectors 1..12 (6144 B): ChaCha20-Poly1305 encrypted VaultFS table
+Define vault disk store with vfs base as whole number and dkey as whole number and dbuf as whole number and scr as whole number returning whole number
+    If result of ata probe is 0
+        Return 0
+    End if
+    Run pqc memzero with dbuf, 6656
+    # Header at dbuf+0..511
+    Run mem write u64 with (dbuf plus 0), 3626318868538641478
+    Run mem write u64 with (dbuf plus 8), 2
+    Run mem write u64 with (dbuf plus 16), 6144
+    # Deterministic nonce from SHAKE256(dkey || "VAULT-DISK", 12) or RDRAND64
+    Set r0 to result of cpu rdrand64
+    Set r1 to result of cpu rdtsc
+    Run mem write u64 with (dbuf plus 24), r0
+    Run mem write u32 with (dbuf plus 32), (result of band with (r1, 4294967295))
+    # Encrypt 6144 bytes of VaultFS table into dbuf+512..6655 (AAD = header bytes 0..23)
+    Run aead chacha20 poly1305 seal with dkey, (dbuf plus 24), dbuf, 24, vfs base, 6144, (dbuf plus 512), (dbuf plus 36), scr
+    Set s to 0
+    While s is below 13
+        If result of ata write sector with (s, dbuf plus s multiplied by 512) is 0
+            Return 0
+        End if
+        Increase s by 1
+    End while
+    Return 1
+End definition
+
+Define vault disk load with vfs base as whole number and dkey as whole number and dbuf as whole number and scr as whole number returning whole number
+    If result of ata probe is 0
+        Return 0
+    End if
+    If result of ata read sector with (0, dbuf) is 0
+        Return 0
+    End if
+    Set magic to result of mem read u64 with (dbuf plus 0)
+    Set ver to result of mem read u64 with (dbuf plus 8)
+    Set plen to result of mem read u64 with (dbuf plus 16)
+    If magic is not 3626318868538641478 or ver is not 2 or plen is not 6144
+        Return 0
+    End if
+    Set s to 1
+    While s is below 13
+        If result of ata read sector with (s, dbuf plus s multiplied by 512) is 0
+            Return 0
+        End if
+        Increase s by 1
+    End while
+    Set ok to result of aead chacha20 poly1305 open with (dkey, (dbuf plus 24), dbuf, 24, (dbuf plus 512), 6144, (dbuf plus 36), vfs base, scr)
+    Return ok
+End definition

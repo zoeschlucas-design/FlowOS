@@ -1,60 +1,53 @@
-# FlowOS
+# FlowOS — 100% Pure-Flow Post-Quantum Operating System
 
-**FlowOS** is a **100% pure-Flow**, post-quantum-secured x86-64 UEFI operating system built by **Zoesch Technologies** (Lucas John Zoesch).
+**Founder & Vision:** Lucas John Zoesch — Zoesch Technologies  
+**Status:** Milestone 3 Complete (v0.3) — **100% Pure Flow** (**ZERO C, ZERO Rust, ZERO external ASM**)  
+**Compiler:** `flowc_bare` & `flowc_native` from [`zoeschlucas-design/Flow`](https://github.com/zoeschlucas-design/Flow)
 
-Every executable byte of FlowOS — **Flow BIOS Portable (`BOOTX64.EFI`)**, **Flow Kernel (`KERNEL.ELF`)**, the **Post-Quantum Cryptography suite (`flow-pqc`)**, **Encrypted VaultFS**, **FlowGuard**, **Flow Terminal**, **FlowBrowser v0.1**, and the host signing/verification CLI (`pqc_tool`) — is compiled directly from `.flow` source files using the zero-Rust, zero-C `flowc_bare` and `flowc_native` compilers from [`zoeschlucas-design/Flow`](https://github.com/zoeschlucas-design/Flow).
-
-**Zero C. Zero Rust. Zero external assembly.**
-
----
-
-## Verified Screenshots (Real QEMU/OVMF 1024x768 Boot)
-
-### Flow BIOS Portable v0.2 (NIST FIPS 205 `SLH-DSA-SHAKE-128f` Signed Boot)
-![Flow BIOS Portable Boot](docs/verification/flow-bios-boot.png)
-
-### FlowOS Desktop v0.2 (PQC Security Center, Flow Terminal + FlowGuard, FlowBrowser v0.1)
-![FlowOS Desktop Boot](docs/verification/flow-desktop-boot.png)
+FlowOS is an original x86-64 UEFI operating system engineered from first principles in the **Flow** programming language with **Post-Quantum Cryptography (PQC)**, **FlowGuard** native antivirus & runtime integrity, **persistent encrypted ATA PIO storage**, and **real PCI Intel `e1000` TCP/HTTP networking** built into every layer.
 
 ---
 
-## Architecture & Pure-Flow Source Tree
+## Verified Screenshots (1024x768 UEFI GOP, QEMU/OVMF)
 
-| Module | Path | Role |
+### 1. Flow BIOS Portable — Live SLH-DSA-SHAKE-128f Signed Boot
+![Flow BIOS Boot](docs/verification/flow-bios-boot.png)
+
+### 2. FlowOS v0.3 Desktop — Live FlowBrowser v0.2 (Intel `e1000` HTTP/1.1)
+![FlowOS Desktop with Live FlowBrowser](docs/verification/flow-desktop-boot.png)
+
+### 3. FlowGuard Antivirus Suite — Live EICAR SHA-3-256 Detection & PQC Quarantine
+![FlowGuard Antivirus Suite](docs/verification/flow-guard-view.png)
+
+---
+
+## Architecture & Pure-Flow Subsystems (v0.3)
+
+Every single binary in FlowOS (`BOOTX64.EFI`, `KERNEL.ELF`, host `pqc_tool`) is compiled directly from `.flow` source files:
+
+| Component | Pure-Flow Source | Output / Proof |
 |---|---|---|
-| **NIST FIPS 202** | `crypto/sha3.flow` | `Keccak-f[1600]`, `SHA3-256`, `SHA3-512`, `SHAKE128`, `SHAKE256`, constant-time equality |
-| **RFC 8439 AEAD** | `crypto/chacha20_poly1305.flow` | `ChaCha20-Poly1305` AEAD (exact five 26-bit limb Poly1305 mod `2^130 - 5`) |
-| **NIST FIPS 203** | `crypto/ml_kem768.flow` | `ML-KEM-768` (Kyber-768) with 128-pt radix-2 NTT/INTT, Barrett `div3329`, FO implicit rejection |
-| **NIST FIPS 205** | `crypto/slh_dsa.flow` | `SLH-DSA-SHAKE-128f` (17,088 B sig, 22-layer Hypertree + 33-tree FORS + WOTS+) |
-| **Host PQC CLI** | `crypto/pqc_tool.flow` | Pure-Flow test runner (10/10 NIST/RFC checks) and `KERNEL.ELF` -> `KERNEL.SIG` signer |
-| **Shared Graphics** | `shared/flow_font.flow`, `shared/flow_gfx.flow` | 8x16 Noto Sans Mono bitmap font + 32-bit BGRA double-buffered graphics + COM1 serial |
-| **Flow BIOS Portable** | `bios/flow_bios.flow` | UEFI PE32+ (`BOOTX64.EFI`): GOP 1024x768, ESP loader, `SLH-DSA-SHAKE-128f` Signed Boot, ELF64 loader, `FlowBootInfo v2`, `ExitBootServices`, SysV handoff |
-| **Flow Kernel** | `kernel/flow_kernel.flow` | Freestanding ELF64 (`KERNEL.ELF` @ `0x00201000`): `RDRAND64`/`RDSEED64` CSPRNG, boot PQC self-tests, **VaultFS** encrypted RAM storage, **FlowGuard** integrity scanner, interactive PS/2 + COM1 **Flow Terminal**, **FlowBrowser v0.1**, modern desktop UI |
+| **NIST FIPS 202 (SHA-3 / SHAKE)** | `crypto/sha3.flow` | `Keccak-f[1600]`, `SHA3-256`, `SHA3-512`, `SHAKE128`, `SHAKE256`, constant-time compare |
+| **RFC 8439 AEAD** | `crypto/chacha20_poly1305.flow` | `ChaCha20-Poly1305` (exact 5×26-bit limb Poly1305 mod `2^130-5`) |
+| **NIST FIPS 203 (ML-KEM-768)** | `crypto/ml_kem768.flow` | 128-pt NTT/INTT, Barrett `div3329`, `SampleNTT`, `CBD_2`, FO implicit rejection |
+| **NIST FIPS 205 (SLH-DSA-SHAKE-128f)** | `crypto/slh_dsa.flow` | 17,088-byte stateless hash-based signatures (22-layer Hypertree + 33-tree FORS + WOTS+) |
+| **Flow BIOS Portable** | `bios/flow_bios.flow` | `build/BOOTX64.EFI` (64 KiB PE32+) — UEFI GOP 1024x768, live SLH-DSA Signed Boot + tamper halt |
+| **FlowGuard Antivirus Suite** | `kernel/flowguard.flow` | SHA-3-256 Threat DB (official 68-byte EICAR), ELF64/syscall/script heuristics, isolated ChaCha20-Poly1305 Quarantine Vault, Pre-Exec PQC guard, HTTP threat filter |
+| **Persistent Encrypted VaultFS** | `kernel/ata_vault.flow` | Pure-Flow ATA PIO (`0x1F0..0x1F7`) disk driver + authenticated `ChaCha20-Poly1305` encryption at rest on `vault.img` (verified across cold QEMU reboot) |
+| **PCI Networking & FlowBrowser v0.2** | `kernel/net_e1000.flow` | Pure-Flow PCI (`0xCF8/0xCFC`) Intel `e1000` (`8086:100E`) MMIO NIC driver, Ethernet, ARP, IPv4, TCP, HTTP/1.1 client + HTML renderer |
+| **PS/2 Mouse & Desktop UI** | `kernel/ps2_mouse.flow`, `kernel/flow_kernel.flow` | `build/KERNEL.ELF` (141 KiB ELF64) — PS/2 AUX cursor, clickable dock (`Browser`, `FlowGuard`, `VaultFS`, `Settings`), interactive Flow Terminal |
 
 ---
 
-## Build & Verify (Reproducible, Zero C / Zero Rust)
+## Build & End-to-End QEMU Verification
 
 ```bash
-# 1. Build pure-Flow PQC tool, verify all 10 NIST/RFC test vectors, compile BOOTX64.EFI & KERNEL.ELF,
-#    sign KERNEL.ELF -> KERNEL.SIG (SLH-DSA-SHAKE-128f), and package build/flowos.img
 bash scripts/build-image.sh
-
-# 2. Boot build/flowos.img in QEMU/OVMF, verify all serial markers, run live PS/2 'scan' via FlowGuard,
-#    capture 1024x768 screenshots, and run 1-byte tamper negative test (must halt with PQC_SIG_FAILED)
 bash scripts/test-qemu-boot.sh
 ```
 
----
-
-## Interactive Flow Terminal Commands (PS/2 Keyboard & COM1 Serial)
-- `help` — list available commands
-- `scan` — run **FlowGuard** live SHA-3-256 + Poly1305 AEAD integrity scan across all VaultFS files + PQC boot attestation
-- `pqc-test` — run live in-kernel `SHA3-256`, `ChaCha20-Poly1305`, and `ML-KEM-768` self-tests
-- `ls` — list encrypted VaultFS files
-- `cat` — decrypt and display `/home/welcome.txt` from VaultFS
-- `encrypt` — re-encrypt `/home/welcome.txt` with a fresh AEAD tag
-- `sysinfo` — display FlowOS system & PQC shield summary
-- `browse` — display active FlowBrowser status
-
-See [`docs/SECURITY-PQC.md`](docs/SECURITY-PQC.md) for verified NIST/RFC test vectors and security caveats, and [`docs/ROADMAP.md`](docs/ROADMAP.md) for upcoming milestones.
+`scripts/test-qemu-boot.sh` automatically verifies:
+1. **10/10 NIST/RFC PQC host vector tests** (`pqc_tool test`).
+2. **Boot #1:** UEFI/OVMF PQC Signed Boot (`PQC_SIG_VERIFIED`) → Intel `e1000` NIC init (`NIC_E1000_READY`) → live TCP/HTTP fetch from `10.0.2.2:18080` (`TCP_CONNECTED`, `HTTP_200_RENDERED`) → encrypted VaultFS save to ATA disk (`DISK_SAVED_OK`) → unsigned execution block (`EXEC_BLOCKED_UNSIGNED`) → live EICAR injection & PQC quarantine (`FLOWGUARD_THREAT_QUARANTINED`).
+3. **Boot #2 (Cold Reboot Persistence):** Second full QEMU boot mounts `vault.img`, authenticates & decrypts VaultFS (`PERSISTENT_READ_OK`), and verifies `/home/persist.txt` (`PERSISTED_USER_FILE_VERIFIED`).
+4. **Negative Tamper Test:** Flipping 1 byte in `KERNEL.ELF` halts boot immediately with `[FLOW-BIOS] PQC_SIG_FAILED`.

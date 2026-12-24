@@ -8,7 +8,7 @@ FLOWC_BARE="$FLOW_DIR/build/bin/flowc_bare"
 HEX2BIN="$FLOW_DIR/build/hex2bin"
 
 if [ ! -x "$FLOWC_BARE" ] || [ ! -x "$HEX2BIN" ]; then
-    echo "ERROR: Missing flowc_bare or hex2bin in $FLOW_DIR/build. Run 'sh scripts/build-and-test.sh' in $FLOW_DIR first." >&2
+    echo "ERROR: Missing flowc_bare or hex2bin in $FLOW_DIR/build." >&2
     exit 1
 fi
 
@@ -38,7 +38,7 @@ grep -q '^FLOW_UEFI_HEX_BEGIN$' build/pure/bios.hex || { grep -v '^$' build/pure
 "$HEX2BIN" FLOW_UEFI_HEX_BEGIN FLOW_UEFI_HEX_END < build/pure/bios.hex > build/BOOTX64.EFI
 
 echo "=== [3/5] Compiling 100% pure-Flow KERNEL.ELF (bare-elf64, zero C) ==="
-cat crypto/sha3.flow crypto/chacha20_poly1305.flow crypto/ml_kem768.flow shared/flow_font.flow shared/flow_gfx.flow kernel/flow_kernel.flow > build/pure/kernel_all.flow
+cat crypto/sha3.flow crypto/chacha20_poly1305.flow crypto/ml_kem768.flow shared/flow_font.flow shared/flow_gfx.flow kernel/ata_vault.flow kernel/flowguard.flow kernel/net_e1000.flow kernel/ps2_mouse.flow kernel/flow_kernel.flow > build/pure/kernel_all.flow
 { printf 'bare-elf64
 1
 '; wc -l < build/pure/kernel_all.flow | tr -d ' '; cat build/pure/kernel_all.flow; } > build/pure/kernel.in
@@ -56,7 +56,7 @@ grep -E '^(KERNEL_SHA3_256|SLH_DSA_PK)=' build/pqc/sign.out
 "$HEX2BIN" FLOW_PQC_SIG_HEX_BEGIN FLOW_PQC_SIG_HEX_END < build/pqc/sign.out > build/KERNEL.SIG
 [ "$(wc -c < build/KERNEL.SIG | tr -d ' ')" = "17120" ] || { echo "ERROR: KERNEL.SIG size != 17120" >&2; exit 1; }
 
-echo "=== [5/5] Packaging bootable UEFI FAT32 image (build/flowos.img) ==="
+echo "=== [5/5] Packaging bootable UEFI image (flowos.img) & VaultFS disk (vault.img) ==="
 cp build/BOOTX64.EFI build/esp/EFI/BOOT/BOOTX64.EFI
 cp build/KERNEL.ELF  build/esp/EFI/FLOWOS/KERNEL.ELF
 cp build/KERNEL.SIG  build/esp/EFI/FLOWOS/KERNEL.SIG
@@ -68,5 +68,9 @@ mcopy -i build/flowos.img build/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i build/flowos.img build/KERNEL.ELF  ::/EFI/FLOWOS/KERNEL.ELF
 mcopy -i build/flowos.img build/KERNEL.SIG  ::/EFI/FLOWOS/KERNEL.SIG
 
+if [ ! -f build/vault.img ]; then
+    dd if=/dev/zero of=build/vault.img bs=1M count=4 status=none
+fi
+
 echo "BUILD COMPLETE (100% Pure Flow — ZERO C, ZERO Rust):"
-ls -lh build/BOOTX64.EFI build/KERNEL.ELF build/KERNEL.SIG build/flowos.img
+ls -lh build/BOOTX64.EFI build/KERNEL.ELF build/KERNEL.SIG build/flowos.img build/vault.img
