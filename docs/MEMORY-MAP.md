@@ -1,4 +1,4 @@
-# FlowOS v1.0 — Kernel .bss Memory Map (8 MiB / 0x800000)
+# FlowOS v1.1.0 — Kernel .bss Memory Map (8 MiB / 0x800000)
 
 FlowOS `KERNEL.ELF` is compiled by `flowc_bare` (`bare-elf64`) with a fixed **8 MiB (`8,388,608` bytes = `0x800000`)** zero-initialized `.bss` region. Every subsystem allocation is statically partitioned with **zero overlapping ranges** and 4 KiB page alignment for all hardware DMA rings.
 
@@ -30,11 +30,11 @@ FlowOS `KERNEL.ELF` is compiled by `flowc_bare` (`bare-elf64`) with a fixed **8 
 | `327680` | `0x050000` | `0x050FFF` | 4 KiB | 4 KiB | `page_lines` | Legacy HTTP parsed page lines |
 | `331776` | `0x051000` | `0x052FFF` | 8 KiB | 4 KiB | `http_resp` | HTTP/1.1 & PQC-TLS response buffer |
 | `339968` | `0x053000` | `0x054FFF` | 8 KiB | 4 KiB | `rx_tmp` | Network RX scratch buffer |
-| `348160` | `0x055000` | `0x07FFFF` | 176 KiB | 4 KiB | `net_base` | Intel e1000 DMA rings (RX/TX descriptors + 16x2 KiB RX bufs; 40 KiB used) |
+| `348160` | `0x055000` | `0x07FFFF` | 172 KiB | 4 KiB | `net_base` | Intel e1000 64-desc RX ring (128 KiB bufs) + 8-desc TX ring + 24-slot TCP OOO reassembly (170 KiB used, 2 KiB guard) |
 | `524288` | `0x080000` | `0x08FFFF` | 64 KiB | 4 KiB | `cpu_st` | GDT, 256-entry IDT, CR3 paging & scheduler state (16 KiB used) |
 | `589824` | `0x090000` | `0x09FFFF` | 64 KiB | 4 KiB | `tls_st` | PQC-Hybrid TLS 1.3 state |
 | `655360` | `0x0A0000` | `0x0AFFFF` | 64 KiB | 4 KiB | `oobe_st` | First-Time Setup (OOBE) & Lock Screen state |
-| `720896` | `0x0B0000` | `0x0BFFFF` | 64 KiB | 4 KiB | `tls_live` | Live RFC 8446 TLS 1.3 internet connection state |
+| `720896` | `0x0B0000` | `0x0BFFFF` | 64 KiB | 4 KiB | `tls_live` | Live RFC 8446 TLS 1.3 constant-RAM 64-bit multi-GB streaming state (16.5 KiB `dec_buf` + 30 KiB compacting `rx_buf` + `tot_dec` @ +960) |
 | `786432` | `0x0C0000` | `0x0CFFFF` | 64 KiB | 4 KiB | `http_big` | Live HTTPS response body buffer (32 KiB) |
 | `851968` | `0x0D0000` | `0x0FFFFF` | 192 KiB | 4 KiB | `dom_buf` | FlowBrowser HTML/DOM + FlowCSS v1 + FlowJS v1 engine |
 | `1048576` | `0x100000` | `0x3FFFFF` | 3 MiB | 4 KiB | `wall_buf` | 1024x768x32 desktop wallpaper buffer (exact `3,145,728` B) |

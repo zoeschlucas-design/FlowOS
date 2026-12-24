@@ -263,18 +263,36 @@ Define ring3 multitask init with cpu st as whole number and r3 base as whole num
     Run port outb with 64, 156
     Run port outb with 64, 46
 
-    # Enable interrupts briefly to capture real hardware preemptive timer IRQs
+    # Enable interrupts briefly to capture real hardware preemptive timer IRQs & calibrate TSC/ms
+    Set t cal0 to 0
+    Set t cal1 to 0
+    Set cal got0 to 0
     Run cpu sti
     Set w to 0
-    While w is below 2000000
+    While w is below 4000000
         Set tc to result of mem read u64 with (r3 base plus 64)
-        If tc is at least 3
+        If cal got0 is 0 and tc is at least 1
+            Set t cal0 to result of cpu rdtsc
+            Set cal got0 to 1
+        End if
+        If tc is at least 6
+            Set t cal1 to result of cpu rdtsc
             Break
         End if
         Run cpu pause
         Increase w by 1
     End while
     Run cpu cli
+    # Store PIT-calibrated TSC ticks per millisecond at cpu_st + 344 (5 ticks @ 100 Hz = 50 ms)
+    Set tsc per ms to 1000000
+    If cal got0 is 1 and t cal1 is greater than t cal0
+        Set dt to t cal1 minus t cal0
+        Set tsc per ms to result of gfx idiv with (dt, 50)
+        If tsc per ms is below 1000
+            Set tsc per ms to 1000
+        End if
+    End if
+    Run mem write u64 with (cpu st plus 344), tsc per ms
     # Mask all PIC IRQs again so polling drivers stay deterministic
     Run port outb with 33, 255
     Run port outb with 161, 255

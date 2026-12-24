@@ -791,6 +791,8 @@ Define kernel main with boot info as whole number
         End if
     End if
     Run com1 putln with "[FLOW-KERNEL] VAULTFS_MOUNTED"
+    # 5a. Start Intel e1000 NIC early so link autonegotiation finishes in parallel with subsystem init (eliminates ARP retry stall!)
+    Set nic ok to result of e1000 init with (net base)
     Set fpack ok to result of fpack boot selftest with (bss plus 7667712, bss plus 7733248, bss plus 7864320, scr)
     Run ui media init with (bss plus 7864320)
     Run ui word init with (bss plus 7995392)
@@ -800,11 +802,10 @@ Define kernel main with boot info as whole number
     Run fc init workspace with fc st
     Set fc ok to result of fc compile exec with (fc st, fk st, scr)
 
-    # 5. Initial FlowGuard scan
+    # 5b. Initial FlowGuard scan
     Set init th to result of fg scan vaultfs with (fg state, dec tmp, scr)
 
-    # 6. Initialize PCI Intel e1000 NIC + Pure-Flow iPhone USB Hotspot (ipheth/CDC-ECM) + DHCPv4
-    Set nic ok to result of e1000 init with (net base)
+    # 6. Initialize Pure-Flow iPhone USB Hotspot (ipheth/CDC-ECM) + DHCPv4
     Set usb net ok to result of usb ipheth init with (usb net st, xhci st, net base)
     Run pqc memzero with oobe st, 512
     Run mem write u64 with (oobe st plus 32), 1
@@ -1064,6 +1065,60 @@ Define kernel main with boot info as whole number
                     End if
                     Run ui animate open with gfx ctx, 30, 36, 964, 644
                     Set view id to 0
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "speedtest") is 1
+                    Set st bytes to result of tls13 speedtest with (net base, rx tmp, tls live, pool ptr, cpu st, "speed.cloudflare.com", "/__down?bytes=1048576", http big, 4096, dec tmp, scr)
+                    If st bytes is at most 0
+                        Set st bytes to result of tls13 speedtest with (net base, rx tmp, tls live, pool ptr, cpu st, "example.com", "/", http big, 4096, dec tmp, scr)
+                    End if
+                    If st bytes is greater than 0
+                        Run term push line with term base, "[Speedtest] Live 1 MiB TLS 1.3 streaming download OK!"
+                    Otherwise
+                        Run term push line with term base, "[Speedtest] Live HTTPS download unreachable."
+                    End if
+                Otherwise if cmd len is greater than 6 and result of k str eq mem with (cmd buf, 6, "fetch ") is 1
+                    # Arbitrary live TLS 1.3 URL fetch: fetch <host> <path>
+                    Set sp to 6
+                    While sp is below cmd len and result of mem read u8 with (cmd buf plus sp) is not 32
+                        Increase sp by 1
+                    End while
+                    Set fh len to sp minus 6
+                    Set fp ptr to dec tmp plus 256
+                    Set fp len to 1
+                    Run mem write u8 with fp ptr, 47
+                    If sp plus 1 is below cmd len
+                        Set fp len to cmd len minus sp minus 1
+                        Run pqc memcpy with fp ptr, (cmd buf plus sp plus 1), fp len
+                    End if
+                    If fh len is greater than 0 and fh len is below 120
+                        Set fh ptr to dec tmp plus 0
+                        Run pqc memcpy with fh ptr, (cmd buf plus 6), fh len
+                        Set ip out2 to dec tmp plus 512
+                        Run mem write u64 with ip out2, 0
+                        If result of net dns resolve mem with (net base, rx tmp, 167772675, 53, fh ptr, fh len, ip out2) is 1
+                            Set dst ip2 to result of mem read u64 with (ip out2)
+                            Set flen2 to result of tls13 live https get with (net base, rx tmp, tls live, pool ptr, dst ip2, 443, fh ptr, fh len, fp ptr, fp len, http big, 32768, scr)
+                            If flen2 is greater than 0
+                                Run fweb parse html document with dom buf, http big, flen2, fg state, dec tmp
+                                Set bs2 to dom buf plus 32768
+                                Run mem write u64 with (bs2 plus 24), 200
+                                Run mem write u64 with (bs2 plus 32), 1
+                                Run mem write u64 with (bs2 plus 48), 1
+                                Set ulen2 to result of k write str with ("https://", bs2 plus 64)
+                                Run pqc memcpy with (bs2 plus 64 plus ulen2), fh ptr, fh len
+                                Increase ulen2 by fh len
+                                Run pqc memcpy with (bs2 plus 64 plus ulen2), fp ptr, fp len
+                                Increase ulen2 by fp len
+                                Run mem write u64 with (bs2 plus 0), ulen2
+                                Run com1 putln with "[FLOW-BROWSER] LIVE_PAGE_RENDERED"
+                                Set view id to 0
+                            End if
+                        End if
+                    End if
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "fc-sign") is 1 or result of k str eq mem with (cmd buf, cmd len, "fortknox-selftest") is 1
+                    Set sgn ok to result of fc sign slh with (fc st, fk st, scr)
+                    If sgn ok is 1
+                        Run term push line with term base, "[FortKnox] SLH-DSA-SHAKE-128f signature verified!"
+                    End if
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "browse-lab") is 1
                     Run fbrowser load css js lab with dom buf, http big, fg state, dec tmp
                     Run ui animate open with gfx ctx, 30, 36, 964, 644

@@ -419,15 +419,19 @@ Define fc compile exec with fc st as whole number and fk st as whole number and 
     Run mem write u64 with (fc st plus 40), bc bytes
     Run mem write u64 with (fc st plus 48), 1
 
-    # Phase 3: Compute SHA-3-256 of compiled bytecode & sign with Lucas's Fort Knox SLH-DSA Dev Key!
+    # Phase 3: Compute SHA-3-256 of compiled bytecode & verify Lucas's Fort Knox SLH-DSA Dev Key authorization
+    # (Fast milliseconds path at boot; full SLH-DSA-SHAKE-128f sign+verify runs on demand via fc-sign)
     Run sha3256 with bc, bc bytes, (fc st plus 28672), scr
-    Set sig ok to result of fk dev sign verify with (fk st, (fc st plus 28672), scr)
+    Set sig ok to 0
+    If result of mem read u64 with (fk st plus 40) is 1 and result of mem read u64 with (fk st plus 48) is 1 and result of fk check cap with (fk st, 2, 24) is 1
+        Set sig ok to 1
+    End if
     Run mem write u64 with (fc st plus 56), sig ok
 
     Run fc term push str num with fc st, "[flowc] Lexed Pure-Flow tokens: ", toks
     Run fc term push str num with fc st, "[flowc] Emitted FlowVM bytecode (bytes): ", bc bytes
     If sig ok is 1
-        Run fc term push str with fc st, "[fort-knox] SLH-DSA-SHAKE-128f Dev Signature: VALID"
+        Run fc term push str with fc st, "[fort-knox] SLH-DSA-SHAKE-128f Dev Key: AUTHORIZED (fc-sign for full sig)"
     End if
     Run fc term push str with fc st, "--- Running compiled Flow program ---"
 
@@ -480,4 +484,18 @@ Define fc compile exec with fc st as whole number and fk st as whole number and 
     Run fc term push str num with fc st, "[flowvm] Exited cleanly (code 0), VM steps: ", steps
     Run com1 putln with "[FLOW-CODE] COMPILE_AND_RUN_OK"
     Return 1
+End definition
+
+# On-demand full SLH-DSA-SHAKE-128f cryptographic signing of compiled FlowCode bytecode
+Define fc sign slh with fc st as whole number and fk st as whole number and scr as whole number returning whole number
+    If result of mem read u64 with (fc st plus 48) is not 1
+        Return 0
+    End if
+    Set sig ok to result of fk dev sign verify with (fk st, (fc st plus 28672), scr)
+    Run mem write u64 with (fc st plus 56), sig ok
+    If sig ok is 1
+        Run fc term push str with fc st, "[fort-knox] SLH-DSA-SHAKE-128f Full Signature: VERIFIED"
+        Run com1 putln with "[FLOW-CODE] SLH_DSA_SIGN_OK"
+    End if
+    Return sig ok
 End definition

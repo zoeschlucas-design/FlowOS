@@ -108,11 +108,13 @@ Define e1000 init with net base as whole number returning whole number
     Run mem write u64 with (ctl plus 56), 167772687
     Run mem write u64 with (ctl plus 64), 167772674
 
-    # Disable interrupts & set Link Up (CTRL.SLU = 0x40)
+    # Disable interrupts, quiesce RX/TX rings, and set Link Up + Full Duplex (CTRL.SLU|FD = 0x41)
     Run mem write u32 with (bar0 plus 216), 4294967295
-    Run mem write u32 with (bar0 plus 0), 64
+    Run mem write u32 with (bar0 plus 256), 0
+    Run mem write u32 with (bar0 plus 1024), 0
+    Run mem write u32 with (bar0 plus 0), 65
 
-    # Read MAC address from EEPROM words 0..2
+    # Read MAC address from EEPROM words 0..2 & program RAL0/RAH0
     Set w0 to result of e1000 read eeprom with (bar0, 0)
     Set w1 to result of e1000 read eeprom with (bar0, 1)
     Set w2 to result of e1000 read eeprom with (bar0, 2)
@@ -122,20 +124,23 @@ Define e1000 init with net base as whole number returning whole number
     Run mem write u8 with (ctl plus 35), (result of bshr with (w1, 8))
     Run mem write u8 with (ctl plus 36), (result of band with (w2, 255))
     Run mem write u8 with (ctl plus 37), (result of bshr with (w2, 8))
+    Run mem write u32 with (bar0 plus 21504), (result of bor with (w0, result of bshl with (w1, 16)))
+    Run mem write u32 with (bar0 plus 21508), (result of bor with (w2, 2147483648))
 
-    # Setup 16 RX descriptors at net_base+0 pointing to net_base+4096 + i*2048
+    # Setup 64 RX descriptors at net_base+3072 (1024 B, 16-B aligned) -> 64 x 2048 B buffers at net_base+4096
+    Set rx ring to net base plus 3072
     Set i to 0
-    While i is below 16
-        Set rdesc to net base plus i multiplied by 16
+    While i is below 64
+        Set rdesc to rx ring plus i multiplied by 16
         Run mem write u64 with (rdesc plus 0), (net base plus 4096 plus i multiplied by 2048)
         Run mem write u64 with (rdesc plus 8), 0
         Increase i by 1
     End while
-    Run mem write u32 with (bar0 plus 10240), (result of band with (net base, 4294967295))
-    Run mem write u32 with (bar0 plus 10244), (result of bshr with (net base, 32))
-    Run mem write u32 with (bar0 plus 10248), 256
+    Run mem write u32 with (bar0 plus 10240), (result of band with (rx ring, 4294967295))
+    Run mem write u32 with (bar0 plus 10244), (result of bshr with (rx ring, 32))
+    Run mem write u32 with (bar0 plus 10248), 1024
     Run mem write u32 with (bar0 plus 10256), 0
-    Run mem write u32 with (bar0 plus 10264), 15
+    Run mem write u32 with (bar0 plus 10264), 63
     # RCTL = EN | UPE | MPE | BAM | SECRC = 0x0400801A = 67141658
     Run mem write u32 with (bar0 plus 256), 67141658
 
@@ -211,7 +216,7 @@ Define e1000 poll rx with net base as whole number and dst ptr as whole number r
     Set ctl to net base plus 384
     Set bar0 to result of mem read u64 with (ctl plus 0)
     Set rx cur to result of mem read u64 with (ctl plus 16)
-    Set rdesc to net base plus rx cur multiplied by 16
+    Set rdesc to net base plus 3072 plus rx cur multiplied by 16
     Set st to result of mem read u8 with (rdesc plus 12)
     If result of band with (st, 1) is 0
         Return 0
@@ -224,7 +229,7 @@ Define e1000 poll rx with net base as whole number and dst ptr as whole number r
     Run pqc memcpy with dst ptr, rbuf, plen
     Run mem write u8 with (rdesc plus 12), 0
     Run mem write u32 with (bar0 plus 10264), rx cur
-    Run mem write u64 with (ctl plus 16), (result of band with (rx cur plus 1, 15))
+    Run mem write u64 with (ctl plus 16), (result of band with (rx cur plus 1, 63))
     Return plen
 End definition
 
@@ -271,10 +276,10 @@ Define net arp resolve gw with net base as whole number and rx tmp as whole numb
     Run pqc memzero with (tx plus 32), 6
     Run net put be32 with (tx plus 38), (result of mem read u64 with (ctl plus 64))
     Set arptry to 0
-    While arptry is below 5
+    While arptry is below 12
         Run e1000 send with net base, tx, 42
         Set tries to 0
-        While tries is below 600000
+        While tries is below 60000
             Set n to result of e1000 poll rx with (net base, rx tmp)
             If n is at least 42
                 If result of net rd be16 with (rx tmp plus 12) is 2054 and result of net rd be16 with (rx tmp plus 20) is 2
@@ -292,7 +297,8 @@ Define net arp resolve gw with net base as whole number and rx tmp as whole numb
 End definition
 
 # Send one IPv4 + TCP segment
-Define net send tcp with net base as whole number and src port as whole number and dst port as whole number and seq as whole number and ack as whole number and flags as whole number and pay ptr as whole number and pay len as whole number
+# Send one IPv4 + TCP segment with explicit RFC 793 receive window
+Define net send tcp win with net base as whole number and src port as whole number and dst port as whole number and seq as whole number and ack as whole number and flags as whole number and win as whole number and pay ptr as whole number and pay len as whole number
     Set ctl to net base plus 384
     Set tx to net base plus 512
     Set our ip to result of mem read u64 with (ctl plus 56)
@@ -324,11 +330,18 @@ Define net send tcp with net base as whole number and src port as whole number a
     Set tcp len to 20 plus pay len
     Run net put be16 with (tcp plus 0), src port
     Run net put be16 with (tcp plus 2), dst port
-    Run net put be32 with (tcp plus 4), seq
-    Run net put be32 with (tcp plus 8), ack
+    Run net put be32 with (tcp plus 4), (result of band with (seq, 4294967295))
+    Run net put be32 with (tcp plus 8), (result of band with (ack, 4294967295))
     Run mem write u8 with (tcp plus 12), 80
     Run mem write u8 with (tcp plus 13), flags
-    Run net put be16 with (tcp plus 14), 32768
+    Set wv to win
+    If wv is below 0
+        Set wv to 0
+    End if
+    If wv is greater than 65535
+        Set wv to 65535
+    End if
+    Run net put be16 with (tcp plus 14), wv
     Run net put be16 with (tcp plus 16), 0
     Run net put be16 with (tcp plus 18), 0
     If pay len is greater than 0
@@ -344,6 +357,107 @@ Define net send tcp with net base as whole number and src port as whole number a
 
     Run e1000 send with net base, tx, (14 plus ip tot)
 End definition
+
+# 32-bit unsigned TCP sequence difference: (a - b) mod 2^32
+# 0 => equal; < 0x80000000 (2147483648) => a is ahead; >= 0x80000000 => a is behind
+Define tcp seq diff with sa as whole number and sb as whole number returning whole number
+    Return result of band with ((sa minus sb), 4294967295)
+End definition
+
+# 24-slot TCP Out-of-Order reassembly buffer inside net_base+135168..174079 (zero extra BSS)
+#   meta at net_base+135168 (24 x 16 B: +0 seq, +8 len)
+#   data at net_base+135680 (24 x 1600 B)
+Define tcp ooo reset with net base as whole number
+    Run pqc memzero with (net base plus 135168), 384
+End definition
+
+Define tcp ooo store with net base as whole number and pseq as whole number and src ptr as whole number and plen as whole number returning whole number
+    If plen is at most 0 or plen is greater than 1600
+        Return 0
+    End if
+    Set meta to net base plus 135168
+    Set data to net base plus 135680
+    Set empty slot to 0 minus 1
+    Set i to 0
+    While i is below 24
+        Set sl to meta plus i multiplied by 16
+        Set slen to result of mem read u64 with (sl plus 8)
+        If slen is greater than 0
+            If result of mem read u64 with (sl plus 0) is pseq
+                Return 1
+            End if
+        Otherwise if empty slot is below 0
+            Set empty slot to i
+        End if
+        Increase i by 1
+    End while
+    If empty slot is below 0
+        Return 0
+    End if
+    Set esl to meta plus empty slot multiplied by 16
+    Run mem write u64 with (esl plus 0), pseq
+    Run mem write u64 with (esl plus 8), plen
+    Run pqc memcpy with (data plus empty slot multiplied by 1600), src ptr, plen
+    Return 1
+End definition
+
+# Drain any contiguous OOO segments matching *ack_ptr into rx_buf; updates sa[+8]=ack and sa[+24]=tot
+Define tcp ooo drain with net base as whole number and sa ptr as whole number and rx buf as whole number and rx max as whole number returning whole number
+    Set meta to net base plus 135168
+    Set data to net base plus 135680
+    Set ack to result of mem read u64 with (sa ptr plus 8)
+    Set tot to result of mem read u64 with (sa ptr plus 24)
+    Set drained to 0
+    Set prog to 1
+    While prog is 1
+        Set prog to 0
+        Set i to 0
+        While i is below 24
+            Set sl to meta plus i multiplied by 16
+            Set slen to result of mem read u64 with (sl plus 8)
+            If slen is greater than 0
+                Set sseq to result of mem read u64 with (sl plus 0)
+                Set diff to result of tcp seq diff with (sseq, ack)
+                If diff is 0
+                    If tot plus slen is at most rx max
+                        Run pqc memcpy with (rx buf plus tot), (data plus i multiplied by 1600), slen
+                        Increase tot by slen
+                        Set ack to result of band with (ack plus slen, 4294967295)
+                        Run mem write u64 with (sl plus 8), 0
+                        Increase drained by slen
+                        Set prog to 1
+                    End if
+                Otherwise if diff is at least 2147483648
+                    # Segment starts behind ack: check partial overlap or discard stale
+                    Set behind to 4294967296 minus diff
+                    If behind is at least slen
+                        Run mem write u64 with (sl plus 8), 0
+                    Otherwise
+                        Set rem to slen minus behind
+                        If tot plus rem is at most rx max
+                            Run pqc memcpy with (rx buf plus tot), (data plus i multiplied by 1600 plus behind), rem
+                            Increase tot by rem
+                            Set ack to result of band with (ack plus rem, 4294967295)
+                            Run mem write u64 with (sl plus 8), 0
+                            Increase drained by rem
+                            Set prog to 1
+                        End if
+                    End if
+                End if
+            End if
+            Increase i by 1
+        End while
+    End while
+    Run mem write u64 with (sa ptr plus 8), ack
+    Run mem write u64 with (sa ptr plus 24), tot
+    Return drained
+End definition
+
+# Backwards-compatible wrapper with default 32 KiB window
+Define net send tcp with net base as whole number and src port as whole number and dst port as whole number and seq as whole number and ack as whole number and flags as whole number and pay ptr as whole number and pay len as whole number
+    Run net send tcp win with net base, src port, dst port, seq, ack, flags, 32768, pay ptr, pay len
+End definition
+
 
 # Perform live TCP + HTTP/1.1 GET / against gateway 10.0.2.2:dst_port
 # Writes raw HTTP response into resp_buf (up to max_len) and returns bytes received

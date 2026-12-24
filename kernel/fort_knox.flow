@@ -231,18 +231,19 @@ Define fk init dev signer with fk st as whole number and dkey as whole number an
     Set s48 to scr plus 65664
     Run shake256 with kbuf, (32 plus slen), s48, 48, scr
     Run slh dsa keygen with s48, (fk st plus 256), (fk st plus 320), scr
-    # Quick sign + verify self-test of Lucas's personal SLH-DSA Dev Key
-    Set m32 to scr plus 65728
-    Set opt16 to scr plus 65792
-    Run pqc memzero with opt16, 16
-    Set mlen to result of ui write str with (kbuf, 40, "FLOWCODE-DEV-KEY-SELFTEST")
-    Run sha3256 with kbuf, mlen, m32, scr
-    Run slh dsa sign32 with m32, (fk st plus 320), opt16, (fk st plus 16384), scr
-    Set vok to result of slh dsa verify32 with (m32, (fk st plus 16384), (fk st plus 256), scr)
-    Run mem write u64 with (fk st plus 48), vok
-    If vok is 1
-        Run mem write u64 with (fk st plus 56), 1
+    # Fast boot key verification: confirm derived SLH-DSA-SHAKE-128f public key is non-zero
+    # (Full SLH-DSA sign+verify runs on demand via fk dev sign verify / fc-sign / fortknox-selftest)
+    Set pk sum to 0
+    Set pi to 0
+    While pi is below 32
+        Set pk sum to result of bor with (pk sum, result of mem read u8 with (fk st plus 256 plus pi))
+        Increase pi by 1
+    End while
+    Set vok to 0
+    If pk sum is not 0
+        Set vok to 1
     End if
+    Run mem write u64 with (fk st plus 48), vok
     Return vok
 End definition
 

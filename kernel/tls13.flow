@@ -38,12 +38,18 @@ Define tls write label with dst as whole number and s as text returning whole nu
     Return n
 End definition
 
+# RFC 8446 Section 5.3: XOR full 64-bit big-endian record sequence number into 12-byte IV
 Define tls build nonce with iv ptr as whole number and seq as whole number and out ptr as whole number
     Run pqc memcpy with out ptr, iv ptr, 12
-    Set b0 to result of bxor with (result of mem read u8 with (out ptr plus 11), (result of band with (seq, 255)))
-    Set b1 to result of bxor with (result of mem read u8 with (out ptr plus 10), (result of band with (result of bshr with (seq, 8), 255)))
-    Run mem write u8 with (out ptr plus 11), b0
-    Run mem write u8 with (out ptr plus 10), b1
+    Set ni to 0
+    While ni is below 8
+        Set sh to ni multiplied by 8
+        Set sb to result of band with (result of bshr with (seq, sh), 255)
+        Set idx to 11 minus ni
+        Set nb to result of bxor with (result of mem read u8 with (out ptr plus idx), sb)
+        Run mem write u8 with (out ptr plus idx), nb
+        Increase ni by 1
+    End while
 End definition
 
 # Receive TCP payload bytes into dst_buf until at least need_bytes arrive or FIN/timeout.
@@ -374,7 +380,33 @@ Define tls13 hkdf label with secret as whole number and lbl as text and ctx ptr 
     Run hkdf sha256 expand with secret, tmp, pos, out ptr, out len, scr
 End definition
 
-# Poll TCP stream until rx_buf has at least need_bytes (from rx_pos) or FIN/timeout.
+# Shift unread tail rx_buf[rpos..tot] down to rx_buf[0..tot-rpos] for constant-RAM multi-GB streaming
+Define tls13 rx compact with sa ptr as whole number and rx buf as whole number and rpos as whole number returning whole number
+    If rpos is at most 0
+        Return 0
+    End if
+    Set tot to result of mem read u64 with (sa ptr plus 24)
+    Set rem to tot minus rpos
+    If rem is greater than 0
+        Set ci to 0
+        While ci plus 8 is at most rem
+            Run mem write u64 with (rx buf plus ci), (result of mem read u64 with (rx buf plus rpos plus ci))
+            Increase ci by 8
+        End while
+        While ci is below rem
+            Run mem write u8 with (rx buf plus ci), (result of mem read u8 with (rx buf plus rpos plus ci))
+            Increase ci by 1
+        End while
+        Run mem write u64 with (sa ptr plus 24), rem
+    Otherwise
+        Run mem write u64 with (sa ptr plus 24), 0
+    End if
+    Return 0
+End definition
+
+# Poll TCP stream until rx_buf has at least need_total bytes or FIN/RST/timeout.
+# Supports 64-desc e1000 batch drain, 32-bit unsigned seq wraparound (>4 GiB streams),
+# 24-slot OOO reassembly, partial-overlap retransmit, duplicate re-ACK, and RFC 793 dynamic window.
 # sa layout: +0 seq, +8 ack, +16 fin_seen, +24 rx_total
 Define tls13 stream ensure with net base as whole number and rx tmp as whole number and sport as whole number and dst port as whole number and sa ptr as whole number and rx buf as whole number and rx max as whole number and need total as whole number returning whole number
     Set seq to result of mem read u64 with (sa ptr plus 0)
@@ -385,49 +417,124 @@ Define tls13 stream ensure with net base as whole number and rx tmp as whole num
         Return tot
     End if
     Set idle to 0
+    Set unacked to 0
     While idle is below 900000
-        Set rlen to result of e1000 poll rx with (net base, rx tmp)
-        If rlen is at least 54
-            If result of net rd be16 with (rx tmp plus 12) is 2048 and result of mem read u8 with (rx tmp plus 23) is 6
-                Set ihl to result of band with (result of mem read u8 with (rx tmp plus 14), 15) multiplied by 4
-                Set tot ip to result of net rd be16 with (rx tmp plus 16)
-                Set th to rx tmp plus 14 plus ihl
-                If result of net rd be16 with (th plus 2) is sport
-                    Set doff to result of bshr with (result of mem read u8 with (th plus 12), 4) multiplied by 4
-                    Set fl to result of mem read u8 with (th plus 13)
-                    Set plen to tot ip minus ihl minus doff
-                    Set pseq to result of net rd be32 with (th plus 4)
-                    If plen is greater than 0 and pseq is ack
-                        Set copy n to plen
-                        If tot plus copy n is greater than rx max
-                            Set copy n to rx max minus tot
-                        End if
-                        If copy n is greater than 0
-                            Run pqc memcpy with (rx buf plus tot), (th plus doff), copy n
-                            Increase tot by copy n
-                        End if
-                        Increase ack by plen
-                        Run net send tcp with net base, sport, dst port, seq, ack, 16, 0, 0
+        Set got any to 0
+        # Batch-drain all ready RX descriptors from the 64-entry e1000 ring
+        Set burst to 0
+        While burst is below 64
+            Set rlen to result of e1000 poll rx with (net base, rx tmp)
+            If rlen is 0
+                Break
+            End if
+            Set got any to 1
+            Increase burst by 1
+            If rlen is at least 54
+                If result of net rd be16 with (rx tmp plus 12) is 2048 and result of mem read u8 with (rx tmp plus 23) is 6
+                    Set ihl to result of band with (result of mem read u8 with (rx tmp plus 14), 15) multiplied by 4
+                    Set tot ip to result of net rd be16 with (rx tmp plus 16)
+                    Set th to rx tmp plus 14 plus ihl
+                    If result of net rd be16 with (th plus 2) is sport
+                        Set doff to result of bshr with (result of mem read u8 with (th plus 12), 4) multiplied by 4
+                        Set fl to result of mem read u8 with (th plus 13)
+                        Set plen to tot ip minus ihl minus doff
+                        Set pseq to result of net rd be32 with (th plus 4)
                         Set idle to 0
-                    End if
-                    If result of band with (fl, 1) is 1
-                        Increase ack by 1
-                        Run net send tcp with net base, sport, dst port, seq, ack, 16, 0, 0
-                        Set fin to 1
-                        Break
-                    End if
-                    If result of band with (fl, 4) is 4
-                        Set fin to 1
-                        Break
-                    End if
-                    If tot is at least need total
-                        Break
+                        If plen is greater than 0
+                            Set sdiff to result of tcp seq diff with (pseq, ack)
+                            If sdiff is 0
+                                # Exact in-order segment
+                                Set copy n to plen
+                                If tot plus copy n is greater than rx max
+                                    Set copy n to rx max minus tot
+                                End if
+                                If copy n is greater than 0
+                                    Run pqc memcpy with (rx buf plus tot), (th plus doff), copy n
+                                    Increase tot by copy n
+                                    Set ack to result of band with (ack plus copy n, 4294967295)
+                                    Increase unacked by 1
+                                End if
+                                # Flush any contiguous OOO segments now unblocked
+                                Run mem write u64 with (sa ptr plus 8), ack
+                                Run mem write u64 with (sa ptr plus 24), tot
+                                Set drn to result of tcp ooo drain with (net base, sa ptr, rx buf, rx max)
+                                If drn is greater than 0
+                                    Set ack to result of mem read u64 with (sa ptr plus 8)
+                                    Set tot to result of mem read u64 with (sa ptr plus 24)
+                                    Increase unacked by 1
+                                End if
+                                If unacked is at least 4
+                                    Set win to rx max minus tot
+                                    Run net send tcp win with net base, sport, dst port, seq, ack, 16, win, 0, 0
+                                    Set unacked to 0
+                                End if
+                            Otherwise if sdiff is below 2147483648
+                                # Out-of-order future segment (32-bit wraparound safe)
+                                If sdiff is at most 65536
+                                    Set ooo ok to result of tcp ooo store with (net base, pseq, (th plus doff), plen)
+                                End if
+                                Set win to rx max minus tot
+                                Run net send tcp win with net base, sport, dst port, seq, ack, 16, win, 0, 0
+                                Set unacked to 0
+                            Otherwise
+                                # Retransmit / duplicate behind ack: check partial overlap
+                                Set behind to 4294967296 minus sdiff
+                                If plen is greater than behind
+                                    Set tail n to plen minus behind
+                                    If tot plus tail n is greater than rx max
+                                        Set tail n to rx max minus tot
+                                    End if
+                                    If tail n is greater than 0
+                                        Run pqc memcpy with (rx buf plus tot), (th plus doff plus behind), tail n
+                                        Increase tot by tail n
+                                        Set ack to result of band with (ack plus tail n, 4294967295)
+                                    End if
+                                    Run mem write u64 with (sa ptr plus 8), ack
+                                    Run mem write u64 with (sa ptr plus 24), tot
+                                    Set drn2 to result of tcp ooo drain with (net base, sa ptr, rx buf, rx max)
+                                    Set ack to result of mem read u64 with (sa ptr plus 8)
+                                    Set tot to result of mem read u64 with (sa ptr plus 24)
+                                End if
+                                Set win to rx max minus tot
+                                Run net send tcp win with net base, sport, dst port, seq, ack, 16, win, 0, 0
+                                Set unacked to 0
+                            End if
+                        End if
+                        If result of band with (fl, 1) is 1
+                            # Accept FIN when in-order with ack (avoid cutting off pending OOO)
+                            Set fin seq to result of band with (pseq plus plen, 4294967295)
+                            If fin seq is ack
+                                Set ack to result of band with (ack plus 1, 4294967295)
+                                Set win to rx max minus tot
+                                Run net send tcp win with net base, sport, dst port, seq, ack, 16, win, 0, 0
+                                Set unacked to 0
+                                Set fin to 1
+                                Break
+                            End if
+                        End if
+                        If result of band with (fl, 4) is 4
+                            Set fin to 1
+                            Break
+                        End if
+                        If tot is at least need total
+                            Break
+                        End if
                     End if
                 End if
             End if
+        End while
+        If unacked is greater than 0
+            Set win to rx max minus tot
+            Run net send tcp win with net base, sport, dst port, seq, ack, 16, win, 0, 0
+            Set unacked to 0
         End if
-        Run cpu pause
-        Increase idle by 1
+        If fin is 1 or tot is at least need total
+            Break
+        End if
+        If got any is 0
+            Run cpu pause
+            Increase idle by 1
+        End if
     End while
     Run mem write u64 with (sa ptr plus 0), seq
     Run mem write u64 with (sa ptr plus 8), ack
@@ -484,8 +591,10 @@ Define tls13 live https get with net base as whole number and rx tmp as whole nu
     Set tx rec to tl plus 1024
     Set tr buf to tl plus 2048
     Set dec buf to tl plus 18432
-    Set rx buf to tl plus 34816
+    Set rx buf to tl plus 35328
     Set rx max to 30000
+    Run mem write u64 with (tl plus 960), 0
+    Run tcp ooo reset with net base
 
     Run mem write u64 with (htmp plus 0), (result of cpu rdtsc)
     Run mem write u64 with (htmp plus 8), (result of cpu rdrand64)
@@ -693,8 +802,9 @@ Define tls13 live https get with net base as whole number and rx tmp as whole nu
     Set s hs seq to 0
     Set got sfin to 0
     Set hs iter to 0
-    While got sfin is 0 and hs iter is below 24
+    While got sfin is 0 and hs iter is below 32
         Increase hs iter by 1
+        Set rpos to result of tls13 rx compact with (sa ptr, rx buf, rpos)
         Set avail to result of tls13 stream ensure with (net base, rx tmp, sport, dst port, sa ptr, rx buf, rx max, (rpos plus 5))
         If avail is below (rpos plus 5)
             Break
@@ -714,7 +824,7 @@ Define tls13 live https get with net base as whole number and rx tmp as whole nu
             Break
         End if
         Set clen to rlen2 minus 16
-        If clen is greater than 16000
+        If clen is greater than 16640
             Break
         End if
         Run tls build nonce with s hs iv, s hs seq, ntmp
@@ -866,33 +976,46 @@ Define tls13 live https get with net base as whole number and rx tmp as whole nu
     Increase seq by (5 plus hp plus 16)
     Run mem write u64 with (sa ptr plus 0), seq
 
-    # 9. Receive & decrypt server ApplicationData records (HTTP response)
+    # 9. Constant-RAM 64-bit Streaming ApplicationData Receive Loop (multi-GB capable)
+    #    - Full 64-bit s_ap_seq & tot_dec (stored at tl+960)
+    #    - Compacts rx_buf before every record (constant 64 KiB RAM regardless of file size)
+    #    - Handles post-handshake ChangeCipherSpec (20), NewSessionTicket (22/4), and RFC 8446 KeyUpdate (22/24)
     Set s ap seq to 0
+    Set c ap seq to 1
     Set out len to 0
-    Set ap iter to 0
-    While ap iter is below 32
-        Increase ap iter by 1
-        Set avail to result of tls13 stream ensure with (net base, rx tmp, sport, dst port, sa ptr, rx buf, rx max, (rpos plus 5))
-        If avail is below (rpos plus 5)
+    Set tot dec to 0
+    Set stream done to 0
+    While stream done is 0
+        Set rpos to result of tls13 rx compact with (sa ptr, rx buf, rpos)
+        Set avail to result of tls13 stream ensure with (net base, rx tmp, sport, dst port, sa ptr, rx buf, rx max, 5)
+        If avail is below 5
             Break
         End if
-        Set rtype to result of mem read u8 with (rx buf plus rpos)
-        Set rlen2 to result of net rd be16 with (rx buf plus rpos plus 3)
-        Set avail to result of tls13 stream ensure with (net base, rx tmp, sport, dst port, sa ptr, rx buf, rx max, (rpos plus 5 plus rlen2))
-        If avail is below (rpos plus 5 plus rlen2)
+        Set rtype to result of mem read u8 with (rx buf plus 0)
+        Set rlen2 to result of net rd be16 with (rx buf plus 3)
+        If rlen2 is greater than 16656
             Break
+        End if
+        Set avail to result of tls13 stream ensure with (net base, rx tmp, sport, dst port, sa ptr, rx buf, rx max, (5 plus rlen2))
+        If avail is below (5 plus rlen2)
+            Break
+        End if
+        If rtype is 20
+            # ChangeCipherSpec (RFC 8446 middlebox compat) -> skip without advancing s_ap_seq
+            Set rpos to 5 plus rlen2
+            Continue
         End if
         If rtype is not 23 or rlen2 is below 17
-            Increase rpos by (5 plus rlen2)
+            Set rpos to 5 plus rlen2
             Continue
         End if
         Set clen to rlen2 minus 16
-        If clen is greater than 16000
+        If clen is greater than 16640
             Break
         End if
         Run tls build nonce with s ap iv, s ap seq, ntmp
-        Set dec ok to result of aead chacha20 poly1305 open with (s ap k, ntmp, (rx buf plus rpos), 5, (rx buf plus rpos plus 5), clen, (rx buf plus rpos plus 5 plus clen), dec buf, scr)
-        Increase rpos by (5 plus rlen2)
+        Set dec ok to result of aead chacha20 poly1305 open with (s ap k, ntmp, (rx buf plus 0), 5, (rx buf plus 5), clen, (rx buf plus 5 plus clen), dec buf, scr)
+        Set rpos to 5 plus rlen2
         If dec ok is not 1
             Break
         End if
@@ -903,28 +1026,119 @@ Define tls13 live https get with net base as whole number and rx tmp as whole nu
         End while
         Set itype to result of mem read u8 with (dec buf plus endi)
         If itype is 23
-            Set cp to endi
-            If out len plus cp is greater than max out
-                Set cp to max out minus out len
+            # Constant-RAM streaming sink: accumulate 64-bit total bytes & fill browser preview up to max_out
+            Increase tot dec by endi
+            If out len is below max out
+                Set cp to endi
+                If out len plus cp is greater than max out
+                    Set cp to max out minus out len
+                End if
+                If cp is greater than 0
+                    Run pqc memcpy with (out buf plus out len), dec buf, cp
+                    Increase out len by cp
+                End if
             End if
-            If cp is greater than 0
-                Run pqc memcpy with (out buf plus out len), dec buf, cp
-                Increase out len by cp
-            End if
+        Otherwise if itype is 22
+            # Post-handshake Handshake record (NewSessionTicket=4, KeyUpdate=24)
+            Set ph pos to 0
+            While ph pos plus 4 is at most endi
+                Set pht to result of mem read u8 with (dec buf plus ph pos)
+                Set phl to result of bor with (result of bshl with (result of mem read u8 with (dec buf plus ph pos plus 1), 16), result of bor with (result of bshl with (result of mem read u8 with (dec buf plus ph pos plus 2), 8), result of mem read u8 with (dec buf plus ph pos plus 3)))
+                If pht is 24 and phl is 1 and ph pos plus 5 is at most endi
+                    # RFC 8446 Section 4.6.3 KeyUpdate: rotate server application traffic secret/key/iv
+                    Set ku req to result of mem read u8 with (dec buf plus ph pos plus 4)
+                    Run tls13 hkdf label with s ap s, "traffic upd", z32, 0, thash, 32, htmp, scr
+                    Run pqc memcpy with s ap s, thash, 32
+                    Run tls13 hkdf label with s ap s, "key", z32, 0, s ap k, 32, htmp, scr
+                    Run tls13 hkdf label with s ap s, "iv", z32, 0, s ap iv, 12, htmp, scr
+                    Set s ap seq to 0
+                    If ku req is 1
+                        # Peer requested KeyUpdate reply (update_not_requested = 0)
+                        Run mem write u8 with (tx rec plus 64), 24
+                        Run mem write u8 with (tx rec plus 65), 0
+                        Run mem write u8 with (tx rec plus 66), 0
+                        Run mem write u8 with (tx rec plus 67), 1
+                        Run mem write u8 with (tx rec plus 68), 0
+                        Run mem write u8 with (tx rec plus 69), 22
+                        Run mem write u8 with (tx rec plus 0), 23
+                        Run mem write u8 with (tx rec plus 1), 3
+                        Run mem write u8 with (tx rec plus 2), 3
+                        Run net put be16 with (tx rec plus 3), 22
+                        Run tls build nonce with c ap iv, c ap seq, ntmp
+                        Run aead chacha20 poly1305 seal with c ap k, ntmp, tx rec, 5, (tx rec plus 64), 6, (tx rec plus 5), (tx rec plus 11), scr
+                        Set seq to result of mem read u64 with (sa ptr plus 0)
+                        Set ack to result of mem read u64 with (sa ptr plus 8)
+                        Run net send tcp with net base, sport, dst port, seq, ack, 24, tx rec, 27
+                        Set seq to result of band with (seq plus 27, 4294967295)
+                        Run mem write u64 with (sa ptr plus 0), seq
+                        Run tls13 hkdf label with c ap s, "traffic upd", z32, 0, thash, 32, htmp, scr
+                        Run pqc memcpy with c ap s, thash, 32
+                        Run tls13 hkdf label with c ap s, "key", z32, 0, c ap k, 32, htmp, scr
+                        Run tls13 hkdf label with c ap s, "iv", z32, 0, c ap iv, 12, htmp, scr
+                        Set c ap seq to 0
+                    End if
+                End if
+                Increase ph pos by (4 plus phl)
+            End while
         Otherwise if itype is 21
             # TLS Alert (e.g. close_notify) -> done cleanly
-            Break
+            Set stream done to 1
         End if
     End while
 
+    Run mem write u64 with (tl plus 960), tot dec
     Set seq to result of mem read u64 with (sa ptr plus 0)
     Set ack to result of mem read u64 with (sa ptr plus 8)
     Run net send tcp with net base, sport, dst port, seq, ack, 17, 0, 0
     Run mem write u64 with (ctl plus 64), saved dst
 
-    If out len is greater than 0
+    If tot dec is greater than 0
         Run com1 putln with "[FLOW-TLS] TLS13_HANDSHAKE_OK (RFC8446 X25519 + ChaCha20-Poly1305-SHA256)"
         Run com1 putln with "[FLOW-TLS] TLS13_LIVE_INTERNET_OK"
     End if
+    If max out is 0
+        Return tot dec
+    End if
     Return out len
+End definition
+
+# Built-in Live Multi-MB HTTPS Speedtest (constant-RAM 64-bit streaming + PIT-calibrated TSC timing)
+Define tls13 speedtest with net base as whole number and rx tmp as whole number and tl as whole number and pool ptr as whole number and cpu st as whole number and host str as text and path str as text and out buf as whole number and max out as whole number and tmp as whole number and scr as whole number returning whole number
+    Set hptr to tmp plus 0
+    Set pptr to tmp plus 128
+    Set ip out to tmp plus 512
+    Set hlen to result of tls write label with (hptr, host str)
+    Set plen to result of tls write label with (pptr, path str)
+    Run mem write u64 with ip out, 0
+    Set dns ok to result of net dns resolve mem with (net base, rx tmp, 167772675, 53, hptr, hlen, ip out)
+    If dns ok is 0
+        Return 0
+    End if
+    Set dst ip to result of mem read u64 with (ip out)
+    Set t0 to result of cpu rdtsc
+    Set rlen to result of tls13 live https get with (net base, rx tmp, tl, pool ptr, dst ip, 443, hptr, hlen, pptr, plen, out buf, max out, scr)
+    Set t1 to result of cpu rdtsc
+    Set tot bytes to result of mem read u64 with (tl plus 960)
+    If tot bytes is at most 0
+        Return 0
+    End if
+    Set tsc pm to result of mem read u64 with (cpu st plus 344)
+    If tsc pm is below 1000
+        Set tsc pm to 1000000
+    End if
+    Set dt to t1 minus t0
+    Set ms to result of gfx idiv with (dt, tsc pm)
+    If ms is below 1
+        Set ms to 1
+    End if
+    # KiB/s = (tot_bytes * 1000) / (ms * 1024) = (tot_bytes * 125) / (ms * 128)
+    Set kbps to result of gfx idiv with ((tot bytes multiplied by 125), (ms multiplied by 128))
+    Run com1 puts with "[FLOW-SPEEDTEST] DOWNLOAD_OK BYTES="
+    Run com1 put dec with tot bytes
+    Run com1 puts with " MS="
+    Run com1 put dec with ms
+    Run com1 puts with " KBPS="
+    Run com1 put dec with kbps
+    Run com1 putln with " STREAM64=OK"
+    Return tot bytes
 End definition

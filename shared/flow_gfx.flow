@@ -134,6 +134,14 @@ Define gfx fill rect with ctx as whole number and x as whole number and y as who
     While cy is below y1
         Set row to buf plus cy multiplied by pitch
         Set cx to x0
+        While cx plus 8 is at most x1
+            Set rp to row plus cx multiplied by 4
+            Run mem write u64 with (rp plus 0), col64
+            Run mem write u64 with (rp plus 8), col64
+            Run mem write u64 with (rp plus 16), col64
+            Run mem write u64 with (rp plus 24), col64
+            Increase cx by 8
+        End while
         While cx plus 2 is at most x1
             Run mem write u64 with (row plus cx multiplied by 4), col64
             Increase cx by 2
@@ -706,6 +714,13 @@ Define gfx present with ctx as whole number
         Set srow to src plus y multiplied by spitch
         Set drow to dst plus y multiplied by dpitch
         Set off to 0
+        While off plus 32 is at most row bytes
+            Run mem write u64 with (drow plus off), (result of mem read u64 with (srow plus off))
+            Run mem write u64 with (drow plus off plus 8), (result of mem read u64 with (srow plus off plus 8))
+            Run mem write u64 with (drow plus off plus 16), (result of mem read u64 with (srow plus off plus 16))
+            Run mem write u64 with (drow plus off plus 24), (result of mem read u64 with (srow plus off plus 24))
+            Increase off by 32
+        End while
         While off plus 8 is at most row bytes
             Run mem write u64 with (drow plus off), (result of mem read u64 with (srow plus off))
             Increase off by 8
@@ -727,6 +742,13 @@ Define gfx blit fast with ctx as whole number and src buf as whole number
     Set h to result of mem read u64 with (ctx plus 24)
     Set tot bytes to w multiplied by h multiplied by 4
     Set off to 0
+    While off plus 32 is at most tot bytes
+        Run mem write u64 with (dst plus off), (result of mem read u64 with (src buf plus off))
+        Run mem write u64 with (dst plus off plus 8), (result of mem read u64 with (src buf plus off plus 8))
+        Run mem write u64 with (dst plus off plus 16), (result of mem read u64 with (src buf plus off plus 16))
+        Run mem write u64 with (dst plus off plus 24), (result of mem read u64 with (src buf plus off plus 24))
+        Increase off by 32
+    End while
     While off plus 8 is at most tot bytes
         Run mem write u64 with (dst plus off), (result of mem read u64 with (src buf plus off))
         Increase off by 8
