@@ -85,3 +85,16 @@ FlowOS `KERNEL.ELF` is compiled by `flowc_bare` (`bare-elf64`) with a fixed **8 
 - **Per-HWND ARGB32 Client Surfaces:** Dynamically allocated via `pmm_alloc_contiguous` (e.g. `680x420x4` = 279 PMM pages / ~1.1 MiB) and freed on reset/teardown.
 - **`fw_reg_st` (64 KiB / 16 PMM pages, pointer stored at `fw_st + 224`):** 16 KiB Windows Registry Hive (30 keys, 64 `REG_SZ`/`REG_DWORD` values), 33-sector XChaCha20-Poly1305 VaultFS disk staging buffer (stored at `base_lba + 64..96`), and 16 open `HKEY` handles.
 - **UEFI Boot Handoff:** `BOOTX64.EFI` stages `/EFI/FLOWOS/GUIWIN64.EXE` at BIOS BSS `+5963776` (`exe_buf + 65536`, 16-byte magic/size header + payload) with zero overlap with `FlowBootInfo` or `sig_buf`.
+
+## v1.5.1 Dynamic PMM Allocation — Terminal CLI v2 / Shell v2 (Zero Static `.bss` Growth)
+
+- **`sh_st` (96 KiB / 24 PMM pages, pointer stored at `ks + 192`):** one contiguous `pmm_alloc_contiguous(pmm_st, 24)` block holding all Terminal CLI v2 state. Marker: `[FLOW-CLI] SHELL_V2_READY PMM_PAGES=24 BYTES=98304`.
+  - `+0` PS/2 Shift state; `+8` magic `0x46534832` ("FSH2"); `+16` command-queue count; `+32` pipe stage count.
+  - `+128` command queue (32 slots x 128 B) with slot lengths at `+16512`.
+  - `+16896` shell variables (16 x 64 B: name up to 15 B, value up to 31 B).
+  - `+17920` shell file overlay (8 slots x 2176 B: 40 B name + 2048 B data) used by `>` / `>>` redirection.
+  - `+35328` / `+51712` pipe buffers A and B (16 KiB each); `+68096` `.fsh` script buffer (8 KiB).
+  - `+76288..+81279` scratch (expanded segment, stage text, path, formatted line, 4 KiB file read buffer).
+  - `+81280..+81359` stdin/stdout/redirection state; `+81464..+81535` kernel context pointers (term base, vfs base, vkey, scratch, `fc_st`, `fk_st`).
+- **Terminal capture block (`term_base + 768..+951`, inside the existing 2 KiB terminal slot `bss + 323584`):** `+0` active, `+8` capture buffer pointer, `+16` length, `+24` capacity, `+32` suppress-terminal flag, `+832` text staging (120 B). No new static `.bss` bytes.
+- **Command line buffer:** the kernel command buffer (`bss + 325632`, 2 KiB before `page_lines`) now accepts up to 110 characters (was 36).

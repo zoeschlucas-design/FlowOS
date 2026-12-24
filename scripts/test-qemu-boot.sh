@@ -703,7 +703,7 @@ cat "$SERIAL5B"
 # ==============================================================================
 # SUITE 6: FlowOS v1.4.0 FlowWin Core (Real Windows x86-64 PE32+ .exe Execution)
 # ==============================================================================
-echo "=== [SUITE 6/6] Verifying FlowWin Core v1.4.0 (Real Windows x86-64 PE32+ .exe on FlowOS) ==="
+echo "=== [SUITE 6/8] Verifying FlowWin Core v1.4.0 (Real Windows x86-64 PE32+ .exe on FlowOS) ==="
 test -f build/verify/hello_win64.exe || python3 scripts/gen-hello-win64.py build/verify/hello_win64.exe
 FILE_OUT="$(file build/verify/hello_win64.exe)"
 echo "Host file(1): $FILE_OUT"
@@ -805,7 +805,7 @@ grep -E '\[FLOW-WIN' "$SERIAL6"
 # SUITE 7: FlowOS v1.5.0 FlowWin GUI (Real Windows x86-64 GUI PE32+ .exe +
 #          user32.dll + gdi32.dll + Persistent Encrypted advapi32.dll Registry)
 # ==============================================================================
-echo "=== [SUITE 7/7] Verifying FlowWin GUI v1.5.0 (Real Win64 GUI .exe + GDI32 + Persistent Registry) ==="
+echo "=== [SUITE 7/8] Verifying FlowWin GUI v1.5.0 (Real Win64 GUI .exe + GDI32 + Persistent Registry) ==="
 test -f build/verify/gui_win64.exe || python3 scripts/gen-gui-win64.py build/verify/gui_win64.exe
 FILE_GUI_OUT="$(file build/verify/gui_win64.exe)"
 echo "Host file(1): $FILE_GUI_OUT"
@@ -900,5 +900,161 @@ echo "PASS: Suite 7 verified FlowWin GUI v1.5.0 real Windows x86-64 GUI PE32+ .e
 echo "=== SUITE 7 (FLOWWIN GUI PE32+) SERIAL LOG ==="
 grep -E '\[FLOW-WIN' "$SERIAL7"
 
-echo "ALL 7 PURE-FLOW FLOWOS v1.5.0 VERIFICATION SUITES PASSED!"
 
+
+# ==============================================================================
+# SUITE 8: FlowOS v1.5.1 Terminal CLI v2 (flow CLI, pipes, > >> redirection,
+#          ; chaining, set/$VAR variables, sh .fsh scripts)
+# ==============================================================================
+echo "=== [SUITE 8/8] Verifying Terminal CLI v2 v1.5.1 (flow check/run, pipes, redirection, .fsh scripts) ==="
+SERIAL8="build/verify/serial-terminal-cli.log"
+MON_SOCK8="/tmp/flowos-mon8-$.sock"
+rm -f "$SERIAL8" "$MON_SOCK8" build/verify/flow-terminal-cli.ppm
+cp "$OVMF_VARS_SRC" build/verify/OVMF_VARS_S8.fd
+
+qemu-system-x86_64     -machine q35 -cpu max -smp 4 -m 512M -display none -no-reboot -vga std     -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE"     -drive if=pflash,format=raw,file=build/verify/OVMF_VARS_S8.fd     -drive format=raw,file=build/flowos.img     -serial "file:$SERIAL8"     -monitor "unix:$MON_SOCK8,server,nowait" &
+QEMU_PID=$!
+
+python3 - "$MON_SOCK8" "$SERIAL8" <<'PYEOF'
+import os, socket, sys, time
+from PIL import Image
+
+mon_sock, serial_log = sys.argv[1], sys.argv[2]
+for _ in range(100):
+    if os.path.exists(mon_sock):
+        break
+    time.sleep(0.1)
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(mon_sock)
+s.settimeout(2.0)
+try:
+    s.recv(4096)
+except Exception:
+    pass
+
+def send_mon(cmd):
+    s.sendall((cmd + "\n").encode())
+    time.sleep(0.08)
+    try:
+        s.recv(4096)
+    except Exception:
+        pass
+
+# QEMU monitor sendkey names. Shifted symbols need the shift- prefix.
+keymap = {
+    " ": "spc", "-": "minus", ".": "dot", "/": "slash", "=": "equal", ";": "semicolon",
+    "|": "shift-backslash", ">": "shift-dot", "$": "shift-4", '"': "shift-apostrophe",
+    "\\": "backslash", "'": "apostrophe", "_": "shift-minus",
+}
+def type_cmd(txt):
+    for ch in txt:
+        k = keymap.get(ch, ch)
+        if ch.isupper():
+            k = "shift-" + ch.lower()
+        send_mon(f"sendkey {k}")
+    send_mon("sendkey ret")
+
+def count_marker(marker):
+    if not os.path.exists(serial_log):
+        return 0
+    return open(serial_log, errors="replace").read().count(marker)
+
+def wait_marker(marker, timeout_s=90.0, count=1):
+    t = time.time()
+    while time.time() - t < timeout_s:
+        if count_marker(marker) >= count:
+            return
+        time.sleep(0.15)
+    cur = open(serial_log, errors="replace").read() if os.path.exists(serial_log) else "(no log)"
+    raise RuntimeError(f"Timed out waiting for {marker} x{count}. Log:\n" + cur)
+
+wait_marker("[FLOW-KERNEL] READY_INTERACTIVE", 90.0)
+wait_marker("[FLOW-CLI] SHELL_V2_READY PMM_PAGES=24 BYTES=98304", 10.0)
+time.sleep(0.4)
+for _ in range(4):
+    send_mon("sendkey ret")
+    time.sleep(0.25)
+wait_marker("[FLOW-UI] HOME_SCREEN_RENDERED", 20.0)
+time.sleep(0.3)
+
+# Open the Terminal window (win-info switches to the Terminal view)
+type_cmd("win-info")
+wait_marker("[FLOW-WIN] INFO_DISPLAYED", 15.0)
+time.sleep(0.3)
+
+# 1. flow version
+type_cmd("flow version")
+wait_marker("[FLOW-CLI] FLOW_VERSION_OK", 15.0)
+
+# 2. Write a .flow program with > redirection, check it, run it
+type_cmd('echo "Say \\"Hello from Flow CLI\\"" > /home/cli_demo.flow')
+wait_marker("[FLOW-CLI] REDIRECT_OK /home/cli_demo.flow", 15.0)
+type_cmd("flow check /home/cli_demo.flow")
+wait_marker("[FLOW-CLI] FLOW_CHECK_PASS /home/cli_demo.flow", 60.0)
+type_cmd("flow run /home/cli_demo.flow")
+wait_marker("[FLOW-CLI] FLOW_RUN_OK /home/cli_demo.flow", 90.0)
+
+# 3. Pipes
+type_cmd("flow run /home/cli_demo.flow | grep Hello")
+wait_marker("[FLOW-CLI] PIPE_OK STAGES=2", 90.0, 1)
+wait_marker("[FLOW-CLI] FLOW_RUN_OK /home/cli_demo.flow", 90.0, 2)
+type_cmd("ls | grep cli_demo")
+wait_marker("[FLOW-CLI] PIPE_OK STAGES=2", 30.0, 2)
+type_cmd("cat /home/cli_demo.flow | wc")
+wait_marker("[FLOW-CLI] PIPE_OK STAGES=2", 30.0, 3)
+
+# 4. .fsh script with set, $VAR expansion and a pipe.
+#    Single quotes keep $GREETING literal while the script file is written.
+type_cmd('echo "set GREETING=Hello" > /home/demo.fsh')
+wait_marker("[FLOW-CLI] REDIRECT_OK /home/demo.fsh", 15.0, 1)
+type_cmd("echo 'echo $GREETING from script | grep Hello' >> /home/demo.fsh")
+wait_marker("[FLOW-CLI] REDIRECT_OK /home/demo.fsh", 15.0, 2)
+type_cmd("sh /home/demo.fsh")
+wait_marker("[FLOW-CLI] SCRIPT_START /home/demo.fsh", 15.0)
+wait_marker("[FLOW-CLI] SCRIPT_DONE /home/demo.fsh", 30.0)
+time.sleep(0.8)
+
+send_mon("screendump build/verify/flow-terminal-cli.ppm")
+time.sleep(0.4)
+if os.path.exists("build/verify/flow-terminal-cli.ppm"):
+    Image.open("build/verify/flow-terminal-cli.ppm").save("docs/verification/flow-terminal-cli.png")
+    print("Saved docs/verification/flow-terminal-cli.png")
+
+send_mon("quit")
+s.close()
+PYEOF
+
+wait "$QEMU_PID" 2>/dev/null || true
+QEMU_PID=""
+
+for m in \
+    '[FLOW-CLI] SHELL_V2_READY PMM_PAGES=24 BYTES=98304' \
+    '[FLOW-WIN] INFO_DISPLAYED' \
+    '[FLOW-CLI] FLOW_VERSION_OK' \
+    '[FLOW-CLI] REDIRECT_OK /home/cli_demo.flow' \
+    '[FLOW-CLI] FLOW_CHECK_PASS /home/cli_demo.flow' \
+    '[FLOW-CLI] FLOW_RUN_OK /home/cli_demo.flow' \
+    '[FLOW-CLI-OUT] Hello from Flow CLI' \
+    '[FLOW-CLI] PIPE_OK STAGES=2' \
+    '[FLOW-CLI-OUT] /home/cli_demo.flow' \
+    '[FLOW-CLI-OUT] lines 1 words' \
+    '[FLOW-CLI] REDIRECT_OK /home/demo.fsh' \
+    '[FLOW-CLI] SCRIPT_START /home/demo.fsh' \
+    '[FLOW-CLI] VAR_SET GREETING=Hello' \
+    '[FLOW-CLI-OUT] Hello from script' \
+    '[FLOW-CLI] SCRIPT_DONE /home/demo.fsh'
+do
+    grep -Fq "$m" "$SERIAL8" || { echo "FAIL: Suite 8 missing $m"; cat "$SERIAL8"; exit 1; }
+done
+PIPES8="$(grep -Fc '[FLOW-CLI] PIPE_OK STAGES=2' "$SERIAL8")"
+[ "$PIPES8" -ge 4 ] || { echo "FAIL: Suite 8 expected >= 4 completed pipes, got $PIPES8"; cat "$SERIAL8"; exit 1; }
+grep -Fq '[FLOW-CLI] FLOW_CHECK_FAIL' "$SERIAL8" && { echo "FAIL: Suite 8 flow check failed"; exit 1; }
+grep -Fq 'flow: file not found' "$SERIAL8" && { echo "FAIL: Suite 8 file not found"; exit 1; }
+test -s docs/verification/flow-terminal-cli.png || { echo "FAIL: Suite 8 screenshot missing"; exit 1; }
+
+echo "PASS: Suite 8 verified Terminal CLI v2 v1.5.1 (flow version/check/run, > >> redirection, pipes, set/\$VAR, sh .fsh)!"
+echo "=== SUITE 8 (TERMINAL CLI v2) SERIAL LOG ==="
+grep -E '\[FLOW-CLI' "$SERIAL8"
+
+echo "ALL 8 PURE-FLOW FLOWOS v1.5.1 VERIFICATION SUITES PASSED!"

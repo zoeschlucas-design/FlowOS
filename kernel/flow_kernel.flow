@@ -168,7 +168,48 @@ Define vaultfs read file with vfs base as whole number and slot as whole number 
     Return raw len
 End definition
 
+Define term capture push with term base as whole number and ptr as whole number and len as whole number
+    # Capture block at term_base+768 (inside the existing terminal BSS slot):
+    #   +0 active, +8 buffer ptr, +16 length, +24 capacity, +32 suppress terminal
+    If result of mem read u64 with (term base plus 768) is not 1
+        Return
+    End if
+    Set cb to result of mem read u64 with (term base plus 776)
+    Set cl to result of mem read u64 with (term base plus 784)
+    Set cc to result of mem read u64 with (term base plus 792)
+    If cb is 0
+        Return
+    End if
+    Set k to 0
+    While k is below len and cl plus 1 is below cc
+        Run mem write u8 with (cb plus cl), (result of mem read u8 with (ptr plus k))
+        Increase cl by 1
+        Increase k by 1
+    End while
+    If cl plus 1 is below cc
+        Run mem write u8 with (cb plus cl), 10
+        Increase cl by 1
+    End if
+    Run mem write u64 with (term base plus 784), cl
+End definition
+
 Define term push line with term base as whole number and s as text
+    If result of mem read u64 with (term base plus 768) is 1
+        Set n0 to length of s
+        Set tb0 to term base plus 832
+        Set j0 to 1
+        While j0 is at most n0 and j0 is at most 120
+            Run mem write u8 with (tb0 plus j0 minus 1), (byte j0 of s)
+            Increase j0 by 1
+        End while
+        If n0 is greater than 120
+            Set n0 to 120
+        End if
+        Run term capture push with term base, tb0, n0
+        If result of mem read u64 with (term base plus 800) is 1
+            Return
+        End if
+    End if
     Set i to 0
     While i is below 11
         Run pqc memcpy with (term base plus i multiplied by 64), (term base plus (i plus 1) multiplied by 64), 64
@@ -187,6 +228,16 @@ Define term push line with term base as whole number and s as text
 End definition
 
 Define term push mem with term base as whole number and ptr as whole number and len as whole number
+    If result of mem read u64 with (term base plus 768) is 1
+        Set n1 to len
+        If n1 is greater than 120
+            Set n1 to 120
+        End if
+        Run term capture push with term base, ptr, n1
+        If result of mem read u64 with (term base plus 800) is 1
+            Return
+        End if
+    End if
     Set i to 0
     While i is below 11
         Run pqc memcpy with (term base plus i multiplied by 64), (term base plus (i plus 1) multiplied by 64), 64
@@ -893,7 +944,7 @@ Define kernel main with boot info as whole number
 
     Set view id to 6
     Set cmd len to 0
-    Run pqc memzero with cmd buf, 64
+    Run pqc memzero with cmd buf, 128
     Set pend mark to 0
 
     Run mem write u64 with (ks plus 120), cpu st
@@ -925,6 +976,8 @@ Define kernel main with boot info as whole number
     Run mem write u64 with (ks plus 168), nvme st
     Run mem write u64 with (ks plus 176), inst st
     Set fw st to result of fw init with (pmm st, boot info, term base, vfs base)
+    Set sh st to result of fsh init with (pmm st)
+    Run mem write u64 with (ks plus 192), sh st
     Run fw gui reg attach with fw st, nvme st, dkey, scr, font ptr
     Run mem write u64 with (ks plus 184), fw st
     Run ui render desktop with gfx ctx, ks
@@ -1017,9 +1070,17 @@ Define kernel main with boot info as whole number
                         End if
                     End if
                 Otherwise
-                    # PS/2 Keyboard scancode
-                    If b is below 128
-                        Set ch to result of ps2 decode with (b)
+                    # PS/2 Keyboard scancode (Shift tracked for | > $ " ; =)
+                    Set shf to 0
+                    If sh st is not 0
+                        Set shf to result of mem read u64 with (sh st)
+                    End if
+                    If b is 42 or b is 54
+                        Run fsh shift flag with sh st, 1
+                    Otherwise if b is 170 or b is 182
+                        Run fsh shift flag with sh st, 0
+                    Otherwise if b is below 128
+                        Set ch to result of ps2 decode shift with (b, shf)
                     End if
                 End if
             End if
@@ -1063,9 +1124,39 @@ Define kernel main with boot info as whole number
         End if
         If ch is 10 or ch is 13
             If cmd len is greater than 0
+                Set sh qn to 0
+                If sh st is not 0
+                    Run mem write u64 with (sh st plus 81464), term base
+                    Run mem write u64 with (sh st plus 81472), vfs base
+                    Run mem write u64 with (sh st plus 81480), vkey
+                    Run mem write u64 with (sh st plus 81488), scr
+                    Run mem write u64 with (sh st plus 81496), fc st
+                    Run mem write u64 with (sh st plus 81504), fk st
+                    Set sh qn to result of fsh prepare with (sh st, cmd buf, cmd len)
+                End if
+                Set sh qi to 0
+                If sh qn is 0
+                    Set sh qn to 1
+                End if
+                While sh qi is below sh qn
+                Set sh legacy to 1
+                If sh st is not 0 and result of fsh queue count with (sh st) is greater than 0
+                    Set cmd len to result of fsh load segment with (sh st, sh qi, cmd buf)
+                    Set sh legacy to 1 minus result of fsh segment shell with (sh st, cmd buf, cmd len)
+                    If result of fsh maybe script finish with (sh st, cmd buf, cmd len) is 1
+                        Set sh legacy to 2
+                    End if
+                End if
+                If sh legacy is 0
+                    Run fsh exec segment with sh st, sh qi, cmd buf, cmd len
+                    Set sh qn to result of fsh queue count with (sh st)
+                Otherwise if sh legacy is 1
                 If result of k str eq mem with (cmd buf, cmd len, "help") is 1
                     Run term push line with term base, "browse scan threat-sim save exec audit ls cat"
                     Run term push line with term base, "open guard | open vault | open browser | open set"
+                    Run term push line with term base, "flow version | flow check|build|run <path>"
+                    Run term push line with term base, "pipes |  redirect > >>  chain ;  set NAME=VALUE"
+                    Run term push line with term base, "env  echo  grep  wc  head  rm  clear  sh <file.fsh>"
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "scan") is 1
                     Set th to result of fg scan vaultfs with (fg state, dec tmp, scr)
                     If th is 0
@@ -1467,9 +1558,12 @@ Define kernel main with boot info as whole number
                 Otherwise
                     Run term push line with term base, "Unknown command. Type 'help'."
                 End if
+                End if
+                Increase sh qi by 1
+                End while
             End if
             Set cmd len to 0
-            Run pqc memzero with cmd buf, 64
+            Run pqc memzero with cmd buf, 128
             Set dirty to 1
         Otherwise if ch is 8 or ch is 127
             If cmd len is greater than 0
@@ -1477,7 +1571,7 @@ Define kernel main with boot info as whole number
                 Run mem write u8 with (cmd buf plus cmd len), 0
             End if
         Otherwise if ch is at least 32 and ch is at most 126
-            If cmd len is below 36
+            If cmd len is below 110
                 Run mem write u8 with (cmd buf plus cmd len), ch
                 Increase cmd len by 1
             End if

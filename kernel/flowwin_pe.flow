@@ -773,7 +773,7 @@ Define ui render terminal app with ctx as whole number and ks as whole number an
     Set amber to result of gfx rgb with (251, 191, 36)
     Set muted to result of gfx rgb with (148, 163, 184)
 
-    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "FlowOS Terminal - FlowWin Core v1.4.0", "PE32+ Win64", active
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "FlowOS Terminal - Shell v2 CLI v1.5.1", "PE32+ Win64", active
 
     # Dark terminal body
     Run gfx fill rrect with ctx, (wx plus 14), (wy plus 46), (ww minus 28), (wh minus 60), bg dark
@@ -781,7 +781,7 @@ Define ui render terminal app with ctx as whole number and ks as whole number an
 
     # FlowWin Core live telemetry strip at top of terminal
     Run gfx fill rrect with ctx, (wx plus 24), (wy plus 56), (ww minus 48), 54, bar bg
-    Run gfx draw str with ctx, (wx plus 36), (wy plus 64), "FLOWWIN CORE v1.4.0  |  100% Pure-Flow Windows x86-64 PE32+ Compatibility Layer", cyan
+    Run gfx draw str with ctx, (wx plus 36), (wy plus 64), "TERMINAL CLI v2  |  flow check/build/run  |  pipes |  > >>  ;  $VAR  sh .fsh", cyan
     If fw st is not 0
         Set runs to result of mem read u64 with (fw st plus 48)
         Set ecode to result of mem read u64 with (fw st plus 56)

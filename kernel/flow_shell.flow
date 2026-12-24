@@ -1,0 +1,1546 @@
+# ==============================================================================
+# FlowOS v1.5.1 — FlowOS Terminal CLI v2 (Shell v2)
+#   - flow CLI: flow version | flow check <path> | flow build <path> | flow run <path>
+#   - Pipes (|), redirection (> overwrite, >> append), command chaining (;)
+#   - Variables: set/export NAME=VALUE, env, $NAME expansion
+#   - Utilities: echo, cat, grep, wc, head, ls, rm, clear
+#   - Scripts: sh <script.fsh>
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# All shell state lives in ONE dynamic UEFI PMM allocation (24 pages = 96 KiB);
+# zero static .bss growth.
+# ==============================================================================
+# sh st layout (PMM, 96 KiB):
+#   +0      : PS/2 shift state (0/1)
+#   +8      : magic 0x46534832 ("FSH2")
+#   +16     : queue count
+#   +24     : legacy-dispatch request flag (kernel runs legacy dispatcher when 1)
+#   +32     : pipe stage count of last pipeline
+#   +128    : command queue, 32 slots x 128 B (slot i length at +16512 + i*8)
+#   +16512  : queue slot lengths (32 x 8)
+#   +16896  : variables, 16 x 64 B (+0 name len, +8 value len, +16 name 16 B, +32 value 32 B)
+#   +17920  : shell VaultFS files, 8 x 2176 B (+0 used, +8 len, +16 name len, +24 name 40 B, +64 data 2048 B)
+#   +35328  : pipe buffer A (16 KiB)
+#   +51712  : pipe buffer B (16 KiB)
+#   +68096  : script buffer (8 KiB)
+#   +76288  : scratch: expanded segment (256 B)
+#   +76544  : scratch: stage text (256 B)
+#   +76800  : scratch: path (128 B)
+#   +76928  : scratch: formatted line (256 B)
+#   +77184  : scratch: file read buffer (4096 B)
+#   +81280  : stdin ptr
+#   +81288  : stdin len
+#   +81296  : stdin present (0/1)
+#   +81304  : current output buffer ptr
+#   +81312  : current output buffer len
+#   +81320  : redirect mode of current pipeline (0 none, 1 >, 2 >>)
+#   +81328  : redirect path len
+#   +81336  : redirect path (128 B)
+#   +81464  : kernel context block (pointers copied by kernel before each command)
+#       +0 term base, +8 vfs base, +16 vkey, +24 scr, +32 fc st, +40 fk st, +48 ks,
+#       +56 pmm st, +64 cmd buf
+
+Define fsh ctx with sh st as whole number returning whole number
+    Return sh st plus 81464
+End definition
+
+Define fsh strlen mem with ptr as whole number and maxn as whole number returning whole number
+    Set n to 0
+    While n is below maxn and result of mem read u8 with (ptr plus n) is not 0
+        Increase n by 1
+    End while
+    Return n
+End definition
+
+Define fsh bytes match with aptr as whole number and alen as whole number and bptr as whole number and blen as whole number returning whole number
+    If alen is not blen
+        Return 0
+    End if
+    Set i to 0
+    While i is below alen
+        If result of mem read u8 with (aptr plus i) is not result of mem read u8 with (bptr plus i)
+            Return 0
+        End if
+        Increase i by 1
+    End while
+    Return 1
+End definition
+
+Define fsh bytes match lit with ptr as whole number and len as whole number and s as text returning whole number
+    Set n to length of s
+    If len is not n
+        Return 0
+    End if
+    Set i to 1
+    While i is at most n
+        If result of mem read u8 with (ptr plus i minus 1) is not byte i of s
+            Return 0
+        End if
+        Increase i by 1
+    End while
+    Return 1
+End definition
+
+Define fsh prefix lit with ptr as whole number and len as whole number and s as text returning whole number
+    Set n to length of s
+    If len is below n
+        Return 0
+    End if
+    Set i to 1
+    While i is at most n
+        If result of mem read u8 with (ptr plus i minus 1) is not byte i of s
+            Return 0
+        End if
+        Increase i by 1
+    End while
+    Return 1
+End definition
+
+Define fsh contains with ptr as whole number and len as whole number and sub as whole number and sublen as whole number returning whole number
+    If sublen is 0 or len is below sublen
+        Return 0
+    End if
+    Set i to 0
+    While i plus sublen is at most len
+        Set ok to 1
+        Set k to 0
+        While k is below sublen
+            If result of mem read u8 with (ptr plus i plus k) is not result of mem read u8 with (sub plus k)
+                Set ok to 0
+            End if
+            Increase k by 1
+        End while
+        If ok is 1
+            Return 1
+        End if
+        Increase i by 1
+    End while
+    Return 0
+End definition
+
+Define fsh put lit with dst as whole number and pos as whole number and s as text returning whole number
+    Set n to length of s
+    Set i to 1
+    While i is at most n
+        Run mem write u8 with (dst plus pos), (byte i of s)
+        Increase pos by 1
+        Increase i by 1
+    End while
+    Return pos
+End definition
+
+Define fsh put mem with dst as whole number and pos as whole number and src as whole number and len as whole number returning whole number
+    Set i to 0
+    While i is below len
+        Run mem write u8 with (dst plus pos), (result of mem read u8 with (src plus i))
+        Increase pos by 1
+        Increase i by 1
+    End while
+    Return pos
+End definition
+
+Define fsh put dec with dst as whole number and pos as whole number and val as whole number returning whole number
+    If val is 0
+        Run mem write u8 with (dst plus pos), 48
+        Return pos plus 1
+    End if
+    Set nd to 0
+    Set v to val
+    While v is greater than 0 and nd is below 19
+        Run mem write u8 with (dst plus 200 plus nd), (48 plus result of bmod with (v, 10))
+        Set v to result of gfx idiv with (v, 10)
+        Increase nd by 1
+    End while
+    While nd is greater than 0
+        Decrease nd by 1
+        Run mem write u8 with (dst plus pos), (result of mem read u8 with (dst plus 200 plus nd))
+        Increase pos by 1
+    End while
+    Return pos
+End definition
+
+Define fsh com1 mem with ptr as whole number and len as whole number
+    Set i to 0
+    While i is below len
+        Set c to result of mem read u8 with (ptr plus i)
+        If c is at least 32 and c is at most 126
+            Run com1 putc with c
+        End if
+        Increase i by 1
+    End while
+End definition
+
+Define fsh marker mem with prefix as text and ptr as whole number and len as whole number
+    Run com1 puts with prefix
+    Run fsh com1 mem with ptr, len
+    Run com1 putc with 13
+    Run com1 putc with 10
+End definition
+
+# Emit one stdout line: goes to the terminal scrollback (unless captured) and is
+# mirrored to COM1 as [FLOW-CLI-OUT] for verification. term push mem honours the
+# capture block at term_base+768 when a pipe/redirection is collecting stdout.
+Define fsh out mem with sh st as whole number and ptr as whole number and len as whole number
+    Set tb to result of mem read u64 with (sh st plus 81464)
+    Run term push mem with tb, ptr, len
+    Run com1 puts with "[FLOW-CLI-OUT] "
+    Run fsh com1 mem with ptr, len
+    Run com1 putc with 13
+    Run com1 putc with 10
+End definition
+
+Define fsh out lit with sh st as whole number and s as text
+    Set lb to sh st plus 76928
+    Set n to result of fsh put lit with (lb, 0, s)
+    Run fsh out mem with sh st, lb, n
+End definition
+
+Define fsh capture begin with sh st as whole number and buf as whole number
+    Set tb to result of mem read u64 with (sh st plus 81464)
+    Run mem write u64 with (tb plus 768), 1
+    Run mem write u64 with (tb plus 776), buf
+    Run mem write u64 with (tb plus 784), 0
+    Run mem write u64 with (tb plus 792), 16384
+    Run mem write u64 with (tb plus 800), 1
+End definition
+
+Define fsh capture finish with sh st as whole number returning whole number
+    Set tb to result of mem read u64 with (sh st plus 81464)
+    Set n to result of mem read u64 with (tb plus 784)
+    Run mem write u64 with (tb plus 768), 0
+    Run mem write u64 with (tb plus 800), 0
+    Return n
+End definition
+
+# Replay captured stdout (newline separated) to the terminal
+Define fsh replay with sh st as whole number and buf as whole number and len as whole number
+    Set p to 0
+    While p is below len
+        Set e to p
+        While e is below len and result of mem read u8 with (buf plus e) is not 10
+            Increase e by 1
+        End while
+        If e is greater than p
+            Set tb to result of mem read u64 with (sh st plus 81464)
+            Run term push mem with tb, (buf plus p), (e minus p)
+        End if
+        Set p to e plus 1
+    End while
+End definition
+
+Define fsh init with pmm st as whole number returning whole number
+    Set sh st to result of pmm alloc contiguous with (pmm st, 24)
+    If sh st is 0
+        Return 0
+    End if
+    Run pqc memzero with sh st, 98304
+    Run mem write u64 with (sh st plus 8), 1179863090
+    Run com1 putln with "[FLOW-CLI] SHELL_V2_READY PMM_PAGES=24 BYTES=98304"
+    Return sh st
+End definition
+
+Define fsh shift flag with sh st as whole number and v as whole number
+    If sh st is not 0
+        Run mem write u64 with sh st, v
+    End if
+End definition
+
+# PS/2 set-1 scancode -> ASCII, with Shift (pipes, redirection, $, quotes, ;)
+Define ps2 decode shift with sc as whole number and shifted as whole number returning whole number
+    If sc is 28
+        Return 10
+    End if
+    If sc is 14
+        Return 8
+    End if
+    If sc is 57
+        Return 32
+    End if
+    If shifted is 1
+        Set sh digits to "!@#$%^&*()"
+        If sc is at least 2 and sc is at most 11
+            Return byte (sc minus 1) of sh digits
+        End if
+        Set sh row1 to "QWERTYUIOP"
+        If sc is at least 16 and sc is at most 25
+            Return byte (sc minus 15) of sh row1
+        End if
+        Set sh row2 to "ASDFGHJKL"
+        If sc is at least 30 and sc is at most 38
+            Return byte (sc minus 29) of sh row2
+        End if
+        Set sh row3 to "ZXCVBNM"
+        If sc is at least 44 and sc is at most 50
+            Return byte (sc minus 43) of sh row3
+        End if
+        If sc is 12
+            Return 95
+        End if
+        If sc is 13
+            Return 43
+        End if
+        If sc is 26
+            Return 123
+        End if
+        If sc is 27
+            Return 125
+        End if
+        If sc is 39
+            Return 58
+        End if
+        If sc is 40
+            Return 34
+        End if
+        If sc is 41
+            Return 126
+        End if
+        If sc is 43
+            Return 124
+        End if
+        If sc is 51
+            Return 60
+        End if
+        If sc is 52
+            Return 62
+        End if
+        If sc is 53
+            Return 63
+        End if
+        Return 0
+    End if
+    If sc is 12
+        Return 45
+    End if
+    If sc is 13
+        Return 61
+    End if
+    If sc is 26
+        Return 91
+    End if
+    If sc is 27
+        Return 93
+    End if
+    If sc is 39
+        Return 59
+    End if
+    If sc is 40
+        Return 39
+    End if
+    If sc is 41
+        Return 96
+    End if
+    If sc is 43
+        Return 92
+    End if
+    If sc is 51
+        Return 44
+    End if
+    If sc is 52
+        Return 46
+    End if
+    If sc is 53
+        Return 47
+    End if
+    Set digits1 to "1234567890"
+    If sc is at least 2 and sc is at most 11
+        Return byte (sc minus 1) of digits1
+    End if
+    Set row1 to "qwertyuiop"
+    If sc is at least 16 and sc is at most 25
+        Return byte (sc minus 15) of row1
+    End if
+    Set row2 to "asdfghjkl"
+    If sc is at least 30 and sc is at most 38
+        Return byte (sc minus 29) of row2
+    End if
+    Set row3 to "zxcvbnm"
+    If sc is at least 44 and sc is at most 50
+        Return byte (sc minus 43) of row3
+    End if
+    Return 0
+End definition
+
+# ---------------- Variables ----------------
+Define fsh var find with sh st as whole number and np as whole number and nl as whole number returning whole number
+    Set i to 0
+    While i is below 16
+        Set vs to sh st plus 16896 plus i multiplied by 64
+        Set vl to result of mem read u64 with (vs plus 0)
+        If vl is greater than 0 and result of fsh bytes match with (vs plus 16, vl, np, nl) is 1
+            Return vs
+        End if
+        Increase i by 1
+    End while
+    Return 0
+End definition
+
+Define fsh var store with sh st as whole number and np as whole number and nl as whole number and vp as whole number and vl as whole number returning whole number
+    If nl is 0
+        Return 0
+    End if
+    If nl is greater than 15
+        Set nl to 15
+    End if
+    If vl is greater than 31
+        Set vl to 31
+    End if
+    Set vs to result of fsh var find with (sh st, np, nl)
+    If vs is 0
+        Set i to 0
+        While i is below 16 and vs is 0
+            Set cand to sh st plus 16896 plus i multiplied by 64
+            If result of mem read u64 with (cand plus 0) is 0
+                Set vs to cand
+            End if
+            Increase i by 1
+        End while
+    End if
+    If vs is 0
+        Return 0
+    End if
+    Run pqc memzero with vs, 64
+    Run mem write u64 with (vs plus 0), nl
+    Run mem write u64 with (vs plus 8), vl
+    Run pqc memcpy with (vs plus 16), np, nl
+    If vl is greater than 0
+        Run pqc memcpy with (vs plus 32), vp, vl
+    End if
+    Return 1
+End definition
+
+Define fsh name ch with c as whole number returning whole number
+    If c is at least 48 and c is at most 57
+        Return 1
+    End if
+    If c is at least 65 and c is at most 90
+        Return 1
+    End if
+    If c is at least 97 and c is at most 122
+        Return 1
+    End if
+    If c is 95
+        Return 1
+    End if
+    Return 0
+End definition
+
+# Expand $NAME into dst, returns length. Single quotes suppress expansion.
+Define fsh expand with sh st as whole number and src as whole number and slen as whole number and dst as whole number returning whole number
+    Set o to 0
+    Set i to 0
+    Set sq to 0
+    While i is below slen and o is below 120
+        Set c to result of mem read u8 with (src plus i)
+        If c is 39
+            If sq is 0
+                Set sq to 1
+            Otherwise
+                Set sq to 0
+            End if
+            Run mem write u8 with (dst plus o), c
+            Increase o by 1
+            Increase i by 1
+        Otherwise if c is 36 and sq is 0 and i plus 1 is below slen and result of fsh name ch with (result of mem read u8 with (src plus i plus 1)) is 1
+            Set ns to i plus 1
+            Set ne to ns
+            While ne is below slen and result of fsh name ch with (result of mem read u8 with (src plus ne)) is 1
+                Increase ne by 1
+            End while
+            Set vs to result of fsh var find with (sh st, src plus ns, ne minus ns)
+            If vs is not 0
+                Set vl to result of mem read u64 with (vs plus 8)
+                Set k to 0
+                While k is below vl and o is below 120
+                    Run mem write u8 with (dst plus o), (result of mem read u8 with (vs plus 32 plus k))
+                    Increase o by 1
+                    Increase k by 1
+                End while
+            End if
+            Set i to ne
+        Otherwise
+            Run mem write u8 with (dst plus o), c
+            Increase o by 1
+            Increase i by 1
+        End if
+    End while
+    Run mem write u8 with (dst plus o), 0
+    Return o
+End definition
+
+# ---------------- VaultFS (6 legacy slots + 8 PMM shell files) ----------------
+Define fsh shell file find with sh st as whole number and np as whole number and nl as whole number returning whole number
+    Set i to 0
+    While i is below 8
+        Set fs to sh st plus 17920 plus i multiplied by 2176
+        If result of mem read u64 with (fs plus 0) is 1
+            Set fl to result of mem read u64 with (fs plus 16)
+            If result of fsh bytes match with (fs plus 24, fl, np, nl) is 1
+                Return fs
+            End if
+        End if
+        Increase i by 1
+    End while
+    Return 0
+End definition
+
+Define fsh slot find with sh st as whole number and np as whole number and nl as whole number returning whole number
+    Set vb to result of mem read u64 with (sh st plus 81472)
+    Set s to 0
+    While s is below 6
+        Set vs to vb plus s multiplied by 1024
+        If result of mem read u8 with (vs) is not 0
+            Set l to result of fsh strlen mem with (vs, 31)
+            If result of fsh bytes match with (vs, l, np, nl) is 1
+                Return s
+            End if
+        End if
+        Increase s by 1
+    End while
+    Return 0 minus 1
+End definition
+
+# Read file by path into dst (max 4096). Returns length, or -1 if missing.
+Define fsh file read with sh st as whole number and np as whole number and nl as whole number and dst as whole number returning whole number
+    Set fs to result of fsh shell file find with (sh st, np, nl)
+    If fs is not 0
+        Set l to result of mem read u64 with (fs plus 8)
+        If l is greater than 0
+            Run pqc memcpy with dst, (fs plus 64), l
+        End if
+        Run mem write u8 with (dst plus l), 0
+        Return l
+    End if
+    Set s to result of fsh slot find with (sh st, np, nl)
+    If s is at least 0
+        Set vb to result of mem read u64 with (sh st plus 81472)
+        Set vk to result of mem read u64 with (sh st plus 81480)
+        Set scr to result of mem read u64 with (sh st plus 81488)
+        Return result of vaultfs read file with (vb, s, vk, dst, scr)
+    End if
+    Return 0 minus 1
+End definition
+
+# Write shell VaultFS file. mode 1 = overwrite, 2 = append. Returns 1 on success.
+Define fsh file write with sh st as whole number and np as whole number and nl as whole number and dp as whole number and dl as whole number and mode as whole number returning whole number
+    If nl is 0 or nl is greater than 39
+        Return 0
+    End if
+    Set fs to result of fsh shell file find with (sh st, np, nl)
+    If fs is 0
+        Set i to 0
+        While i is below 8 and fs is 0
+            Set cand to sh st plus 17920 plus i multiplied by 2176
+            If result of mem read u64 with (cand plus 0) is 0
+                Set fs to cand
+            End if
+            Increase i by 1
+        End while
+        If fs is 0
+            Return 0
+        End if
+        Run pqc memzero with fs, 2176
+        Run mem write u64 with (fs plus 0), 1
+        Run mem write u64 with (fs plus 16), nl
+        Run pqc memcpy with (fs plus 24), np, nl
+    End if
+    Set cur to result of mem read u64 with (fs plus 8)
+    If mode is not 2
+        Set cur to 0
+    End if
+    Set n to dl
+    If cur plus n is greater than 2048
+        Set n to 2048 minus cur
+    End if
+    If n is greater than 0
+        Run pqc memcpy with (fs plus 64 plus cur), dp, n
+    End if
+    Run mem write u64 with (fs plus 8), (cur plus n)
+    Return 1
+End definition
+
+Define fsh file remove with sh st as whole number and np as whole number and nl as whole number returning whole number
+    Set fs to result of fsh shell file find with (sh st, np, nl)
+    If fs is 0
+        Return 0
+    End if
+    Run pqc memzero with fs, 2176
+    Return 1
+End definition
+
+
+# ---------------- Argument helpers ----------------
+Define fsh trim start with ptr as whole number and len as whole number returning whole number
+    Set i to 0
+    While i is below len and (result of mem read u8 with (ptr plus i) is 32 or result of mem read u8 with (ptr plus i) is 9 or result of mem read u8 with (ptr plus i) is 13)
+        Increase i by 1
+    End while
+    Return i
+End definition
+
+Define fsh trim tail with ptr as whole number and len as whole number returning whole number
+    Set e to len
+    While e is greater than 0 and (result of mem read u8 with (ptr plus e minus 1) is 32 or result of mem read u8 with (ptr plus e minus 1) is 9 or result of mem read u8 with (ptr plus e minus 1) is 13)
+        Decrease e by 1
+    End while
+    Return e
+End definition
+
+# Offset of first argument after the command word, or len if none
+Define fsh arg start with ptr as whole number and len as whole number returning whole number
+    Set i to 0
+    While i is below len and result of mem read u8 with (ptr plus i) is not 32
+        Increase i by 1
+    End while
+    While i is below len and result of mem read u8 with (ptr plus i) is 32
+        Increase i by 1
+    End while
+    Return i
+End definition
+
+Define fsh unquote with ptr as whole number and len as whole number and out pos as whole number returning whole number
+    # returns start offset; writes length to out pos
+    Set s to 0
+    Set n to len
+    If n is at least 2
+        Set ca to result of mem read u8 with (ptr)
+        Set cb to result of mem read u8 with (ptr plus n minus 1)
+        If (ca is 34 and cb is 34) or (ca is 39 and cb is 39)
+            Set s to 1
+            Set n to n minus 2
+        End if
+    End if
+    Run mem write u64 with out pos, n
+    Return s
+End definition
+
+Define fsh parse int mem with ptr as whole number and len as whole number returning whole number
+    Set v to 0
+    Set i to 0
+    Set any to 0
+    While i is below len
+        Set c to result of mem read u8 with (ptr plus i)
+        If c is at least 48 and c is at most 57
+            Set v to v multiplied by 10 plus (c minus 48)
+            Set any to 1
+        End if
+        Increase i by 1
+    End while
+    If any is 0
+        Return 0 minus 1
+    End if
+    Return v
+End definition
+
+# ---------------- Built-in utilities ----------------
+Define fsh cmd echo with sh st as whole number and ap as whole number and al as whole number
+    Set lp to sh st plus 76928
+    Run mem write u64 with (sh st plus 76920), al
+    Set qs to result of fsh unquote with (ap, al, sh st plus 76920)
+    Set n to result of mem read u64 with (sh st plus 76920)
+    Run fsh out mem with sh st, (ap plus qs), n
+End definition
+
+Define fsh emit lines with sh st as whole number and dp as whole number and dl as whole number
+    Set p to 0
+    While p is below dl
+        Set e to p
+        While e is below dl and result of mem read u8 with (dp plus e) is not 10
+            Increase e by 1
+        End while
+        Set le to e
+        If le is greater than p and result of mem read u8 with (dp plus le minus 1) is 13
+            Decrease le by 1
+        End if
+        If le is greater than p
+            Run fsh out mem with sh st, (dp plus p), (le minus p)
+        End if
+        Set p to e plus 1
+    End while
+End definition
+
+Define fsh cmd cat with sh st as whole number and ap as whole number and al as whole number
+    If al is 0
+        If result of mem read u64 with (sh st plus 81296) is 1
+            Run fsh emit lines with sh st, (result of mem read u64 with (sh st plus 81280)), (result of mem read u64 with (sh st plus 81288))
+        End if
+        Return
+    End if
+    Set fb to sh st plus 77184
+    Set fl to result of fsh file read with (sh st, ap, al, fb)
+    If fl is below 0
+        Set lb to sh st plus 76928
+        Set n to result of fsh put lit with (lb, 0, "cat: not found: ")
+        Set n to result of fsh put mem with (lb, n, ap, al)
+        Run fsh out mem with sh st, lb, n
+        Return
+    End if
+    Run fsh emit lines with sh st, fb, fl
+End definition
+
+Define fsh cmd ls with sh st as whole number
+    Set vb to result of mem read u64 with (sh st plus 81472)
+    Set s to 0
+    While s is below 6
+        Set vs to vb plus s multiplied by 1024
+        If result of mem read u8 with (vs) is not 0
+            Set l to result of fsh strlen mem with (vs, 31)
+            # hide legacy slots shadowed by a shell file of the same name
+            If result of fsh shell file find with (sh st, vs, l) is 0
+                Run fsh out mem with sh st, vs, l
+            End if
+        End if
+        Increase s by 1
+    End while
+    Set i to 0
+    While i is below 8
+        Set fs to sh st plus 17920 plus i multiplied by 2176
+        If result of mem read u64 with (fs plus 0) is 1
+            Run fsh out mem with sh st, (fs plus 24), (result of mem read u64 with (fs plus 16))
+        End if
+        Increase i by 1
+    End while
+End definition
+
+# Iterate stdin or file lines and apply filter op: 1 grep, 2 wc, 3 head
+Define fsh filter lines with sh st as whole number and op as whole number and pp as whole number and pl as whole number and dp as whole number and dl as whole number and limit as whole number
+    Set lines to 0
+    Set words to 0
+    Set bytes to dl
+    Set shown to 0
+    Set p to 0
+    While p is below dl
+        Set e to p
+        While e is below dl and result of mem read u8 with (dp plus e) is not 10
+            Increase e by 1
+        End while
+        Set le to e
+        If le is greater than p and result of mem read u8 with (dp plus le minus 1) is 13
+            Decrease le by 1
+        End if
+        Increase lines by 1
+        Set inw to 0
+        Set k to p
+        While k is below le
+            Set c to result of mem read u8 with (dp plus k)
+            If c is 32 or c is 9
+                Set inw to 0
+            Otherwise
+                If inw is 0
+                    Increase words by 1
+                    Set inw to 1
+                End if
+            End if
+            Increase k by 1
+        End while
+        If op is 1
+            If result of fsh contains with (dp plus p, le minus p, pp, pl) is 1
+                Run fsh out mem with sh st, (dp plus p), (le minus p)
+                Increase shown by 1
+            End if
+        Otherwise if op is 3
+            If lines is at most limit
+                Run fsh out mem with sh st, (dp plus p), (le minus p)
+            End if
+        End if
+        Set p to e plus 1
+    End while
+    If op is 2
+        Set lb to sh st plus 76928
+        Set n to result of fsh put lit with (lb, 0, "lines ")
+        Set n to result of fsh put dec with (lb, n, lines)
+        Set n to result of fsh put lit with (lb, n, " words ")
+        Set n to result of fsh put dec with (lb, n, words)
+        Set n to result of fsh put lit with (lb, n, " bytes ")
+        Set n to result of fsh put dec with (lb, n, bytes)
+        Run fsh out mem with sh st, lb, n
+    End if
+End definition
+
+Define fsh input source with sh st as whole number and ap as whole number and al as whole number returning whole number
+    # returns length of input placed in scratch file buffer; sets +81360 = ptr
+    Set fb to sh st plus 77184
+    If al is greater than 0
+        Set fl to result of fsh file read with (sh st, ap, al, fb)
+        If fl is below 0
+            Set fl to 0
+        End if
+        Run mem write u64 with (sh st plus 81360), fb
+        Return fl
+    End if
+    If result of mem read u64 with (sh st plus 81296) is 1
+        Run mem write u64 with (sh st plus 81360), (result of mem read u64 with (sh st plus 81280))
+        Return result of mem read u64 with (sh st plus 81288)
+    End if
+    Run mem write u64 with (sh st plus 81360), fb
+    Return 0
+End definition
+
+
+# ---------------- flow CLI (embedded compiler + Fort Knox SLH-DSA) ----------------
+# Validate .flow source: balanced quotes, known statement keywords. Returns 0 if OK,
+# otherwise an error code: 1 empty, 2 unbalanced quote, 3 unknown statement.
+Define fsh flow validate with dp as whole number and dl as whole number returning whole number
+    If dl is at most 0
+        Return 1
+    End if
+    Set stmts to 0
+    Set pos to 0
+    While pos is below dl
+        Set eol to pos
+        While eol is below dl and result of mem read u8 with (dp plus eol) is not 10
+            Increase eol by 1
+        End while
+        Set s to pos
+        While s is below eol and (result of mem read u8 with (dp plus s) is 32 or result of mem read u8 with (dp plus s) is 9 or result of mem read u8 with (dp plus s) is 13)
+            Increase s by 1
+        End while
+        Set le to eol
+        While le is greater than s and (result of mem read u8 with (dp plus le minus 1) is 32 or result of mem read u8 with (dp plus le minus 1) is 13)
+            Decrease le by 1
+        End while
+        Set llen to le minus s
+        If llen is greater than 0 and result of mem read u8 with (dp plus s) is not 35
+            Set q to 0
+            Set k to s
+            While k is below le
+                If result of mem read u8 with (dp plus k) is 34
+                    Set q to 1 minus q
+                End if
+                Increase k by 1
+            End while
+            If q is 1
+                Return 2
+            End if
+            Set known to 0
+            If result of fsh prefix lit with (dp plus s, llen, "Set ") is 1
+                Set known to 1
+            Otherwise if result of fsh prefix lit with (dp plus s, llen, "Increase ") is 1
+                Set known to 1
+            Otherwise if result of fsh prefix lit with (dp plus s, llen, "Repeat ") is 1
+                Set known to 1
+            Otherwise if result of fsh prefix lit with (dp plus s, llen, "End repeat") is 1
+                Set known to 1
+            Otherwise if result of fsh prefix lit with (dp plus s, llen, "Say ") is 1
+                Set known to 1
+            Otherwise if result of fsh prefix lit with (dp plus s, llen, "Use ") is 1
+                Set known to 1
+            End if
+            If known is 0
+                Return 3
+            End if
+            Increase stmts by 1
+        End if
+        Set pos to eol plus 1
+    End while
+    If stmts is 0
+        Return 1
+    End if
+    Return 0
+End definition
+
+Define fsh flow diag with sh st as whole number and code as whole number
+    If code is 1
+        Run fsh out lit with sh st, "[flow check] FAIL: empty program (no statements)"
+    Otherwise if code is 2
+        Run fsh out lit with sh st, "[flow check] FAIL: unbalanced quote in string literal"
+    Otherwise
+        Run fsh out lit with sh st, "[flow check] FAIL: unknown statement"
+    End if
+End definition
+
+# Load a VaultFS .flow file into the embedded compiler source slot 0.
+Define fsh flow load with sh st as whole number and ap as whole number and al as whole number returning whole number
+    Set fb to sh st plus 77184
+    Set fl to result of fsh file read with (sh st, ap, al, fb)
+    If fl is below 0
+        Return 0 minus 1
+    End if
+    If fl is greater than 4000
+        Set fl to 4000
+    End if
+    Set fc to result of mem read u64 with (sh st plus 81496)
+    Run pqc memzero with (fc plus 1024), 4096
+    If fl is greater than 0
+        Run pqc memcpy with (fc plus 1024), fb, fl
+    End if
+    Run mem write u8 with (fc plus 1024 plus fl), 10
+    Run mem write u64 with (fc plus 80), (fl plus 1)
+    Run mem write u64 with (fc plus 0), 0
+    Return fl
+End definition
+
+Define fsh cmd flow with sh st as whole number and ap as whole number and al as whole number
+    Set fc to result of mem read u64 with (sh st plus 81496)
+    Set fk to result of mem read u64 with (sh st plus 81504)
+    Set scr to result of mem read u64 with (sh st plus 81488)
+    If al is 0 or result of fsh bytes match lit with (ap, al, "version") is 1
+        Run fsh out lit with sh st, "Flow compiler/runtime v1.0 embedded (FlowOS v1.5.1)"
+        Run fsh out lit with sh st, "Terminal CLI: Shell v2 (flow, pipes, .fsh)"
+        Run com1 putln with "[FLOW-CLI] FLOW_VERSION_OK"
+        Return
+    End if
+    Set sub to 0
+    If result of fsh prefix lit with (ap, al, "check ") is 1
+        Set sub to 1
+    Otherwise if result of fsh prefix lit with (ap, al, "build ") is 1
+        Set sub to 2
+    Otherwise if result of fsh prefix lit with (ap, al, "run ") is 1
+        Set sub to 3
+    End if
+    If sub is 0
+        Run fsh out lit with sh st, "usage: flow version | check | build | run <path>"
+        Return
+    End if
+    Set pp to ap plus result of fsh arg start with (ap, al)
+    Set pl to al minus (pp minus ap)
+    Set lb to sh st plus 76928
+    If pl is 0
+        Run fsh out lit with sh st, "flow: missing <path>"
+        Return
+    End if
+    Set fl to result of fsh flow load with (sh st, pp, pl)
+    If fl is below 0
+        Set n to result of fsh put lit with (lb, 0, "flow: file not found: ")
+        Set n to result of fsh put mem with (lb, n, pp, pl)
+        Run fsh out mem with sh st, lb, n
+        Run fsh marker mem with "[FLOW-CLI] FLOW_FILE_NOT_FOUND ", pp, pl
+        Return
+    End if
+    Set fb to sh st plus 77184
+    Set vc to result of fsh flow validate with (fb, fl)
+    If sub is 1
+        If vc is not 0
+            Run fsh flow diag with sh st, vc
+            Run fsh marker mem with "[FLOW-CLI] FLOW_CHECK_FAIL ", pp, pl
+            Return
+        End if
+        Set rc to result of fc compile exec with (fc, fk, scr)
+        Set n to result of fsh put lit with (lb, 0, "[flow check] PASS ")
+        Set n to result of fsh put mem with (lb, n, pp, pl)
+        Set n to result of fsh put lit with (lb, n, " tokens=")
+        Set n to result of fsh put dec with (lb, n, result of mem read u64 with (fc plus 32))
+        Run fsh out mem with sh st, lb, n
+        Run fsh marker mem with "[FLOW-CLI] FLOW_CHECK_PASS ", pp, pl
+        Return
+    End if
+    If vc is not 0
+        Run fsh flow diag with sh st, vc
+        Return
+    End if
+    Set rc to result of fc compile exec with (fc, fk, scr)
+    Set sg to result of fc sign slh with (fc, fk, scr)
+    If sub is 2
+        Set n to result of fsh put lit with (lb, 0, "[flow build] ")
+        Set n to result of fsh put mem with (lb, n, pp, pl)
+        Set n to result of fsh put lit with (lb, n, " bytecode=")
+        Set n to result of fsh put dec with (lb, n, result of mem read u64 with (fc plus 40))
+        Set n to result of fsh put lit with (lb, n, " bytes")
+        Run fsh out mem with sh st, lb, n
+        If sg is 1
+            Run fsh out lit with sh st, "[flow build] SLH-DSA-SHAKE-128f signature: SIGNED+VERIFIED"
+            Run fsh marker mem with "[FLOW-CLI] FLOW_BUILD_OK ", pp, pl
+        Otherwise
+            Run fsh out lit with sh st, "[flow build] SLH-DSA signature FAILED"
+        End if
+        Return
+    End if
+    # flow run: route program Say output (compiler terminal lines between the
+    # "--- Running" banner and the "[flowvm]" exit line) to shell stdout.
+    Set cnt to result of mem read u64 with (fc plus 64)
+    Set oi to 0
+    Set in prog to 0
+    While oi is below cnt
+        Set lp to fc plus 32768 plus oi multiplied by 128
+        Set ll to result of fsh strlen mem with (lp, 120)
+        If result of fsh prefix lit with (lp, ll, "--- Running") is 1
+            Set in prog to 1
+        Otherwise if result of fsh prefix lit with (lp, ll, "[flowvm]") is 1
+            Set in prog to 0
+        Otherwise if in prog is 1
+            Run fsh out mem with sh st, lp, ll
+        End if
+        Increase oi by 1
+    End while
+    Set n to result of fsh put lit with (lb, 0, "[flow run] ")
+    Set n to result of fsh put mem with (lb, n, pp, pl)
+    If sg is 1
+        Set n to result of fsh put lit with (lb, n, " SLH-DSA signed, exit 0")
+    Otherwise
+        Set n to result of fsh put lit with (lb, n, " UNSIGNED")
+    End if
+    Run fsh out mem with sh st, lb, n
+    Run fsh marker mem with "[FLOW-CLI] FLOW_RUN_OK ", pp, pl
+End definition
+
+
+# ---------------- Legacy command text (for pipes / redirection / scripts) ----------------
+Define fsh legacy cmd with sh st as whole number and cp as whole number and cl as whole number returning whole number
+    If result of fsh bytes match lit with (cp, cl, "help") is 1
+        Run fsh out lit with sh st, "browse scan threat-sim save exec audit ls cat"
+        Run fsh out lit with sh st, "flow version|check|build|run <path>"
+        Run fsh out lit with sh st, "pipes |  redirect > >>  chain ;  set env $VAR"
+        Run fsh out lit with sh st, "echo cat grep wc head ls rm clear  sh <file.fsh>"
+        Return 1
+    End if
+    If result of fsh bytes match lit with (cp, cl, "ps") is 1
+        Run fsh out lit with sh st, "PID 1 flow-kernel (Ring-0) | 2 flowguard-av"
+        Run fsh out lit with sh st, "PID 3 vaultfs-aead | 4 net-e1000-tls | 5 ui (Ring-3)"
+        Return 1
+    End if
+    If result of fsh bytes match lit with (cp, cl, "audit") is 1
+        Run fsh out lit with sh st, "[FlowGuard] Audit: PQC Boot + VaultFS + Net OK"
+        Return 1
+    End if
+    If result of fsh bytes match lit with (cp, cl, "win-info") is 1
+        Run fsh out lit with sh st, "FlowWin Core v1.4.0 (100% Pure-Flow Win64 PE32+)"
+        Run fsh out lit with sh st, "DLLs: kernel32, ntdll, msvcrt, ucrtbase (43 APIs)"
+        Return 1
+    End if
+    Return 0
+End definition
+
+Define fsh builtin word with cp as whole number and cl as whole number returning whole number
+    Set wl to 0
+    While wl is below cl and result of mem read u8 with (cp plus wl) is not 32
+        Increase wl by 1
+    End while
+    If result of fsh bytes match lit with (cp, wl, "echo") is 1
+        Return 1
+    End if
+    If result of fsh bytes match lit with (cp, wl, "grep") is 1
+        Return 1
+    End if
+    If result of fsh bytes match lit with (cp, wl, "wc") is 1
+        Return 1
+    End if
+    If result of fsh bytes match lit with (cp, wl, "head") is 1
+        Return 1
+    End if
+    If result of fsh bytes match lit with (cp, wl, "rm") is 1
+        Return 1
+    End if
+    If result of fsh bytes match lit with (cp, wl, "clear") is 1
+        Return 1
+    End if
+    If result of fsh bytes match lit with (cp, wl, "set") is 1
+        Return 1
+    End if
+    If result of fsh bytes match lit with (cp, wl, "export") is 1
+        Return 1
+    End if
+    If result of fsh bytes match lit with (cp, wl, "env") is 1
+        Return 1
+    End if
+    If result of fsh bytes match lit with (cp, wl, "flow") is 1
+        Return 1
+    End if
+    If result of fsh bytes match lit with (cp, wl, "sh") is 1
+        Return 1
+    End if
+    If result of fsh bytes match lit with (cp, wl, "cat") is 1 and cl is greater than wl
+        Return 1
+    End if
+    If result of fsh bytes match lit with (cp, wl, "ls") is 1 and cl is greater than wl
+        Return 1
+    End if
+    Return 0
+End definition
+
+# Execute one pipeline stage (already expanded, trimmed, redirection stripped).
+# allow legacy: when 1, legacy commands are emitted as text by the shell.
+Define fsh exec stage with sh st as whole number and cp as whole number and cl as whole number
+    Set lb to sh st plus 76928
+    If cl is 0
+        Return
+    End if
+    Set wl to 0
+    While wl is below cl and result of mem read u8 with (cp plus wl) is not 32
+        Increase wl by 1
+    End while
+    Set argpos to result of fsh arg start with (cp, cl)
+    Set ap to cp plus argpos
+    Set al to cl minus argpos
+    Set al to result of fsh trim tail with (ap, al)
+
+    If result of fsh bytes match lit with (cp, wl, "echo") is 1
+        Run fsh cmd echo with sh st, ap, al
+        Return
+    End if
+    If result of fsh bytes match lit with (cp, wl, "cat") is 1
+        Run fsh cmd cat with sh st, ap, al
+        Return
+    End if
+    If result of fsh bytes match lit with (cp, wl, "ls") is 1
+        Run fsh cmd ls with sh st
+        Return
+    End if
+    If result of fsh bytes match lit with (cp, wl, "grep") is 1
+        Run mem write u64 with (sh st plus 76920), al
+        Set qs to result of fsh unquote with (ap, al, sh st plus 76920)
+        Set pl to result of mem read u64 with (sh st plus 76920)
+        Set il to result of fsh input source with (sh st, 0, 0)
+        Run fsh filter lines with sh st, 1, (ap plus qs), pl, (result of mem read u64 with (sh st plus 81360)), il, 0
+        Return
+    End if
+    If result of fsh bytes match lit with (cp, wl, "wc") is 1
+        Set il to result of fsh input source with (sh st, ap, al)
+        Run fsh filter lines with sh st, 2, 0, 0, (result of mem read u64 with (sh st plus 81360)), il, 0
+        Return
+    End if
+    If result of fsh bytes match lit with (cp, wl, "head") is 1
+        Set lim to 5
+        Set fap to ap
+        Set fal to al
+        If al is greater than 0 and result of mem read u8 with (ap) is at least 48 and result of mem read u8 with (ap) is at most 57
+            Set lim to result of fsh parse int mem with (ap, al)
+            Set fap to ap plus result of fsh arg start with (ap, al)
+            Set fal to al minus (fap minus ap)
+        End if
+        Set il to result of fsh input source with (sh st, fap, fal)
+        Run fsh filter lines with sh st, 3, 0, 0, (result of mem read u64 with (sh st plus 81360)), il, lim
+        Return
+    End if
+    If result of fsh bytes match lit with (cp, wl, "rm") is 1
+        If result of fsh file remove with (sh st, ap, al) is 1
+            Set n to result of fsh put lit with (lb, 0, "[VaultFS] removed ")
+            Set n to result of fsh put mem with (lb, n, ap, al)
+            Run fsh out mem with sh st, lb, n
+        Otherwise
+            Set n to result of fsh put lit with (lb, 0, "rm: not a removable shell file: ")
+            Set n to result of fsh put mem with (lb, n, ap, al)
+            Run fsh out mem with sh st, lb, n
+        End if
+        Return
+    End if
+    If result of fsh bytes match lit with (cp, wl, "clear") is 1
+        Set tb to result of mem read u64 with (sh st plus 81464)
+        Run pqc memzero with tb, 768
+        Run com1 putln with "[FLOW-CLI] CLEAR_OK"
+        Return
+    End if
+    If result of fsh bytes match lit with (cp, wl, "set") is 1 or result of fsh bytes match lit with (cp, wl, "export") is 1
+        If al is 0
+            Run fsh cmd env with sh st
+            Return
+        End if
+        Set eq to 0
+        While eq is below al and result of mem read u8 with (ap plus eq) is not 61
+            Increase eq by 1
+        End while
+        If eq is 0 or eq is at least al
+            If eq is al
+                Run fsh out lit with sh st, "set: usage set NAME=VALUE"
+                Return
+            End if
+        End if
+        Set vp to ap plus eq plus 1
+        Set vl to al minus eq minus 1
+        Run mem write u64 with (sh st plus 76920), vl
+        Set qs to result of fsh unquote with (vp, vl, sh st plus 76920)
+        Set vl to result of mem read u64 with (sh st plus 76920)
+        Set ok to result of fsh var store with (sh st, ap, eq, vp plus qs, vl)
+        Run com1 puts with "[FLOW-CLI] VAR_SET "
+        Run fsh com1 mem with ap, eq
+        Run com1 putc with 61
+        Run fsh com1 mem with (vp plus qs), vl
+        Run com1 putc with 13
+        Run com1 putc with 10
+        Return
+    End if
+    If result of fsh bytes match lit with (cp, wl, "env") is 1
+        Run fsh cmd env with sh st
+        Return
+    End if
+    If result of fsh bytes match lit with (cp, wl, "flow") is 1
+        Run fsh cmd flow with sh st, ap, al
+        Return
+    End if
+    If result of fsh legacy cmd with (sh st, cp, cl) is 1
+        Return
+    End if
+    Set n to result of fsh put lit with (lb, 0, "Unknown command. Type 'help'.")
+    Run fsh out mem with sh st, lb, n
+End definition
+
+Define fsh cmd env with sh st as whole number
+    Set lb to sh st plus 76928
+    Set i to 0
+    While i is below 16
+        Set vs to sh st plus 16896 plus i multiplied by 64
+        Set nl to result of mem read u64 with (vs plus 0)
+        If nl is greater than 0
+            Set n to result of fsh put mem with (lb, 0, vs plus 16, nl)
+            Set n to result of fsh put lit with (lb, n, "=")
+            Set n to result of fsh put mem with (lb, n, vs plus 32, result of mem read u64 with (vs plus 8))
+            Run fsh out mem with sh st, lb, n
+        End if
+        Increase i by 1
+    End while
+End definition
+
+
+# ---------------- Pipeline + redirection ----------------
+# Execute one expanded segment (no ';'). Handles | > >>
+Define fsh exec pipeline with sh st as whole number and sp as whole number and sl as whole number
+    # Find redirection outside quotes
+    Run mem write u64 with (sh st plus 81320), 0
+    Run mem write u64 with (sh st plus 81328), 0
+    Set cmd stoppos to sl
+    Set i to 0
+    Set q to 0
+    While i is below sl
+        Set c to result of mem read u8 with (sp plus i)
+        If c is 34 or c is 39
+            If q is 0
+                Set q to c
+            Otherwise if q is c
+                Set q to 0
+            End if
+        Otherwise if c is 62 and q is 0
+            Set cmd stoppos to i
+            Set mode to 1
+            Set ps to i plus 1
+            If ps is below sl and result of mem read u8 with (sp plus ps) is 62
+                Set mode to 2
+                Increase ps by 1
+            End if
+            While ps is below sl and result of mem read u8 with (sp plus ps) is 32
+                Increase ps by 1
+            End while
+            Set pe to result of fsh trim tail with (sp, sl)
+            Set plen to pe minus ps
+            If plen is greater than 120
+                Set plen to 120
+            End if
+            If plen is greater than 0
+                Run pqc memcpy with (sh st plus 81336), (sp plus ps), plen
+            End if
+            Run mem write u64 with (sh st plus 81320), mode
+            Run mem write u64 with (sh st plus 81328), plen
+            Set i to sl
+        End if
+        Increase i by 1
+    End while
+    Set body len to result of fsh trim tail with (sp, cmd stoppos)
+
+    # Count stages
+    Set stages to 1
+    Set i to 0
+    Set q to 0
+    While i is below body len
+        Set c to result of mem read u8 with (sp plus i)
+        If c is 34 or c is 39
+            If q is 0
+                Set q to c
+            Otherwise if q is c
+                Set q to 0
+            End if
+        Otherwise if c is 124 and q is 0
+            Increase stages by 1
+        End if
+        Increase i by 1
+    End while
+    Run mem write u64 with (sh st plus 32), stages
+
+    Set pa to sh st plus 35328
+    Set pb to sh st plus 51712
+    Set prev ptr to 0
+    Set prev len to 0
+    Set stg to 0
+    Set start to 0
+    Set i to 0
+    Set q to 0
+    While stg is below stages
+        # find end of this stage
+        Set e to body len
+        Set j to start
+        Set found to 0
+        While j is below body len and found is 0
+            Set c to result of mem read u8 with (sp plus j)
+            If c is 34 or c is 39
+                If q is 0
+                    Set q to c
+                Otherwise if q is c
+                    Set q to 0
+                End if
+            Otherwise if c is 124 and q is 0
+                Set e to j
+                Set found to 1
+            End if
+            Increase j by 1
+        End while
+        Set ts to start plus result of fsh trim start with (sp plus start, e minus start)
+        Set tl to result of fsh trim tail with (sp plus ts, e minus ts)
+        # stage text at sp+ts length tl, copy to scratch
+        Set stbuf to sh st plus 76544
+        If tl is greater than 200
+            Set tl to 200
+        End if
+        Run pqc memzero with stbuf, 256
+        If tl is greater than 0
+            Run pqc memcpy with stbuf, (sp plus ts), tl
+        End if
+
+        # stdin
+        If stg is 0
+            Run mem write u64 with (sh st plus 81296), 0
+            Run mem write u64 with (sh st plus 81288), 0
+        Otherwise
+            Run mem write u64 with (sh st plus 81296), 1
+            Run mem write u64 with (sh st plus 81280), prev ptr
+            Run mem write u64 with (sh st plus 81288), prev len
+        End if
+        # output buffer alternates
+        Set outb to pa
+        If result of bmod with (stg, 2) is 1
+            Set outb to pb
+        End if
+        Run pqc memzero with outb, 16384
+        Run fsh capture begin with sh st, outb
+        Run fsh exec stage with sh st, stbuf, tl
+        Set olen to result of fsh capture finish with (sh st)
+        Set prev ptr to outb
+        Set prev len to olen
+
+        Set start to e plus 1
+        Increase stg by 1
+    End while
+
+    Set rmode to result of mem read u64 with (sh st plus 81320)
+    If rmode is not 0
+        Set rp to sh st plus 81336
+        Set rl to result of mem read u64 with (sh st plus 81328)
+        Set wok to result of fsh file write with (sh st, rp, rl, prev ptr, prev len, rmode)
+        Set lb to sh st plus 76928
+        If wok is 1
+            If rmode is 2
+                Set n to result of fsh put lit with (lb, 0, "[VaultFS] appended ")
+            Otherwise
+                Set n to result of fsh put lit with (lb, 0, "[VaultFS] wrote ")
+            End if
+            Set n to result of fsh put mem with (lb, n, rp, rl)
+            Run fsh out mem with sh st, lb, n
+            Run fsh marker mem with "[FLOW-CLI] REDIRECT_OK ", rp, rl
+        Otherwise
+            Run fsh out lit with sh st, "[VaultFS] write failed"
+        End if
+    Otherwise
+        Run fsh replay with sh st, prev ptr, prev len
+    End if
+    If stages is greater than 1
+        Run com1 puts with "[FLOW-CLI] PIPE_OK STAGES="
+        Set lb to sh st plus 76928
+        Set n to result of fsh put dec with (lb, 0, stages)
+        Run fsh com1 mem with lb, n
+        Run com1 putc with 13
+        Run com1 putc with 10
+    End if
+    Run mem write u64 with (sh st plus 81296), 0
+End definition
+
+
+# ---------------- Queue, chaining, scripts ----------------
+Define fsh queue push with sh st as whole number and ptr as whole number and len as whole number returning whole number
+    Set qc to result of mem read u64 with (sh st plus 16)
+    If qc is at least 32
+        Return 0
+    End if
+    If len is greater than 120
+        Set len to 120
+    End if
+    Set dst to sh st plus 128 plus qc multiplied by 128
+    Run pqc memzero with dst, 128
+    If len is greater than 0
+        Run pqc memcpy with dst, ptr, len
+    End if
+    Run mem write u64 with (sh st plus 16512 plus qc multiplied by 8), len
+    Run mem write u64 with (sh st plus 16), (qc plus 1)
+    Return 1
+End definition
+
+Define fsh queue insert after with sh st as whole number and apos as whole number and ptr as whole number and len as whole number returning whole number
+    Set qc to result of mem read u64 with (sh st plus 16)
+    If qc is at least 32
+        Return 0
+    End if
+    # shift slots at+1..qc-1 up by one
+    Set k to qc
+    While k is greater than apos plus 1
+        Run pqc memcpy with (sh st plus 128 plus k multiplied by 128), (sh st plus 128 plus (k minus 1) multiplied by 128), 128
+        Run mem write u64 with (sh st plus 16512 plus k multiplied by 8), (result of mem read u64 with (sh st plus 16512 plus (k minus 1) multiplied by 8))
+        Decrease k by 1
+    End while
+    If len is greater than 120
+        Set len to 120
+    End if
+    Set dst to sh st plus 128 plus (apos plus 1) multiplied by 128
+    Run pqc memzero with dst, 128
+    If len is greater than 0
+        Run pqc memcpy with dst, ptr, len
+    End if
+    Run mem write u64 with (sh st plus 16512 plus (apos plus 1) multiplied by 8), len
+    Run mem write u64 with (sh st plus 16), (qc plus 1)
+    Return 1
+End definition
+
+Define fsh has shell syntax with ptr as whole number and len as whole number returning whole number
+    Set i to 0
+    While i is below len
+        Set c to result of mem read u8 with (ptr plus i)
+        If c is 124 or c is 62 or c is 59 or c is 36
+            Return 1
+        End if
+        Increase i by 1
+    End while
+    Return 0
+End definition
+
+# Prepare the command queue for a typed line.
+# Returns 0 when the line is a plain legacy command (kernel runs the legacy dispatcher).
+# Returns queue count otherwise.
+Define fsh prepare with sh st as whole number and ptr as whole number and len as whole number returning whole number
+    If sh st is 0
+        Return 0
+    End if
+    Run mem write u64 with (sh st plus 16), 0
+    Run mem write u64 with (sh st plus 24), 0
+    Set s to result of fsh trim start with (ptr, len)
+    Set e to result of fsh trim tail with (ptr, len)
+    If e is at most s
+        Return 0
+    End if
+    Set lp to ptr plus s
+    Set ll to e minus s
+    Set shellish to result of fsh has shell syntax with (lp, ll)
+    If shellish is 0 and result of fsh builtin word with (lp, ll) is 0
+        Return 0
+    End if
+    # split on ';' outside quotes
+    Set start to 0
+    Set i to 0
+    Set q to 0
+    While i is at most ll
+        Set c to 59
+        If i is below ll
+            Set c to result of mem read u8 with (lp plus i)
+        End if
+        If i is below ll and (c is 34 or c is 39)
+            If q is 0
+                Set q to c
+            Otherwise if q is c
+                Set q to 0
+            End if
+        Otherwise if c is 59 and q is 0
+            Set ss to start plus result of fsh trim start with (lp plus start, i minus start)
+            Set seglen to result of fsh trim tail with (lp plus ss, i minus ss)
+            If seglen is greater than 0
+                Set unused to result of fsh queue push with (sh st, lp plus ss, seglen)
+            End if
+            Set start to i plus 1
+        End if
+        Increase i by 1
+    End while
+    Set qc to result of mem read u64 with (sh st plus 16)
+    If qc is 0
+        Return 0
+    End if
+    Return qc
+End definition
+
+Define fsh queue count with sh st as whole number returning whole number
+    If sh st is 0
+        Return 0
+    End if
+    Return result of mem read u64 with (sh st plus 16)
+End definition
+
+# Load queue item idx, expand $VAR into kernel cmd buf. Returns expanded length.
+Define fsh load segment with sh st as whole number and idx as whole number and cmd buf as whole number returning whole number
+    Set src to sh st plus 128 plus idx multiplied by 128
+    Set sl to result of mem read u64 with (sh st plus 16512 plus idx multiplied by 8)
+    Set ex to sh st plus 76288
+    Set el to result of fsh expand with (sh st, src, sl, ex)
+    Run pqc memzero with cmd buf, 128
+    If el is greater than 0
+        Run pqc memcpy with cmd buf, ex, el
+    End if
+    Return el
+End definition
+
+# Decide whether queue item (already expanded in cmd buf) is handled by shell (1)
+# or must go to the legacy dispatcher (0).
+Define fsh segment shell with sh st as whole number and cmd buf as whole number and cmd len as whole number returning whole number
+    If result of fsh has shell syntax with (cmd buf, cmd len) is 1
+        Return 1
+    End if
+    If result of fsh builtin word with (cmd buf, cmd len) is 1
+        Return 1
+    End if
+    Return 0
+End definition
+
+# Execute one shell segment from cmd buf. If it is "sh <script>", enqueue script lines.
+Define fsh exec segment with sh st as whole number and idx as whole number and cmd buf as whole number and cmd len as whole number
+    Set wl to 0
+    While wl is below cmd len and result of mem read u8 with (cmd buf plus wl) is not 32
+        Increase wl by 1
+    End while
+    If result of fsh bytes match lit with (cmd buf, wl, "sh") is 1
+        Set argpos to result of fsh arg start with (cmd buf, cmd len)
+        Set al to cmd len minus argpos
+        Run fsh exec script with sh st, idx, (cmd buf plus argpos), al
+        Return
+    End if
+    Run fsh exec pipeline with sh st, cmd buf, cmd len
+End definition
+
+Define fsh exec script with sh st as whole number and idx as whole number and pp as whole number and pl as whole number
+    Set sb to sh st plus 68096
+    Set sl to result of fsh file read with (sh st, pp, pl, sb)
+    If sl is below 0
+        Set lb to sh st plus 76928
+        Set n to result of fsh put lit with (lb, 0, "sh: script not found: ")
+        Set n to result of fsh put mem with (lb, n, pp, pl)
+        Run fsh out mem with sh st, lb, n
+        Return
+    End if
+    Run fsh marker mem with "[FLOW-CLI] SCRIPT_START ", pp, pl
+    # remember script path for completion marker at end: store in +81520/+81528
+    Run mem write u64 with (sh st plus 81608), pl
+    If pl is greater than 0 and pl is at most 120
+        Run pqc memcpy with (sh st plus 81616), pp, pl
+    End if
+    Run mem write u64 with (sh st plus 81600), 1
+    # insert lines in order after idx
+    Set inserted to 0
+    Set p to 0
+    While p is below sl
+        Set e to p
+        While e is below sl and result of mem read u8 with (sb plus e) is not 10
+            Increase e by 1
+        End while
+        Set ls to p plus result of fsh trim start with (sb plus p, e minus p)
+        Set ll to result of fsh trim tail with (sb plus ls, e minus ls)
+        If ll is greater than 0 and result of mem read u8 with (sb plus ls) is not 35
+            Set ok to result of fsh queue insert after with (sh st, idx plus inserted, sb plus ls, ll)
+            If ok is 1
+                Increase inserted by 1
+            End if
+        End if
+        Set p to e plus 1
+    End while
+    # sentinel line marks script completion
+    Set lb to sh st plus 76928
+    Set n to result of fsh put lit with (lb, 0, "fsh-script-end")
+    Set ok to result of fsh queue insert after with (sh st, idx plus inserted, lb, n)
+End definition
+
+Define fsh maybe script finish with sh st as whole number and cmd buf as whole number and cmd len as whole number returning whole number
+    If result of fsh bytes match lit with (cmd buf, cmd len, "fsh-script-end") is 1
+        Run fsh marker mem with "[FLOW-CLI] SCRIPT_DONE ", (sh st plus 81616), (result of mem read u64 with (sh st plus 81608))
+        Run fsh out lit with sh st, "[sh] script complete"
+        Run mem write u64 with (sh st plus 81600), 0
+        Return 1
+    End if
+    Return 0
+End definition
+

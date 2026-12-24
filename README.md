@@ -68,3 +68,20 @@ bash scripts/test-qemu-boot.sh
 - **Full-Window Live-Internet FlowBrowser v1.0:** Standalone Safari/Chrome-style browser window with tabs, Back/Forward/Reload, centered HTTPS address bar, bookmarks, word-wrapped viewport, and **RFC 8446 TLS 1.3** (`X25519` + `TLS_CHACHA20_POLY1305_SHA256`) verified live against `https://example.com/` over Intel `e1000` + UDP DNS.
 - **FlowCSS v1 & FlowJS v1 Engines:** Native pure-Flow CSS parser/cascade (`<style>` tag/`#id`/`.class` + inline `style="..."`, `color`, `background`, `light-dark()`, `font-size`, `padding`, `border-radius`, `text-align`) and pure-Flow JavaScript interpreter (`let`/`const`/`var`, expressions, `if`, `document.getElementById().innerText`/`.style.*`, `console.log`) with FlowGuard script threat inspection.
 - **13/13 NIST/RFC Crypto Vectors Verified:** Added RFC 7748 Section 6.1 `X25519` ECDH (`crypto/x25519.flow`) alongside NIST FIPS 202/203/205, FIPS 180-4 SHA-256, RFC 5869 HKDF-SHA256, and RFC 8439 ChaCha20-Poly1305.
+
+## FlowOS v1.5.1 — Terminal CLI v2 (Shell v2, 100% Pure Flow)
+
+The built-in Terminal gained a shell engine (`kernel/flow_shell.flow`) with:
+
+- **`flow` CLI:** `flow version`, `flow check <file.flow>`, `flow build <file.flow>` (embedded compiler + Fort Knox SLH-DSA-SHAKE-128f signature), `flow run <file.flow>` (runs the compiled program and prints its `Say` output).
+- **Pipes:** `cmd1 | cmd2` (e.g. `ls | grep cli_demo`, `cat /home/cli_demo.flow | wc`, `flow run /home/cli_demo.flow | grep Hello`).
+- **Redirection:** `> file` (overwrite) and `>> file` (append), e.g. `echo "Say \"Hello from Flow CLI\"" > /home/cli_demo.flow`.
+- **Chaining & variables:** `cmd1 ; cmd2`, `set NAME=VALUE` / `export NAME=VALUE`, `env`, `$NAME` expansion (single quotes keep `$NAME` literal).
+- **Utilities:** `echo`, `cat`, `grep`, `wc`, `head [N]`, `ls`, `rm`, `clear`.
+- **Scripts:** `sh <script.fsh>` runs a script line by line.
+- **Shifted keys:** the PS/2 driver now tracks Shift, so `|`, `>`, `$`, `"` can be typed.
+- All shell state lives in one 96 KiB UEFI PMM block (see `docs/MEMORY-MAP.md`); zero static `.bss` growth.
+
+**Storage note:** files created with `>` / `>>` live in an 8-slot RAM overlay inside the shell's PMM block (up to 2048 B each). They are visible to `ls`, `cat`, `flow check/run`, and `sh`, and removable with `rm`, but they are **not** written into the persistent encrypted VaultFS slots and do not survive a reboot.
+
+Verification: QEMU Suite 8 (`scripts/test-qemu-boot.sh`) drives the Terminal live over the QEMU monitor and checks the `[FLOW-CLI]` serial markers. Screenshot: `docs/verification/flow-terminal-cli.png`.
