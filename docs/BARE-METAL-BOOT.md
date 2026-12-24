@@ -1,0 +1,93 @@
+# Booting FlowOS v1.0 on Real Hardware (Bare Metal UEFI)
+
+FlowOS `build/flowos.img` is a **genuine GPT-partitioned UEFI bootable disk image** — NOT a VM-only image. You can flash it straight to a USB drive and boot FlowOS on a real 64-bit x86-64 PC or laptop instead of Windows.
+
+## Disk Image Layout
+- **Partition Table:** Standard GUID Partition Table (GPT) with Protective MBR
+- **Partition 1:** EFI System Partition (`C12A7328-F81F-11D2-BA4B-00A0C93EC93B`), FAT32, 62 MiB
+- **Boot Files:**
+  - `/EFI/BOOT/BOOTX64.EFI` — 100% Pure-Flow UEFI Bootloader (verifies SLH-DSA-SHAKE-128f signature before booting)
+  - `/EFI/FLOWOS/KERNEL.ELF` & `/EFI/FLOWOS/KERNEL.SIG` (plus root copies `/KERNEL.ELF` & `/KERNEL.SIG`)
+
+---
+
+## Step 1: Flash `flowos.img` to a USB Flash Drive
+
+Use any USB stick **128 MB or larger** (all existing data on the USB drive will be erased).
+
+### On Windows (Rufus — Recommended)
+1. Download **Rufus** from `rufus.ie`.
+2. Plug in your USB flash drive.
+3. Click **SELECT** and choose `flowos.img`.
+4. Leave Partition scheme as **GPT** and Target system as **UEFI (non CSM)** (Rufus writes raw `.img` files directly in DD mode).
+5. Click **START** and wait for **READY**.
+
+### On Windows / macOS / Linux (balenaEtcher)
+1. Open **balenaEtcher**.
+2. Click **Flash from file** -> choose `flowos.img`.
+3. Click **Select target** -> choose your USB drive.
+4. Click **Flash!**.
+
+### On Linux / macOS Terminal (`dd`)
+Replace `/dev/sdX` with your actual USB device (check with `lsblk` on Linux or `diskutil list` on macOS — **never** write to your main OS drive!):
+
+```bash
+sudo dd if=build/flowos.img of=/dev/sdX bs=4M status=progress conv=fsync
+sudo sync
+```
+
+---
+
+## Step 2: BIOS / UEFI Settings (Before Booting)
+
+Enter your PC's UEFI setup screen (usually **F2**, **Del**, or **F10** right after pressing Power):
+1. **Boot Mode:** Set to **UEFI** (disable Legacy/CSM-only mode).
+2. **Secure Boot:** Set to **Disabled** (FlowOS runs its own NIST FIPS 205 SLH-DSA-SHAKE-128f post-quantum Secure Boot inside `BOOTX64.EFI`; Windows' factory Microsoft keys won't recognize FlowOS unless you enroll FlowOS's key manually).
+3. **Fast Boot:** Set to **Disabled** so USB boot devices are initialized cleanly.
+4. Save & Exit.
+
+---
+
+## Step 3: Boot FlowOS Instead of Windows
+
+Plug in the FlowOS USB drive, power on the computer, and tap your **Boot Menu key** immediately:
+
+| Brand | Boot Menu Key | UEFI Setup Key |
+|---|---|---|
+| **Lenovo** (ThinkPad / ThinkSystem / IdeaPad) | **F12** (or Novo button) | **F1** or **F2** |
+| **Dell** | **F12** | **F2** |
+| **HP** | **F9** | **F10** |
+| **ASUS** | **F8** or **Esc** | **F2** or **Del** |
+| **MSI** | **F11** | **Del** |
+| **Acer / Gigabyte** | **F12** | **F2** or **Del** |
+
+Select your **UEFI USB Drive (`FlowOS ESP`)** from the boot menu.
+You will see the **Flow BIOS Portable** screen verify the SLH-DSA-SHAKE-128f kernel signature, then launch directly into FlowOS!
+
+---
+
+## Step 4: Connect Your iPhone USB Hotspot
+
+FlowOS v1.0 includes a built-in pure-Flow **Apple iPhone USB Tethering (`ipheth`, VID `0x05AC`) + USB CDC-ECM + RFC 2131 DHCPv4** driver:
+
+1. Connect your iPhone to a USB port on the computer with a Lightning or USB-C cable.
+2. Unlock your iPhone and tap **"Trust This Computer"** if prompted.
+3. On your iPhone, go to **Settings -> Personal Hotspot** and turn **Allow Others to Join** ON (keep the Personal Hotspot screen open for a few seconds if it doesn't wake immediately).
+4. FlowOS's `usb_ipheth` driver automatically matches Apple `0x05AC` (Class `0xFF`, Subclass `0xFD`, Protocol `0x01`), queries your hardware MAC (`0x00`) and carrier state (`0x45`), strips the 2-byte `ipheth` RX alignment header, and runs **DHCPv4** (`DISCOVER -> OFFER -> REQUEST -> ACK`) to obtain a `172.20.10.x` IPv4 lease and gateway `172.20.10.1`.
+5. Open **Settings -> Network & Hotspot** (or type `open network` in Terminal) to view live interface, carrier, and DHCPv4 lease status.
+
+---
+
+## Bare-Metal Hardware Compatibility Matrix (Honest Status)
+
+| Subsystem | Status on Bare Metal (v1.0) | Notes |
+|---|---|---|
+| **UEFI Boot & Display (GOP)** | **Supported** | Queries active UEFI GOP mode/pitch; selects `1024x768` when available and safely clamps logical canvas `<= 1024x768` using real hardware scanline pitch on 1080p/4K displays. |
+| **Post-Quantum Secure Boot** | **Supported** | NIST FIPS 205 SLH-DSA-SHAKE-128f + SHA3-256 verification before jumping to `KERNEL.ELF`. |
+| **USB xHCI + USB Keyboard/Mouse** | **Supported** | PCI xHCI controller init, Command/Event rings, scratchpad buffers, root-hub port reset & HID boot-protocol polling, plus PS/2 fallback. |
+| **iPhone USB Hotspot (`ipheth`) & USB CDC-ECM** | **Supported** | Apple `0x05AC` `ipheth` + CDC-ECM descriptor matcher, control transfers, 2-byte RX framing, and RFC 2131 DHCPv4 client. |
+| **Wired Ethernet** | **Intel e1000** | Supported natively for Intel 8254x/e1000 NICs. Realtek/Intel I225/Wi-Fi PCIe NICs are not yet included — use iPhone USB Hotspot or a USB CDC-ECM Ethernet adapter. |
+| **Storage (NVMe & ATA/IDE)** | **Supported** | Bare-metal NVMe Admin/IO queues + ATA PIO fallback for encrypted VaultFS v3 (`XChaCha20-Poly1305`). AHCI controller probing is included. |
+| **Built-in Wi-Fi / Bluetooth** | **Not yet supported** | Planned post-v1.0; use **iPhone USB Hotspot** over USB cable today. |
+| **GPU 3D Hardware Acceleration** | **Software 2D/Glass** | Uses CPU-rendered 32-bit BGRA Liquid Glass compositing over UEFI GOP framebuffer (works on Intel, AMD, and NVIDIA GPUs with zero proprietary drivers). |
+| **Audio (HDA / USB Audio)** | **Not yet supported** | Visual FlowMedia photo/video playback works; hardware audio output is planned post-v1.0. |

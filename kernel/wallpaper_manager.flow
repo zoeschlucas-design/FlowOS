@@ -56,70 +56,140 @@ Define wpm gen sample photo with rgb as whole number and idx as whole number
             Set b to 80
 
             If idx is 0
-                # Custom Mountain Lake Reflection (alpenglow sunset sky, twin snow peaks, mirrored alpine lake)
-                If y is below 58
-                    # Warm twilight-to-gold sky gradient
-                    Set r to 26 plus result of gfx idiv with ((y multiplied by 210), 58)
-                    Set g to 48 plus result of gfx idiv with ((y multiplied by 112), 58)
-                    Set b to 132 plus result of gfx idiv with ((y multiplied by 36), 58)
-                    # Radiant setting sun near (112, 34)
-                    Set dx to x minus 112
-                    Set dy to y minus 34
-                    Set d2 to dx multiplied by dx plus dy multiplied by dy
-                    If d2 is below 144
-                        Set r to 255
-                        Set g to 238
-                        Set b to 186
-                    Otherwise if d2 is below 625
-                        Set glow to result of gfx idiv with ((625 minus d2), 14)
-                        Set r to result of wpm clamp8 with (r plus glow)
-                        Set g to result of wpm clamp8 with (g plus glow)
+                # Custom Mountain Lake Reflection (smooth anti-aliased alpenglow sunset, layered misty peaks, calm mirrored lake)
+                # Compute smooth sky & sunset corona for both sky (y < 58) and mirrored lake (y >= 58)
+                Set sy to y
+                If y is at least 58
+                    Set sy to 115 minus y
+                    If sy is below 0
+                        Set sy to 0
                     End if
-                    # Mountain ridge silhouette
-                    Set p1 to x minus 48
-                    If p1 is below 0
-                        Set p1 to 0 minus p1
+                End if
+                # Deep twilight zenith -> warm rose-amber horizon
+                Set r to 22 plus result of gfx idiv with ((sy multiplied by sy multiplied by 218), 3364)
+                Set g to 36 plus result of gfx idiv with ((sy multiplied by 134), 58)
+                Set b to 118 plus result of gfx idiv with ((sy multiplied by 56), 58) minus result of gfx idiv with ((sy multiplied by sy multiplied by 44), 3364)
+
+                # Soft radial sunset sun & atmospheric corona near (106, 36) — smooth falloff, zero hard circle
+                Set dx to x minus 106
+                Set dy to sy minus 36
+                Set d2 to dx multiplied by dx plus dy multiplied by dy
+                If d2 is below 1296
+                    Set corona to result of gfx idiv with (((1296 minus d2) multiplied by 88), 1296)
+                    Set r to result of wpm clamp8 with (r plus corona)
+                    Set g to result of wpm clamp8 with (g plus result of gfx idiv with ((corona multiplied by 78), 100))
+                    Set b to result of wpm clamp8 with (b plus result of gfx idiv with ((corona multiplied by 45), 100))
+                End if
+                If d2 is below 256
+                    Set core to result of gfx idiv with (((256 minus d2) multiplied by 110), 256)
+                    Set r to result of wpm clamp8 with (r plus core)
+                    Set g to result of wpm clamp8 with (g plus core)
+                    Set b to result of wpm clamp8 with (b plus result of gfx idiv with ((core multiplied by 80), 100))
+                End if
+
+                # Distant atmospheric purple-blue mountain range (fixed-point 4x sub-pixel height for silky anti-aliasing)
+                Set dp1 to x minus 30
+                If dp1 is below 0
+                    Set dp1 to 0 minus dp1
+                End if
+                Set dh1 to 108 plus result of gfx idiv with ((dp1 multiplied by 92), 54)
+                Set dp2 to x minus 84
+                If dp2 is below 0
+                    Set dp2 to 0 minus dp2
+                End if
+                Set dh2 to 124 plus result of gfx idiv with ((dp2 multiplied by 84), 52)
+                Set dp3 to x minus 136
+                If dp3 is below 0
+                    Set dp3 to 0 minus dp3
+                End if
+                Set dh3 to 116 plus result of gfx idiv with ((dp3 multiplied by 96), 54)
+                Set dtop4 to dh1
+                If dh2 is below dtop4
+                    Set dtop4 to dh2
+                End if
+                If dh3 is below dtop4
+                    Set dtop4 to dh3
+                End if
+                Set sy4 to sy multiplied by 4
+                If sy4 is greater than dtop4 minus 12
+                    Set da to sy4 minus (dtop4 minus 12)
+                    If da is greater than 16
+                        Set da to 16
                     End if
-                    Set h1 to 20 plus result of gfx idiv with ((p1 multiplied by 38), 56)
-                    Set p2 to x minus 118
-                    If p2 is below 0
-                        Set p2 to 0 minus p2
+                    Set dr to 54 plus result of gfx idiv with ((sy multiplied by 18), 58)
+                    Set dg to 62 plus result of gfx idiv with ((sy multiplied by 22), 58)
+                    Set db to 114 plus result of gfx idiv with ((sy multiplied by 18), 58)
+                    Set r to result of gfx idiv with ((r multiplied by (16 minus da) plus dr multiplied by da), 16)
+                    Set g to result of gfx idiv with ((g multiplied by (16 minus da) plus dg multiplied by da), 16)
+                    Set b to result of gfx idiv with ((b multiplied by (16 minus da) plus db multiplied by da), 16)
+                End if
+
+                # Foreground twin alpine peaks with soft snow-alpenglow blend (sub-pixel anti-aliased)
+                Set p1 to x minus 46
+                If p1 is below 0
+                    Set p1 to 0 minus p1
+                End if
+                Set h14 to 100 plus result of gfx idiv with ((p1 multiplied by 128), 56)
+                Set p2 to x minus 118
+                If p2 is below 0
+                    Set p2 to 0 minus p2
+                End if
+                Set h24 to 120 plus result of gfx idiv with ((p2 multiplied by 116), 52)
+                Set mtop4 to h14
+                If h24 is below mtop4
+                    Set mtop4 to h24
+                End if
+                If sy4 is greater than mtop4 minus 10
+                    Set ma to sy4 minus (mtop4 minus 10)
+                    If ma is greater than 16
+                        Set ma to 16
                     End if
-                    Set h2 to 26 plus result of gfx idiv with ((p2 multiplied by 34), 52)
-                    Set mtop to h1
-                    If h2 is below mtop
-                        Set mtop to h2
+                    # Smooth alpenglow snow near crest -> deep alpine slate below
+                    Set depth to sy4 minus mtop4
+                    If depth is below 0
+                        Set depth to 0
                     End if
-                    If y is at least mtop
-                        If y is below mtop plus 7
-                            # Snow-capped alpenglow ridge
-                            Set r to 232
-                            Set g to 218
-                            Set b to 236
-                        Otherwise
-                            Set r to 32 plus result of gfx idiv with ((y minus mtop), 2)
-                            Set g to 42 plus result of gfx idiv with ((y minus mtop), 2)
-                            Set b to 78 plus (y minus mtop)
-                        End if
+                    Set sn to 24 minus depth
+                    If sn is below 0
+                        Set sn to 0
                     End if
-                Otherwise
-                    # Mirrored alpine lake with horizontal water ripples
+                    Set mr to 26 plus result of gfx idiv with ((sn multiplied by 172), 24)
+                    Set mg to 36 plus result of gfx idiv with ((sn multiplied by 154), 24)
+                    Set mb to 68 plus result of gfx idiv with ((sn multiplied by 138), 24)
+                    Set r to result of gfx idiv with ((r multiplied by (16 minus ma) plus mr multiplied by ma), 16)
+                    Set g to result of gfx idiv with ((g multiplied by (16 minus ma) plus mg multiplied by ma), 16)
+                    Set b to result of gfx idiv with ((b multiplied by (16 minus ma) plus mb multiplied by ma), 16)
+                End if
+
+                # Soft alpine mist glow along shoreline (y=55..61) for crisp sky/lake separation
+                Set hy to y minus 58
+                If hy is below 0
+                    Set hy to 0 minus hy
+                End if
+                If hy is below 4
+                    Set mist to (4 minus hy) multiplied by 11
+                    Set r to result of wpm clamp8 with (r plus mist)
+                    Set g to result of wpm clamp8 with (g plus mist)
+                    Set b to result of wpm clamp8 with (b plus result of gfx idiv with ((mist multiplied by 115), 100))
+                End if
+                # Soft misty horizon glow + calm mirrored lake tint for y >= 58 (zero sawtooth blocks)
+                If y is at least 58
                     Set ly to y minus 58
-                    Set rip to result of band with (x plus ly multiplied by 3, 7)
-                    Set r to 34 plus (42 minus ly) multiplied by 2 plus rip
-                    Set g to 78 plus (42 minus ly) plus rip
-                    Set b to 124 plus (42 minus ly) plus rip multiplied by 2
-                    # Sun reflection shimmer column around x=112
-                    Set rx to x minus 112
+                    # Deepen reflection slightly into cool alpine lake blue-indigo
+                    Set r to result of gfx idiv with ((r multiplied by 74 plus 18 multiplied by 26), 100)
+                    Set g to result of gfx idiv with ((g multiplied by 80 plus 44 multiplied by 20), 100)
+                    Set b to result of gfx idiv with ((b multiplied by 86 plus 82 multiplied by 14), 100)
+                    # Smooth golden sun shimmer column on the water
+                    Set rx to x minus 106
                     If rx is below 0
                         Set rx to 0 minus rx
                     End if
-                    If rx is below 14 plus result of gfx idiv with (ly, 3)
-                        Set sh to (24 minus rx) multiplied by 4
-                        If sh is greater than 0
-                            Set r to result of wpm clamp8 with (r plus sh)
-                            Set g to result of wpm clamp8 with (g plus result of gfx idiv with (sh, 2))
-                        End if
+                    Set sw to 14 plus result of gfx idiv with (ly, 3)
+                    If rx is below sw
+                        Set sh to result of gfx idiv with (((sw minus rx) multiplied by 56), sw)
+                        Set r to result of wpm clamp8 with (r plus sh)
+                        Set g to result of wpm clamp8 with (g plus result of gfx idiv with ((sh multiplied by 68), 100))
+                        Set b to result of wpm clamp8 with (b plus result of gfx idiv with ((sh multiplied by 28), 100))
                     End if
                 End if
             Otherwise if idx is 1
@@ -283,7 +353,8 @@ Define wpm blit wallbuf with rgb as whole number and wall buf as whole number
         # Fixed-point 8.8 source Y in [0 .. 99*256]
         Set fy to result of gfx idiv with ((y multiplied by 99 multiplied by 256), 767)
         Set y0 to result of bshr with (fy, 8)
-        Set wy to result of band with (fy, 255)
+        Set wy0 to result of band with (fy, 255)
+        Set wy to result of bshr with (wy0 multiplied by wy0 multiplied by (768 minus wy0 multiplied by 2), 16)
         Set y1 to y0 plus 1
         If y1 is greater than 99
             Set y1 to 99
@@ -297,7 +368,8 @@ Define wpm blit wallbuf with rgb as whole number and wall buf as whole number
         While x is below 1024
             Set fx to result of gfx idiv with ((x multiplied by 159 multiplied by 256), 1023)
             Set x0 to result of bshr with (fx, 8)
-            Set wx to result of band with (fx, 255)
+            Set wx0 to result of band with (fx, 255)
+            Set wx to result of bshr with (wx0 multiplied by wx0 multiplied by (768 minus wx0 multiplied by 2), 16)
             Set x1 to x0 plus 1
             If x1 is greater than 159
                 Set x1 to 159
@@ -338,19 +410,18 @@ Define wpm store vault with nvme st as whole number and wpm st as whole number a
         Return 0
     End if
     Set rgb to wpm st plus 4096
-    Set fimg to wpm st plus 53248
+    Set fimg to scr plus 163840
     Set tmp to scr plus 65536
-    # Encode 160x100 RGB -> lossless FlowIMG (into fimg, max 11776 B = 23 sectors)
-    Set clen to result of fimg encode with (rgb, 160, 100, tmp, fimg, 11776)
-    If clen is below 16 or clen is greater than 11776
-        # Fallback: store 80x50 downsampled RGB directly (12000 -> capped 11776) if high-entropy
+    # Encode 160x100 RGB -> lossless FlowIMG (into fimg, max 31744 B = 62 sectors)
+    Set clen to result of fimg encode with (rgb, 160, 100, tmp, fimg, 31744)
+    If clen is below 16 or clen is greater than 31744
         Return 0
     End if
     Run mem write u64 with (wpm st plus 32), clen
 
-    # Disk staging buffer at scr + 131072 (16 KiB: sector 0 header + sectors 1..23 ciphertext)
+    # Disk staging buffer at scr + 131072 (32 KiB: sector 0 header + sectors 1..62 ciphertext)
     Set dbuf to scr plus 131072
-    Run pqc memzero with dbuf, 12288
+    Run pqc memzero with dbuf, 32768
     # Header at dbuf + 0..511: magic "FLOWWAL1" = 3552287834960841798
     Run mem write u64 with (dbuf plus 0), 3552287834960841798
     Run mem write u64 with (dbuf plus 8), 1
@@ -388,7 +459,7 @@ Define wpm load vault with nvme st as whole number and wpm st as whole number an
     Set magic to result of mem read u64 with (dbuf plus 0)
     Set ver to result of mem read u64 with (dbuf plus 8)
     Set clen to result of mem read u64 with (dbuf plus 16)
-    If magic is not 3552287834960841798 or ver is not 1 or clen is below 16 or clen is greater than 11776
+    If magic is not 3552287834960841798 or ver is not 1 or clen is below 16 or clen is greater than 31744
         Return 0
     End if
     Set nsec to result of gfx idiv with ((clen plus 511), 512)
@@ -399,7 +470,7 @@ Define wpm load vault with nvme st as whole number and wpm st as whole number an
         End if
         Increase s by 1
     End while
-    Set fimg to wpm st plus 53248
+    Set fimg to scr plus 163840
     Set ok to result of aead xchacha20 poly1305 open with (dkey, (dbuf plus 24), dbuf, 24, (dbuf plus 512), clen, (dbuf plus 48), fimg, scr)
     If ok is not 1
         Return 0

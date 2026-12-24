@@ -38,7 +38,7 @@ grep -q '^FLOW_UEFI_HEX_BEGIN$' build/pure/bios.hex || { grep -v '^$' build/pure
 "$HEX2BIN" FLOW_UEFI_HEX_BEGIN FLOW_UEFI_HEX_END < build/pure/bios.hex > build/BOOTX64.EFI
 
 echo "=== [3/5] Compiling 100% pure-Flow KERNEL.ELF (bare-elf64, zero C) ==="
-cat crypto/sha3.flow crypto/sha256.flow crypto/chacha20_poly1305.flow crypto/x25519.flow crypto/ml_kem768.flow crypto/slh_dsa.flow crypto/x509_pqc.flow shared/flow_font.flow shared/flow_gfx.flow kernel/cpu_isolation.flow kernel/ring3_multitask.flow kernel/usb_xhci.flow kernel/storage_nvme_ahci.flow kernel/flow_pack.flow kernel/ata_vault.flow kernel/flowguard.flow kernel/net_e1000.flow kernel/tls13.flow kernel/ps2_mouse.flow kernel/ui_theme.flow kernel/ui_widgets.flow kernel/ui_wm.flow kernel/ui_overlays.flow kernel/flow_css_js.flow kernel/flow_browser.flow kernel/wallpaper_manager.flow kernel/fort_knox.flow kernel/flow_compiler_embed.flow kernel/ui_flowcode.flow kernel/ui_apps.flow kernel/ui_media.flow kernel/ui_word.flow kernel/ui_shell.flow kernel/flow_kernel.flow > build/pure/kernel_all.flow
+cat crypto/sha3.flow crypto/sha256.flow crypto/chacha20_poly1305.flow crypto/x25519.flow crypto/ml_kem768.flow crypto/slh_dsa.flow crypto/x509_pqc.flow shared/flow_font.flow shared/flow_gfx.flow kernel/cpu_isolation.flow kernel/ring3_multitask.flow kernel/usb_xhci.flow kernel/storage_nvme_ahci.flow kernel/flow_pack.flow kernel/ata_vault.flow kernel/flowguard.flow kernel/net_e1000.flow kernel/usb_ipheth.flow kernel/tls13.flow kernel/ps2_mouse.flow kernel/ui_theme.flow kernel/ui_widgets.flow kernel/ui_wm.flow kernel/ui_overlays.flow kernel/flow_css_js.flow kernel/flow_browser.flow kernel/wallpaper_manager.flow kernel/fort_knox.flow kernel/flow_compiler_embed.flow kernel/ui_flowcode.flow kernel/ui_apps.flow kernel/ui_media.flow kernel/ui_word.flow kernel/ui_shell.flow kernel/flow_kernel.flow > build/pure/kernel_all.flow
 { printf 'bare-elf64
 1
 '; wc -l < build/pure/kernel_all.flow | tr -d ' '; cat build/pure/kernel_all.flow; } > build/pure/kernel.in
@@ -56,17 +56,33 @@ grep -E '^(KERNEL_SHA3_256|SLH_DSA_PK)=' build/pqc/sign.out
 "$HEX2BIN" FLOW_PQC_SIG_HEX_BEGIN FLOW_PQC_SIG_HEX_END < build/pqc/sign.out > build/KERNEL.SIG
 [ "$(wc -c < build/KERNEL.SIG | tr -d ' ')" = "17120" ] || { echo "ERROR: KERNEL.SIG size != 17120" >&2; exit 1; }
 
-echo "=== [5/5] Packaging bootable UEFI image (flowos.img) & VaultFS disk (vault.img) ==="
+echo "=== [5/5] Packaging genuine GPT-partitioned bare-metal UEFI image (flowos.img) & VaultFS disk (vault.img) ==="
 cp build/BOOTX64.EFI build/esp/EFI/BOOT/BOOTX64.EFI
 cp build/KERNEL.ELF  build/esp/EFI/FLOWOS/KERNEL.ELF
 cp build/KERNEL.SIG  build/esp/EFI/FLOWOS/KERNEL.SIG
+cp build/KERNEL.ELF  build/esp/KERNEL.ELF
+cp build/KERNEL.SIG  build/esp/KERNEL.SIG
 
+# Build a 64 MiB GPT disk with Protective MBR + EFI System Partition (C12A7328-F81F-11D2-BA4B-00A0C93EC93B) at 1 MiB (LBA 2048)
+SGDISK="$(PATH="$PATH:/sbin:/usr/sbin" command -v sgdisk)"
+if [ -z "$SGDISK" ]; then
+    echo "ERROR: sgdisk not found for GPT UEFI disk creation" >&2
+    exit 1
+fi
+rm -f build/flowos.img
 dd if=/dev/zero of=build/flowos.img bs=1M count=64 status=none
-mformat -i build/flowos.img -F -v FLOWOS ::
-mmd -i build/flowos.img ::/EFI ::/EFI/BOOT ::/EFI/FLOWOS
-mcopy -i build/flowos.img build/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
-mcopy -i build/flowos.img build/KERNEL.ELF  ::/EFI/FLOWOS/KERNEL.ELF
-mcopy -i build/flowos.img build/KERNEL.SIG  ::/EFI/FLOWOS/KERNEL.SIG
+"$SGDISK" --zap-all build/flowos.img >/dev/null
+"$SGDISK" -n 1:2048:129023 -t 1:ef00 -c 1:"FlowOS ESP" build/flowos.img >/dev/null
+# Format Partition 1 (offset 2048 * 512 = 1048576 bytes, 126976 sectors = 62 MiB) as FAT32 ESP
+mformat -i build/flowos.img@@1048576 -T 126976 -F -v FLOWOS ::
+mmd   -i build/flowos.img@@1048576 ::/EFI ::/EFI/BOOT ::/EFI/FLOWOS
+mcopy -i build/flowos.img@@1048576 build/BOOTX64.EFI ::/EFI/BOOT/BOOTX64.EFI
+mcopy -i build/flowos.img@@1048576 build/KERNEL.ELF  ::/EFI/FLOWOS/KERNEL.ELF
+mcopy -i build/flowos.img@@1048576 build/KERNEL.SIG  ::/EFI/FLOWOS/KERNEL.SIG
+mcopy -i build/flowos.img@@1048576 build/KERNEL.ELF  ::/KERNEL.ELF
+mcopy -i build/flowos.img@@1048576 build/KERNEL.SIG  ::/KERNEL.SIG
+"$SGDISK" -v build/flowos.img
+"$SGDISK" -p build/flowos.img
 
 if [ ! -f build/vault.img ]; then
     dd if=/dev/zero of=build/vault.img bs=1M count=4 status=none

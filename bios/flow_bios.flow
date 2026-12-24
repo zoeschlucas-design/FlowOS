@@ -163,10 +163,12 @@ Define efi main with image handle as whole number and system table as whole numb
     Set gop mode to result of mem read u64 with (gop plus 24)
     Set max mode to result of mem read u32 with (gop mode plus 0)
 
-    # Search for 1024x768 BGRA32 (PixelFormat == 1) mode
+    # Search for 1024x768 32-bit GOP mode (pf <= 1), with bare-metal fallback to largest mode <= 1024x768
     Set qm fn to result of mem read u64 with (gop plus 0)
     Set sm fn to result of mem read u64 with (gop plus 8)
     Set best mode to 0 minus 1
+    Set fb fallback mode to 0 minus 1
+    Set fb fallback area to 0
     Set sz slot to vars plus 72
     Set info slot to vars plus 80
     Set mi to 0
@@ -179,29 +181,56 @@ Define efi main with image handle as whole number and system table as whole numb
             Set mw to result of mem read u32 with (minfo plus 4)
             Set mh to result of mem read u32 with (minfo plus 8)
             Set pf to result of mem read u32 with (minfo plus 12)
-            If mw is 1024 and mh is 768 and pf is at most 1
-                Set best mode to mi
-                Break
+            If pf is at most 1
+                If mw is 1024 and mh is 768
+                    Set best mode to mi
+                    Break
+                End if
+                If mw is at least 800 and mw is at most 1024 and mh is at least 600 and mh is at most 768
+                    Set area to mw multiplied by mh
+                    If area is greater than fb fallback area
+                        Set fb fallback area to area
+                        Set fb fallback mode to mi
+                    End if
+                End if
             End if
         End if
         Increase mi by 1
     End while
+    If best mode is below 0 and fb fallback mode is at least 0
+        Set best mode to fb fallback mode
+    End if
     If best mode is at least 0
         Set sst to result of call ptr2 with (sm fn, gop, best mode)
     End if
 
-    # Re-read active GOP mode parameters
+    # Re-read active GOP mode parameters (real hardware may have native 1920x1080/4K pitch!)
     Set gop mode to result of mem read u64 with (gop plus 24)
     Set gop info to result of mem read u64 with (gop mode plus 8)
     Set fb base to result of mem read u64 with (gop mode plus 24)
     Set fb w to result of mem read u32 with (gop info plus 4)
     Set fb h to result of mem read u32 with (gop info plus 8)
+    Set fb pf to result of mem read u32 with (gop info plus 12)
     Set fb ppsl to result of mem read u32 with (gop info plus 32)
+    If fb ppsl is below fb w
+        Set fb ppsl to fb w
+    End if
     Set fb pitch to fb ppsl multiplied by 4
+    # Clamp logical canvas to 1024x768 so 3 MiB backbuffer never overflows on 1080p/4K bare-metal panels
+    If fb w is greater than 1024
+        Set fb w to 1024
+    End if
+    If fb h is greater than 768
+        Set fb h to 768
+    End if
     Run com1 puts with "[FLOW-BIOS] GOP="
     Run com1 put dec with fb w
     Run com1 puts with "x"
     Run com1 put dec with fb h
+    Run com1 puts with " PITCH="
+    Run com1 put dec with fb pitch
+    Run com1 puts with " PF="
+    Run com1 put dec with fb pf
     Run com1 putln with ""
 
     Run gfx init with gfx ctx, bbuf, fb base, fb w, fb h, fb pitch, font ptr
@@ -267,10 +296,16 @@ Define efi main with image handle as whole number and system table as whole numb
     Run com1 putln with "[FLOW-BIOS] LOADING_KERNEL"
     Set ksize to result of bios read esp file with (root, "/EFI/FLOWOS/KERNEL.ELF", kern buf, 1048576, vars plus 256)
     If ksize is at most 64
+        Set ksize to result of bios read esp file with (root, "/KERNEL.ELF", kern buf, 1048576, vars plus 256)
+    End if
+    If ksize is at most 64
         Run com1 putln with "[FLOW-BIOS] ERR_READ_KERNEL"
         Return 6
     End if
     Set ssize to result of bios read esp file with (root, "/EFI/FLOWOS/KERNEL.SIG", sig buf, 17120, vars plus 256)
+    If ssize is not 17120
+        Set ssize to result of bios read esp file with (root, "/KERNEL.SIG", sig buf, 17120, vars plus 256)
+    End if
     If ssize is not 17120
         Run com1 putln with "[FLOW-BIOS] PQC_SIG_FAILED"
         Set ksha to vars plus 160

@@ -710,6 +710,9 @@ Define gfx present with ctx as whole number
             Run mem write u64 with (drow plus off), (result of mem read u64 with (srow plus off))
             Increase off by 8
         End while
+        If off plus 4 is at most row bytes
+            Run mem write u32 with (drow plus off), (result of mem read u32 with (srow plus off))
+        End if
         Increase y by 1
     End while
 End definition

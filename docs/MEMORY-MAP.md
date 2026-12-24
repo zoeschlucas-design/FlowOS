@@ -1,0 +1,58 @@
+# FlowOS v1.0 — Kernel .bss Memory Map (8 MiB / 0x800000)
+
+FlowOS `KERNEL.ELF` is compiled by `flowc_bare` (`bare-elf64`) with a fixed **8 MiB (`8,388,608` bytes = `0x800000`)** zero-initialized `.bss` region. Every subsystem allocation is statically partitioned with **zero overlapping ranges** and 4 KiB page alignment for all hardware DMA rings.
+
+## v1.0 Audit Fix Applied
+- **Fixed bare-metal xHCI/Ring-3 overlap:** Previously `xhci_st` was at `0x700000` (16 KiB before `r3_base` at `0x704000`), while `usb_xhci.flow` allocated up to 8x 4 KiB scratchpad buffers starting at `xhci_st + 0x4000`. On bare-metal Intel/AMD xHCI controllers requesting scratchpads, this overlapped `r3_base`.
+- **Resolution:** Moved `r3_base` to `0x700000..0x70FFFF` (64 KiB), kept `font_ptr` at `0x710000..0x717FFF` (32 KiB; actual usage `32,284` B = `0x7E1C`), moved `xhci_st` to `0x718000..0x727FFF` (full 64 KiB, 4 KiB aligned), and placed `usb_net_st` (`usb_ipheth.flow`) at `0x728000..0x737FFF` (full 64 KiB, 4 KiB aligned), leaving `0x738000..0x73FFFF` (32 KiB) free reserve.
+
+## Complete Audited .bss Map
+
+| Offset (Dec) | Offset (Hex) | End (Hex) | Size | Alignment | Subsystem / Variable | Notes |
+|---:|---:|---:|---:|---:|---|---|
+| `0` | `0x000000` | `0x03FFFF` | 256 KiB | 4 KiB | `scr` | Shared PQC scratch (SHA-3, ML-KEM-768, SLH-DSA, AEAD, wallpaper disk staging) |
+| `262144` | `0x040000` | `0x040FFF` | 4 KiB | 4 KiB | *(free)* | Reserved guard gap |
+| `266240` | `0x041000` | `0x0411FF` | 512 B | 4 KiB | `gfx_ctx` | 32-bit BGRA graphics context (64 B used) |
+| `266752` | `0x041200` | `0x041FFF` | 3.5 KiB | 512 B | `ks` | Kernel state pointer table |
+| `270336` | `0x042000` | `0x045FFF` | 16 KiB | 4 KiB | `pool_ptr` | Hardware CSPRNG entropy pool + boot PQC self-test workspace |
+| `286720` | `0x046000` | `0x04607F` | 128 B | 4 KiB | `ss_ptr` | ML-KEM-768 shared secret (32 B) |
+| `286848` | `0x046080` | `0x0460FF` | 128 B | 128 B | `vkey` | VaultFS file encryption key (32 B) |
+| `286976` | `0x046100` | `0x04617F` | 128 B | 128 B | `qkey` | FlowGuard Quarantine Vault key (32 B) |
+| `287104` | `0x046180` | `0x0461FF` | 128 B | 128 B | `dkey` | Persistent disk XChaCha20-Poly1305 key (32 B) |
+| `287232` | `0x046200` | `0x0462FF` | 256 B | 256 B | `fg_state` | FlowGuard Antivirus state |
+| `287488` | `0x046300` | `0x046FFF` | 3.3 KiB | 256 B | `mstate` | PS/2 mouse cursor & button state |
+| `290816` | `0x047000` | `0x048FFF` | 8 KiB | 4 KiB | `vfs_base` | VaultFS v3 (6 x 1024 B encrypted slots = 6144 B) |
+| `299008` | `0x049000` | `0x04AFFF` | 8 KiB | 4 KiB | `qv_base` | FlowGuard Quarantine Vault (4096 B) |
+| `307200` | `0x04B000` | `0x04CFFF` | 8 KiB | 4 KiB | `dbuf` | VaultFS ATA/NVMe disk sector staging buffer |
+| `315392` | `0x04D000` | `0x04EFFF` | 8 KiB | 4 KiB | `dec_tmp` | Decryption & FlowPack decompression scratch |
+| `323584` | `0x04F000` | `0x04F7FF` | 2 KiB | 4 KiB | `term_base` | Flow Terminal scrollback buffer (12 x 64 B) |
+| `325632` | `0x04F800` | `0x04FFFF` | 2 KiB | 2 KiB | `cmd_buf` | Interactive command input buffer |
+| `327680` | `0x050000` | `0x050FFF` | 4 KiB | 4 KiB | `page_lines` | Legacy HTTP parsed page lines |
+| `331776` | `0x051000` | `0x052FFF` | 8 KiB | 4 KiB | `http_resp` | HTTP/1.1 & PQC-TLS response buffer |
+| `339968` | `0x053000` | `0x054FFF` | 8 KiB | 4 KiB | `rx_tmp` | Network RX scratch buffer |
+| `348160` | `0x055000` | `0x07FFFF` | 176 KiB | 4 KiB | `net_base` | Intel e1000 DMA rings (RX/TX descriptors + 16x2 KiB RX bufs; 40 KiB used) |
+| `524288` | `0x080000` | `0x08FFFF` | 64 KiB | 4 KiB | `cpu_st` | GDT, 256-entry IDT, CR3 paging & scheduler state (16 KiB used) |
+| `589824` | `0x090000` | `0x09FFFF` | 64 KiB | 4 KiB | `tls_st` | PQC-Hybrid TLS 1.3 state |
+| `655360` | `0x0A0000` | `0x0AFFFF` | 64 KiB | 4 KiB | `oobe_st` | First-Time Setup (OOBE) & Lock Screen state |
+| `720896` | `0x0B0000` | `0x0BFFFF` | 64 KiB | 4 KiB | `tls_live` | Live RFC 8446 TLS 1.3 internet connection state |
+| `786432` | `0x0C0000` | `0x0CFFFF` | 64 KiB | 4 KiB | `http_big` | Live HTTPS response body buffer (32 KiB) |
+| `851968` | `0x0D0000` | `0x0FFFFF` | 192 KiB | 4 KiB | `dom_buf` | FlowBrowser HTML/DOM + FlowCSS v1 + FlowJS v1 engine |
+| `1048576` | `0x100000` | `0x3FFFFF` | 3 MiB | 4 KiB | `wall_buf` | 1024x768x32 desktop wallpaper buffer (exact `3,145,728` B) |
+| `4194304` | `0x400000` | `0x6FFFFF` | 3 MiB | 4 KiB | `bbuf` | 1024x768x32 double-buffered display backbuffer (exact `3,145,728` B) |
+| `7340032` | `0x700000` | `0x70FFFF` | 64 KiB | 4 KiB | `r3_base` | Preemptive Ring-3 ELF64 user-mode code, stack & TSS (48 KiB used) |
+| `7405568` | `0x710000` | `0x717FFF` | 32 KiB | 4 KiB | `font_ptr` | Anti-aliased Pretendard 15px + 26px glyph atlas (`32,284` B used) |
+| `7438336` | `0x718000` | `0x727FFF` | 64 KiB | 4 KiB | `xhci_st` | USB xHCI DCBAA, Command/Event rings, ERST & 8x 4 KiB scratchpads |
+| `7503872` | `0x728000` | `0x737FFF` | 64 KiB | 4 KiB | `usb_net_st` | Apple iPhone USB Hotspot (`ipheth` 0x05AC) + CDC-ECM + RFC 2131 DHCPv4 |
+| `7569408` | `0x738000` | `0x73FFFF` | 32 KiB | 4 KiB | *(free)* | Reserved free BSS headroom |
+| `7602176` | `0x740000` | `0x74FFFF` | 64 KiB | 4 KiB | `uist` | 95-element Liquid Glass UI & Window Manager state |
+| `7667712` | `0x750000` | `0x75FFFF` | 64 KiB | 4 KiB | `fst` | FlowPack / FlowIMG / FlowVID compression stats |
+| `7733248` | `0x760000` | `0x77FFFF` | 128 KiB | 4 KiB | `fmedia_buf` | FlowMedia decoded RGB photo & video frame buffer |
+| `7864320` | `0x780000` | `0x78FFFF` | 64 KiB | 4 KiB | `mctrl` | FlowMedia playback & HUD control state |
+| `7929856` | `0x790000` | `0x79FFFF` | 64 KiB | 4 KiB | `nvme_st` | Bare-metal NVMe Admin/IO queues + AHCI probe state (4 KiB aligned) |
+| `7995392` | `0x7A0000` | `0x7AFFFF` | 64 KiB | 4 KiB | `wst` | FlowWord rich document editor state |
+| `8060928` | `0x7B0000` | `0x7CFFFF` | 128 KiB | 4 KiB | `x509_base` | X.509 v3 ASN.1 DER + SLH-DSA-SHAKE-128f certificate chain verifier |
+| `8192000` | `0x7D0000` | `0x7DFFFF` | 64 KiB | 4 KiB | `fc_st` | FlowCode IDE workspace & embedded pure-Flow compiler/VM |
+| `8257536` | `0x7E0000` | `0x7EFFFF` | 64 KiB | 4 KiB | `fk_st` | Fort Knox 5-pillar security, SLH-DSA dev signer & audit chain |
+| `8323072` | `0x7F0000` | `0x7FFFFF` | 64 KiB | 4 KiB | `wpm_st` | Custom Wallpaper Manager (160x100 RGB + FlowIMG decode/encode) |
+
+**Total Ceiling:** `0x800000` = `8,388,608` bytes (**exact 8 MiB freestanding limit, 0 overlaps, 36 KiB free headroom**).

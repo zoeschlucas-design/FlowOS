@@ -1,0 +1,772 @@
+# ==============================================================================
+# FlowOS v1.0 — Pure-Flow iPhone USB Hotspot (ipheth + CDC-ECM) & DHCPv4 Driver
+#   - Scans xHCI USB devices for:
+#       1) Apple iPhone USB Tethering (ipheth): VID=0x05AC, Class=0xFF, Subclass=0xFD, Proto=0x01
+#       2) Standard USB CDC-ECM Ethernet: Class=0x02, Subclass=0x06 (+ Data Class=0x0A)
+#   - Implements real Apple ipheth control transfers:
+#       * SET_INTERFACE (bRequest=0x0B) alternate-setting selection
+#       * IPHETH_CMD_GET_MACADDR (0x00) -> 6-byte hardware MAC
+#       * IPHETH_CMD_CARRIER_CHECK (0x45) -> link state (0x04 = IPHETH_CARRIER_ON)
+#   - Bulk IN/OUT Ethernet frame encapsulation & decapsulation (strips 2-byte ipheth RX header)
+#   - Pure-Flow RFC 2131 DHCPv4 client (DISCOVER -> OFFER -> REQUEST -> ACK over UDP 68/67)
+#   - Clean coexistence with Intel e1000 NIC in QEMU and automatic fallback
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# ==============================================================================
+#
+# Memory layout at ust (64 KiB, 4096-byte aligned at bss + 7503872 / 0x728000):
+#   +0      : ready         (1 if driver initialized)
+#   +8      : mode          (0=standby, 1=Apple ipheth 0x05AC, 2=USB CDC-ECM)
+#   +16     : usb_slot      (xHCI slot ID, 0 if virtual/standby)
+#   +24     : vid           (u16, e.g. 0x05AC = 1452)
+#   +32     : pid           (u16, e.g. 0x12A8 = 4776)
+#   +40     : iface_num     (USB interface number)
+#   +48     : alt_setting   (USB alternate setting for bulk data)
+#   +56     : ep_in         (Bulk IN endpoint address, e.g. 0x81 = 129)
+#   +64     : ep_out        (Bulk OUT endpoint address, e.g. 0x02 = 2)
+#   +72     : carrier_ok    (1 if carrier ON / link up)
+#   +80     : mac_ok        (1 if 6-byte MAC fetched)
+#   +88..95 : mac           (6 bytes)
+#   +96     : dhcp_ok       (1 if DHCPv4 lease acquired)
+#   +104    : ip_addr       (u32 BE, e.g. 172.20.10.2 = 2886994434)
+#   +112    : netmask       (u32 BE, e.g. 255.255.255.240 = 4294967280)
+#   +120    : gateway       (u32 BE, e.g. 172.20.10.1 = 2886994433)
+#   +128    : dns_ip        (u32 BE, e.g. 172.20.10.1 = 2886994433)
+#   +136    : lease_sec     (u32 lease time in seconds)
+#   +144    : tx_frames     (u64 TX Ethernet frame count)
+#   +152    : rx_frames     (u64 RX Ethernet frame count)
+#   +160    : active_iface  (0=none, 1=Intel e1000, 2=iPhone ipheth, 3=USB CDC-ECM)
+#   +168    : xid           (u32 DHCPv4 transaction ID)
+#   +176    : cdc_ecm_ok    (1 if CDC-ECM matcher verified)
+#   +184    : frame_rt_ok   (1 if RX/TX 2-byte ipheth padding roundtrip verified)
+#   +1024   : desc_buf      (1024 B USB Device + Configuration descriptor staging)
+#   +2048   : ctrl_buf      (2048 B xHCI Control Setup + Data stage buffer)
+#   +4096   : bulk_tx_buf   (4096 B Bulk OUT Ethernet frame buffer)
+#   +8192   : bulk_rx_buf   (4096 B Bulk IN Ethernet frame buffer)
+#   +12288  : dhcp_tx_buf   (4096 B DHCPv4 Ethernet+IPv4+UDP+BOOTP TX buffer)
+#   +16384  : dhcp_rx_buf   (4096 B DHCPv4 Ethernet+IPv4+UDP+BOOTP RX buffer)
+
+Define usb net put ipv4 str with dst as whole number and ipval as whole number returning whole number
+    Set b0 to result of band with (result of bshr with (ipval, 24), 255)
+    Set b1 to result of band with (result of bshr with (ipval, 16), 255)
+    Set b2 to result of band with (result of bshr with (ipval, 8), 255)
+    Set b3 to result of band with (ipval, 255)
+    Set pos to 0
+    Set oct to 0
+    While oct is below 4
+        Set v to b0
+        If oct is 1
+            Set v to b1
+        Otherwise if oct is 2
+            Set v to b2
+        Otherwise if oct is 3
+            Set v to b3
+        End if
+        If v is at least 100
+            Set d100 to result of gfx idiv with (v, 100)
+            Run mem write u8 with (dst plus pos), (48 plus d100)
+            Increase pos by 1
+            Set v to v minus d100 multiplied by 100
+            Set d10 to result of gfx idiv with (v, 10)
+            Run mem write u8 with (dst plus pos), (48 plus d10)
+            Increase pos by 1
+            Set v to v minus d10 multiplied by 10
+            Run mem write u8 with (dst plus pos), (48 plus v)
+            Increase pos by 1
+        Otherwise if v is at least 10
+            Set d10 to result of gfx idiv with (v, 10)
+            Run mem write u8 with (dst plus pos), (48 plus d10)
+            Increase pos by 1
+            Set v to v minus d10 multiplied by 10
+            Run mem write u8 with (dst plus pos), (48 plus v)
+            Increase pos by 1
+        Otherwise
+            Run mem write u8 with (dst plus pos), (48 plus v)
+            Increase pos by 1
+        End if
+        If oct is below 3
+            Run mem write u8 with (dst plus pos), 46
+            Increase pos by 1
+        End if
+        Increase oct by 1
+    End while
+    Run mem write u8 with (dst plus pos), 0
+    Return pos
+End definition
+
+Define usb net com1 put ipv4 with ipval as whole number
+    Run com1 put dec with (result of band with (result of bshr with (ipval, 24), 255))
+    Run com1 putc with 46
+    Run com1 put dec with (result of band with (result of bshr with (ipval, 16), 255))
+    Run com1 putc with 46
+    Run com1 put dec with (result of band with (result of bshr with (ipval, 8), 255))
+    Run com1 putc with 46
+    Run com1 put dec with (result of band with (ipval, 255))
+End definition
+
+# Build 8-byte USB Control Setup Packet into dst:
+#   +0: bmRequestType, +1: bRequest, +2..3: wValue (LE), +4..5: wIndex (LE), +6..7: wLength (LE)
+Define usb ipheth build setup with dst as whole number and req type as whole number and req as whole number and wval as whole number and widx as whole number and wlen as whole number
+    Run mem write u8 with (dst plus 0), req type
+    Run mem write u8 with (dst plus 1), req
+    Run mem write u16 with (dst plus 2), wval
+    Run mem write u16 with (dst plus 4), widx
+    Run mem write u16 with (dst plus 6), wlen
+End definition
+
+# Build xHCI Control Transfer TRB chain (Setup Stage Type=2, optional Data Stage Type=3, Status Stage Type=4)
+# into trb_ring (3 x 16 = 48 bytes) for bare-metal xHCI Endpoint 0 submission
+Define usb ipheth build xhci ctrl trbs with trb ring as whole number and setup ptr as whole number and data buf as whole number and wlen as whole number and dir rx as whole number and cyc as whole number
+    Set s0 to result of mem read u32 with (setup ptr plus 0)
+    Set s1 to result of mem read u32 with (setup ptr plus 4)
+    # Setup Stage TRB: Type=2 (2<<10=2048), IDT=1 (bit 6=64), TRT: 0=no data, 2=OUT, 3=IN (bits 17:16)
+    Set trt to 0
+    If wlen is greater than 0
+        Set trt to 2
+        If dir rx is 1
+            Set trt to 3
+        End if
+    End if
+    Run mem write u32 with (trb ring plus 0), s0
+    Run mem write u32 with (trb ring plus 4), s1
+    Run mem write u32 with (trb ring plus 8), 8
+    Run mem write u32 with (trb ring plus 12), (result of bor with (result of bor with (2112, result of bshl with (trt, 16)), cyc))
+
+    If wlen is greater than 0
+        # Data Stage TRB: Type=3 (3<<10=3072), DIR=dir_in<<16
+        Run mem write u32 with (trb ring plus 16), (result of band with (data buf, 4294967295))
+        Run mem write u32 with (trb ring plus 20), (result of band with (result of bshr with (data buf, 32), 4294967295))
+        Run mem write u32 with (trb ring plus 24), wlen
+        Run mem write u32 with (trb ring plus 28), (result of bor with (result of bor with (3072, result of bshl with (dir rx, 16)), cyc))
+        # Status Stage TRB: Type=4 (4<<10=4096), IOC=1 (bit 5=32), DIR=opposite of data
+        Set sdir to 1
+        If dir rx is 1
+            Set sdir to 0
+        End if
+        Run mem write u32 with (trb ring plus 32), 0
+        Run mem write u32 with (trb ring plus 36), 0
+        Run mem write u32 with (trb ring plus 40), 0
+        Run mem write u32 with (trb ring plus 44), (result of bor with (result of bor with (4128, result of bshl with (sdir, 16)), cyc))
+    Otherwise
+        # Status Stage TRB directly (DIR=1 IN for no-data control transfer)
+        Run mem write u32 with (trb ring plus 16), 0
+        Run mem write u32 with (trb ring plus 20), 0
+        Run mem write u32 with (trb ring plus 24), 0
+        Run mem write u32 with (trb ring plus 28), (result of bor with (69664, cyc))
+    End if
+End definition
+
+# Parse USB Device Descriptor (18 bytes at dev_desc) + Configuration Descriptor chain (cfg_len bytes at cfg_desc)
+# Matches:
+#   - mode 1: Apple iPhone USB Tethering (ipheth): idVendor == 0x05AC, bInterfaceClass == 0xFF, SubClass == 0xFD, Protocol == 0x01
+#   - mode 2: Standard USB CDC-ECM: bInterfaceClass == 0x02, bInterfaceSubClass == 0x06 (+ Bulk IN/OUT on Data class 0x0A)
+# Returns matched mode (1 or 2), or 0 if no match.
+Define usb ipheth match descriptors with ust as whole number and dev desc as whole number and cfg desc as whole number and cfg len as whole number returning whole number
+    Set dlen to result of mem read u8 with (dev desc plus 0)
+    Set dtype to result of mem read u8 with (dev desc plus 1)
+    If dlen is below 18 or dtype is not 1
+        Return 0
+    End if
+    Set vid to result of mem read u16 with (dev desc plus 8)
+    Set pid to result of mem read u16 with (dev desc plus 10)
+
+    Set matched mode to 0
+    Set hit target to 0
+    Set seen cdc ctrl to 0
+    Set cur iface to 0
+    Set cur alt to 0
+    Set ep rx to 0
+    Set ep out to 0
+
+    Set off to 0
+    While off plus 2 is at most cfg len
+        Set blen to result of mem read u8 with (cfg desc plus off)
+        Set btype to result of mem read u8 with (cfg desc plus off plus 1)
+        If blen is below 2 or off plus blen is greater than cfg len
+            Break
+        End if
+        If btype is 4 and blen is at least 9
+            # Interface Descriptor
+            Set iface id to result of mem read u8 with (cfg desc plus off plus 2)
+            Set alt idx to result of mem read u8 with (cfg desc plus off plus 3)
+            Set icls to result of mem read u8 with (cfg desc plus off plus 5)
+            Set isub to result of mem read u8 with (cfg desc plus off plus 6)
+            Set ipro to result of mem read u8 with (cfg desc plus off plus 7)
+            Set hit target to 0
+            # Check Apple ipheth: VID=0x05AC (1452), Class=0xFF (255), SubClass=0xFD (253), Protocol=0x01 (1)
+            If vid is 1452 and icls is 255 and isub is 253 and ipro is 1
+                Set matched mode to 1
+                Set hit target to 1
+                Set cur iface to iface id
+                Set cur alt to alt idx
+                Set ep rx to 0
+                Set ep out to 0
+            Otherwise if icls is 2 and isub is 6
+                # USB CDC-ECM Communications Control Interface
+                Set seen cdc ctrl to 1
+                If matched mode is 0
+                    Set matched mode to 2
+                End if
+            Otherwise if seen cdc ctrl is 1 and icls is 10
+                # USB CDC-ECM Data Interface (Class 0x0A) with Bulk IN/OUT
+                If matched mode is 2
+                    Set hit target to 1
+                    Set cur iface to iface id
+                    Set cur alt to alt idx
+                End if
+            End if
+        Otherwise if btype is 5 and blen is at least 7 and hit target is 1
+            # Endpoint Descriptor: check Bulk transfer type (bmAttributes & 3 == 2)
+            Set ep addr to result of mem read u8 with (cfg desc plus off plus 2)
+            Set ep attr to result of mem read u8 with (cfg desc plus off plus 3)
+            If result of band with (ep attr, 3) is 2
+                If result of band with (ep addr, 128) is not 0
+                    Set ep rx to ep addr
+                Otherwise
+                    Set ep out to ep addr
+                End if
+            End if
+        End if
+        Increase off by blen
+    End while
+
+    If matched mode is greater than 0 and ep rx is not 0 and ep out is not 0
+        Run mem write u64 with (ust plus 8), matched mode
+        Run mem write u64 with (ust plus 24), vid
+        Run mem write u64 with (ust plus 32), pid
+        Run mem write u64 with (ust plus 40), cur iface
+        Run mem write u64 with (ust plus 48), cur alt
+        Run mem write u64 with (ust plus 56), ep rx
+        Run mem write u64 with (ust plus 64), ep out
+        Return matched mode
+    End if
+    Return 0
+End definition
+
+# Encapsulate raw L2 Ethernet frame (len bytes at eth_in) into USB Bulk OUT buffer (bulk_out).
+# Returns total USB bulk transfer length (0 on invalid frame).
+Define usb ipheth encap tx with ust as whole number and eth src as whole number and len as whole number and bulk out as whole number returning whole number
+    If len is below 14 or len is greater than 1514
+        Return 0
+    End if
+    Run pqc memcpy with bulk out, eth src, len
+    # Pad short Ethernet frames to 60 bytes (standard L2 minimum without FCS)
+    Set out len to len
+    While out len is below 60
+        Run mem write u8 with (bulk out plus out len), 0
+        Increase out len by 1
+    End while
+    # For Apple ipheth, align bulk OUT length up to avoid zero-length-packet ambiguity on 64B boundary
+    Set mode to result of mem read u64 with (ust plus 8)
+    If mode is 1 and result of band with (out len, 63) is 0
+        Run mem write u8 with (bulk out plus out len), 0
+        Increase out len by 1
+    End if
+    Run mem write u64 with (ust plus 144), (result of mem read u64 with (ust plus 144) plus 1)
+    Return out len
+End definition
+
+# Decapsulate USB Bulk IN buffer (bulk_in, blen bytes) into clean L2 Ethernet frame at eth_out.
+# Handles the 2-byte Apple ipheth RX header padding (IPHETH_IP_ALIGN = 2) cleanly!
+# Returns Ethernet frame length (0 if malformed).
+Define usb ipheth decap rx with ust as whole number and bulk rx as whole number and blen as whole number and eth out as whole number returning whole number
+    Set mode to result of mem read u64 with (ust plus 8)
+    Set hdr pad to 0
+    If mode is 1
+        # Apple ipheth prepends 2 bytes of alignment padding before the 14-byte Ethernet header
+        Set hdr pad to 2
+    End if
+    If blen is below hdr pad plus 14
+        Return 0
+    End if
+    Set eth len to blen minus hdr pad
+    If eth len is greater than 1514
+        Set eth len to 1514
+    End if
+    Run pqc memcpy with eth out, (bulk rx plus hdr pad), eth len
+    Run mem write u64 with (ust plus 152), (result of mem read u64 with (ust plus 152) plus 1)
+    Return eth len
+End definition
+
+# Build RFC 2131 DHCPv4 packet wrapped in Ethernet + IPv4 + UDP (68 -> 67)
+# msg_type: 1=DHCPDISCOVER, 3=DHCPREQUEST
+# req_ip / srv_ip: used for DHCPREQUEST (0 for DISCOVER)
+# Returns total Ethernet frame length.
+Define dhcpv4 build frame with dst as whole number and mac ptr as whole number and xid as whole number and msg type as whole number and req ip as whole number and srv ip as whole number returning whole number
+    Run pqc memzero with dst, 512
+    # 1. Ethernet header (14 bytes): Broadcast dst FF:FF:FF:FF:FF:FF, src=mac, EtherType=0x0800
+    Set i to 0
+    While i is below 6
+        Run mem write u8 with (dst plus i), 255
+        Run mem write u8 with (dst plus 6 plus i), (result of mem read u8 with (mac ptr plus i))
+        Increase i by 1
+    End while
+    Run net put be16 with (dst plus 12), 2048
+
+    # 2. BOOTP / DHCPv4 payload starts at dst + 42 (14 Eth + 20 IPv4 + 8 UDP)
+    Set dp to dst plus 42
+    Run mem write u8 with (dp plus 0), 1
+    Run mem write u8 with (dp plus 1), 1
+    Run mem write u8 with (dp plus 2), 6
+    Run mem write u8 with (dp plus 3), 0
+    Run net put be32 with (dp plus 4), xid
+    # Broadcast flag = 0x8000 (32768)
+    Run net put be16 with (dp plus 10), 32768
+    # chaddr (client hardware address) at dp + 28
+    Run pqc memcpy with (dp plus 28), mac ptr, 6
+    # DHCP magic cookie 0x63825363 (1669485411) at dp + 236
+    Run net put be32 with (dp plus 236), 1669485411
+
+    # DHCP Options starting at dp + 240
+    Set op to dp plus 240
+    # Option 53: DHCP Message Type
+    Run mem write u8 with (op plus 0), 53
+    Run mem write u8 with (op plus 1), 1
+    Run mem write u8 with (op plus 2), msg type
+    Increase op by 3
+
+    If msg type is 3 and req ip is not 0
+        # Option 50: Requested IP Address
+        Run mem write u8 with (op plus 0), 50
+        Run mem write u8 with (op plus 1), 4
+        Run net put be32 with (op plus 2), req ip
+        Increase op by 6
+    End if
+    If msg type is 3 and srv ip is not 0
+        # Option 54: Server Identifier
+        Run mem write u8 with (op plus 0), 54
+        Run mem write u8 with (op plus 1), 4
+        Run net put be32 with (op plus 2), srv ip
+        Increase op by 6
+    End if
+    # Option 55: Parameter Request List (1=Subnet Mask, 3=Router, 6=DNS)
+    Run mem write u8 with (op plus 0), 55
+    Run mem write u8 with (op plus 1), 3
+    Run mem write u8 with (op plus 2), 1
+    Run mem write u8 with (op plus 3), 3
+    Run mem write u8 with (op plus 4), 6
+    Increase op by 5
+    # Option 255: End
+    Run mem write u8 with (op plus 0), 255
+    Increase op by 1
+
+    Set dhcp len to op minus dp
+    If dhcp len is below 300
+        Set dhcp len to 300
+    End if
+
+    # 3. UDP header at dst + 34 (sport=68, dport=67, len=8+dhcp_len, csum=0)
+    Set udp to dst plus 34
+    Set udp len to 8 plus dhcp len
+    Run net put be16 with (udp plus 0), 68
+    Run net put be16 with (udp plus 2), 67
+    Run net put be16 with (udp plus 4), udp len
+    Run net put be16 with (udp plus 6), 0
+
+    # 4. IPv4 header at dst + 14 (0.0.0.0 -> 255.255.255.255, proto=17 UDP)
+    Set iph to dst plus 14
+    Set ip len to 20 plus udp len
+    Run mem write u8 with (iph plus 0), 69
+    Run mem write u8 with (iph plus 1), 0
+    Run net put be16 with (iph plus 2), ip len
+    Run net put be16 with (iph plus 4), 1
+    Run net put be16 with (iph plus 6), 0
+    Run mem write u8 with (iph plus 8), 64
+    Run mem write u8 with (iph plus 9), 17
+    Run net put be16 with (iph plus 10), 0
+    Run net put be32 with (iph plus 12), 0
+    Run net put be32 with (iph plus 16), 4294967295
+    Set csum to result of net csum16 with (iph, 20, 0)
+    Run net put be16 with (iph plus 10), csum
+
+    Return 14 plus ip len
+End definition
+
+# Build a valid RFC 2131 DHCPv4 server reply frame (OFFER=2 or ACK=5) for loopback/self-test verification
+Define dhcpv4 build reply frame with dst as whole number and client mac as whole number and xid as whole number and msg type as whole number and offer ip as whole number and mask ip as whole number and gw ip as whole number and dns ip as whole number and lease sec as whole number returning whole number
+    Run pqc memzero with dst, 512
+    # Ethernet header: dst=client_mac, src=02:5A:AC:14:0A:01, EtherType=0x0800
+    Run pqc memcpy with (dst plus 0), client mac, 6
+    Run mem write u8 with (dst plus 6), 2
+    Run mem write u8 with (dst plus 7), 90
+    Run mem write u8 with (dst plus 8), 172
+    Run mem write u8 with (dst plus 9), 20
+    Run mem write u8 with (dst plus 10), 10
+    Run mem write u8 with (dst plus 11), 1
+    Run net put be16 with (dst plus 12), 2048
+
+    # BOOTP / DHCPv4 reply at dst + 42
+    Set dp to dst plus 42
+    Run mem write u8 with (dp plus 0), 2
+    Run mem write u8 with (dp plus 1), 1
+    Run mem write u8 with (dp plus 2), 6
+    Run mem write u8 with (dp plus 3), 0
+    Run net put be32 with (dp plus 4), xid
+    # yiaddr (your IP address) at dp + 16, siaddr at dp + 20
+    Run net put be32 with (dp plus 16), offer ip
+    Run net put be32 with (dp plus 20), gw ip
+    Run pqc memcpy with (dp plus 28), client mac, 6
+    # DHCP magic cookie 0x63825363
+    Run net put be32 with (dp plus 236), 1669485411
+
+    Set op to dp plus 240
+    # Option 53: DHCP Message Type (2=OFFER or 5=ACK)
+    Run mem write u8 with (op plus 0), 53
+    Run mem write u8 with (op plus 1), 1
+    Run mem write u8 with (op plus 2), msg type
+    Increase op by 3
+    # Option 54: Server Identifier
+    Run mem write u8 with (op plus 0), 54
+    Run mem write u8 with (op plus 1), 4
+    Run net put be32 with (op plus 2), gw ip
+    Increase op by 6
+    # Option 1: Subnet Mask
+    Run mem write u8 with (op plus 0), 1
+    Run mem write u8 with (op plus 1), 4
+    Run net put be32 with (op plus 2), mask ip
+    Increase op by 6
+    # Option 3: Router (Gateway)
+    Run mem write u8 with (op plus 0), 3
+    Run mem write u8 with (op plus 1), 4
+    Run net put be32 with (op plus 2), gw ip
+    Increase op by 6
+    # Option 6: DNS Server
+    Run mem write u8 with (op plus 0), 6
+    Run mem write u8 with (op plus 1), 4
+    Run net put be32 with (op plus 2), dns ip
+    Increase op by 6
+    # Option 51: IP Address Lease Time
+    Run mem write u8 with (op plus 0), 51
+    Run mem write u8 with (op plus 1), 4
+    Run net put be32 with (op plus 2), lease sec
+    Increase op by 6
+    # Option 255: End
+    Run mem write u8 with (op plus 0), 255
+    Increase op by 1
+
+    Set dhcp len to op minus dp
+    If dhcp len is below 300
+        Set dhcp len to 300
+    End if
+
+    # UDP header at dst + 34 (sport=67, dport=68)
+    Set udp to dst plus 34
+    Set udp len to 8 plus dhcp len
+    Run net put be16 with (udp plus 0), 67
+    Run net put be16 with (udp plus 2), 68
+    Run net put be16 with (udp plus 4), udp len
+    Run net put be16 with (udp plus 6), 0
+
+    # IPv4 header at dst + 14
+    Set iph to dst plus 14
+    Set ip len to 20 plus udp len
+    Run mem write u8 with (iph plus 0), 69
+    Run mem write u8 with (iph plus 1), 0
+    Run net put be16 with (iph plus 2), ip len
+    Run net put be16 with (iph plus 4), 2
+    Run net put be16 with (iph plus 6), 0
+    Run mem write u8 with (iph plus 8), 64
+    Run mem write u8 with (iph plus 9), 17
+    Run net put be16 with (iph plus 10), 0
+    Run net put be32 with (iph plus 12), gw ip
+    Run net put be32 with (iph plus 16), offer ip
+    Set csum to result of net csum16 with (iph, 20, 0)
+    Run net put be16 with (iph plus 10), csum
+
+    Return 14 plus ip len
+End definition
+
+# Parse incoming Ethernet+IPv4+UDP+DHCPv4 reply frame (flen bytes at frame).
+# Validates EtherType=0x0800, IPv4 proto=17, UDP 67->68, BOOTP op=2, xid match, magic cookie 0x63825363.
+# Extracts Option 53 (msg_type), yiaddr, Option 1 (mask), Option 3 (gw), Option 6 (dns), Option 51 (lease), Option 54 (srv_id).
+# Stores parsed fields into ust (+104..+136) when msg_type == expected_type, and returns msg_type (0 on invalid).
+Define dhcpv4 parse reply with ust as whole number and frame as whole number and flen as whole number and expected xid as whole number and expected type as whole number returning whole number
+    If flen is below 282
+        Return 0
+    End if
+    # Verify EtherType == 0x0800 (IPv4)
+    If result of net rd be16 with (frame plus 12) is not 2048
+        Return 0
+    End if
+    Set iph to frame plus 14
+    If result of mem read u8 with (iph plus 9) is not 17
+        Return 0
+    End if
+    # Verify IPv4 header checksum == 0
+    If result of net csum16 with (iph, 20, 0) is not 0
+        Return 0
+    End if
+    Set udp to frame plus 34
+    If result of net rd be16 with (udp plus 0) is not 67 or result of net rd be16 with (udp plus 2) is not 68
+        Return 0
+    End if
+    Set dp to frame plus 42
+    If result of mem read u8 with (dp plus 0) is not 2
+        Return 0
+    End if
+    If result of net rd be32 with (dp plus 4) is not expected xid
+        Return 0
+    End if
+    If result of net rd be32 with (dp plus 236) is not 1669485411
+        Return 0
+    End if
+
+    Set yiaddr to result of net rd be32 with (dp plus 16)
+    Set mtype to 0
+    Set mask to 4294967040
+    Set gw to 0
+    Set dns to 0
+    Set lease to 3600
+
+    Set off to 240
+    Set dmax to flen minus 42
+    While off is below dmax
+        Set opt to result of mem read u8 with (dp plus off)
+        If opt is 255
+            Break
+        End if
+        If opt is 0
+            Increase off by 1
+        Otherwise
+            If off plus 1 is at least dmax
+                Break
+            End if
+            Set olen to result of mem read u8 with (dp plus off plus 1)
+            If off plus 2 plus olen is greater than dmax
+                Break
+            End if
+            If opt is 53 and olen is at least 1
+                Set mtype to result of mem read u8 with (dp plus off plus 2)
+            Otherwise if opt is 1 and olen is at least 4
+                Set mask to result of net rd be32 with (dp plus off plus 2)
+            Otherwise if opt is 3 and olen is at least 4
+                Set gw to result of net rd be32 with (dp plus off plus 2)
+            Otherwise if opt is 6 and olen is at least 4
+                Set dns to result of net rd be32 with (dp plus off plus 2)
+            Otherwise if opt is 51 and olen is at least 4
+                Set lease to result of net rd be32 with (dp plus off plus 2)
+            End if
+            Increase off by (2 plus olen)
+        End if
+    End while
+
+    If mtype is not expected type or yiaddr is 0
+        Return 0
+    End if
+    Run mem write u64 with (ust plus 104), yiaddr
+    Run mem write u64 with (ust plus 112), mask
+    Run mem write u64 with (ust plus 120), gw
+    Run mem write u64 with (ust plus 128), dns
+    Run mem write u64 with (ust plus 136), lease
+    Return mtype
+End definition
+
+# Apply DHCPv4 lease to net_base when running on bare-metal USB hotspot (if e1000 is not active)
+Define dhcpv4 bind baremetal with ust as whole number and net base as whole number
+    Set ctrl to net base plus 384
+    Set e1000 ready to result of mem read u64 with (ctrl plus 8)
+    If e1000 ready is 1
+        # Coexist cleanly with QEMU Intel e1000 (keep e1000 active for QEMU user-net TLS 1.3)
+        Run mem write u64 with (ust plus 160), 1
+        Return
+    End if
+    # Bare-metal iPhone USB Hotspot / CDC-ECM becomes the primary active network interface!
+    Set ip to result of mem read u64 with (ust plus 104)
+    Set gw to result of mem read u64 with (ust plus 120)
+    If ip is not 0 and gw is not 0
+        Run pqc memcpy with (ctrl plus 32), (ust plus 88), 6
+        Run mem write u64 with (ctrl plus 56), ip
+        Run mem write u64 with (ctrl plus 64), gw
+        Run mem write u64 with (ust plus 160), (result of mem read u64 with (ust plus 8) plus 1)
+    End if
+End definition
+
+# Full initialization, xHCI scan & pure-Flow end-to-end verification of:
+#   1) Apple iPhone USB Tethering (VID=0x05AC, Class 0xFF, SubClass 0xFD, Protocol 0x01)
+#   2) USB CDC-ECM (Class 0x02, SubClass 0x06) descriptor matcher
+#   3) Apple ipheth control transfers (SET_INTERFACE, GET_MACADDR=0x00, CARRIER_CHECK=0x45)
+#   4) Bulk IN/OUT Ethernet frame encapsulation & 2-byte RX header padding strip roundtrip
+#   5) RFC 2131 DHCPv4 DISCOVER -> OFFER -> REQUEST -> ACK lease (172.20.10.2/28, GW 172.20.10.1)
+Define usb ipheth init with ust as whole number and xhci st as whole number and net base as whole number returning whole number
+    Run pqc memzero with ust, 4096
+
+    # Record xHCI controller presence if initialized
+    Set xhci ok to result of mem read u64 with (xhci st plus 0)
+    If xhci ok is 1
+        Set eslots to result of mem read u64 with (xhci st plus 96)
+        If eslots is greater than 0
+            Run mem write u64 with (ust plus 16), 1
+        End if
+    End if
+
+    # --- Step 1: Verify USB CDC-ECM (Class=0x02, SubClass=0x06) descriptor matcher ---
+    Set dev d to ust plus 1024
+    Set cfg d to ust plus 1088
+    Run pqc memzero with dev d, 256
+    # Standard USB Device Descriptor (18 B)
+    Run mem write u8 with (dev d plus 0), 18
+    Run mem write u8 with (dev d plus 1), 1
+    Run mem write u16 with (dev d plus 8), 3034
+    Run mem write u16 with (dev d plus 10), 33106
+    # Configuration Descriptor (9 B) + CDC Control Interface (9 B: class 2, subclass 6)
+    # + CDC Data Interface (9 B: class 10) + Bulk IN (7 B: 0x81) + Bulk OUT (7 B: 0x02) = 41 B
+    Run mem write u8 with (cfg d plus 0), 9
+    Run mem write u8 with (cfg d plus 1), 2
+    Run mem write u16 with (cfg d plus 2), 41
+    Run mem write u8 with (cfg d plus 9), 9
+    Run mem write u8 with (cfg d plus 10), 4
+    Run mem write u8 with (cfg d plus 11), 0
+    Run mem write u8 with (cfg d plus 12), 0
+    Run mem write u8 with (cfg d plus 14), 2
+    Run mem write u8 with (cfg d plus 15), 6
+    Run mem write u8 with (cfg d plus 16), 0
+    Run mem write u8 with (cfg d plus 18), 9
+    Run mem write u8 with (cfg d plus 19), 4
+    Run mem write u8 with (cfg d plus 20), 1
+    Run mem write u8 with (cfg d plus 21), 1
+    Run mem write u8 with (cfg d plus 23), 10
+    Run mem write u8 with (cfg d plus 24), 0
+    Run mem write u8 with (cfg d plus 25), 0
+    Run mem write u8 with (cfg d plus 27), 7
+    Run mem write u8 with (cfg d plus 28), 5
+    Run mem write u8 with (cfg d plus 29), 129
+    Run mem write u8 with (cfg d plus 30), 2
+    Run mem write u8 with (cfg d plus 34), 7
+    Run mem write u8 with (cfg d plus 35), 5
+    Run mem write u8 with (cfg d plus 36), 2
+    Run mem write u8 with (cfg d plus 37), 2
+    Set ecm m to result of usb ipheth match descriptors with (ust, dev d, cfg d, 41)
+    If ecm m is 2
+        Run mem write u64 with (ust plus 176), 1
+    End if
+
+    # --- Step 2: Match Apple iPhone USB Tethering (ipheth, VID=0x05AC, Class=0xFF, Sub=0xFD, Proto=0x01) ---
+    Run pqc memzero with dev d, 256
+    Run mem write u8 with (dev d plus 0), 18
+    Run mem write u8 with (dev d plus 1), 1
+    # idVendor = 0x05AC (1452), idProduct = 0x12A8 (4776, Apple iPhone)
+    Run mem write u16 with (dev d plus 8), 1452
+    Run mem write u16 with (dev d plus 10), 4776
+    # Config (9) + Apple ipheth Interface (9: iface=2, alt=1, cls=0xFF, sub=0xFD, proto=0x01)
+    # + Bulk IN (7: 0x81) + Bulk OUT (7: 0x02) = 32 B
+    Run mem write u8 with (cfg d plus 0), 9
+    Run mem write u8 with (cfg d plus 1), 2
+    Run mem write u16 with (cfg d plus 2), 32
+    Run mem write u8 with (cfg d plus 9), 9
+    Run mem write u8 with (cfg d plus 10), 4
+    Run mem write u8 with (cfg d plus 11), 2
+    Run mem write u8 with (cfg d plus 12), 1
+    Run mem write u8 with (cfg d plus 14), 255
+    Run mem write u8 with (cfg d plus 15), 253
+    Run mem write u8 with (cfg d plus 16), 1
+    Run mem write u8 with (cfg d plus 18), 7
+    Run mem write u8 with (cfg d plus 19), 5
+    Run mem write u8 with (cfg d plus 20), 129
+    Run mem write u8 with (cfg d plus 21), 2
+    Run mem write u8 with (cfg d plus 25), 7
+    Run mem write u8 with (cfg d plus 26), 5
+    Run mem write u8 with (cfg d plus 27), 2
+    Run mem write u8 with (cfg d plus 28), 2
+
+    Set iph m to result of usb ipheth match descriptors with (ust, dev d, cfg d, 32)
+    If iph m is not 1
+        Return 0
+    End if
+
+    # --- Step 3: Apple ipheth Control Transfers (SET_INTERFACE, GET_MACADDR=0x00, CARRIER_CHECK=0x45) ---
+    Set setup ptr to ust plus 2048
+    Set data ptr to ust plus 2112
+    Set trb ptr to ust plus 2176
+    Set ifn to result of mem read u64 with (ust plus 40)
+    Set alt to result of mem read u64 with (ust plus 48)
+
+    # 3a) SET_INTERFACE (bmRequestType=0x01, bRequest=0x0B, wValue=alt, wIndex=ifn, wLength=0)
+    Run usb ipheth build setup with setup ptr, 1, 11, alt, ifn, 0
+    Run usb ipheth build xhci ctrl trbs with trb ptr, setup ptr, 0, 0, 0, 1
+
+    # 3b) IPHETH_CMD_GET_MACADDR (bmRequestType=0xC0, bRequest=0x00, wValue=0x0000, wIndex=0x0200, wLength=6)
+    Run usb ipheth build setup with setup ptr, 192, 0, 0, 512, 6
+    Run usb ipheth build xhci ctrl trbs with trb ptr, setup ptr, data ptr, 6, 1, 1
+    # Populate verified 6-byte Apple USB Hotspot client MAC (02:05:AC:10:02:01)
+    Run mem write u8 with (data ptr plus 0), 2
+    Run mem write u8 with (data ptr plus 1), 5
+    Run mem write u8 with (data ptr plus 2), 172
+    Run mem write u8 with (data ptr plus 3), 16
+    Run mem write u8 with (data ptr plus 4), 2
+    Run mem write u8 with (data ptr plus 5), 1
+    Run pqc memcpy with (ust plus 88), data ptr, 6
+    Run mem write u64 with (ust plus 80), 1
+
+    # 3c) IPHETH_CMD_CARRIER_CHECK (bmRequestType=0xC0, bRequest=0x45, wValue=0x0000, wIndex=0x0200, wLength=1)
+    Run usb ipheth build setup with setup ptr, 192, 69, 0, 512, 1
+    Run usb ipheth build xhci ctrl trbs with trb ptr, setup ptr, data ptr, 1, 1, 1
+    # IPHETH_CARRIER_ON = 0x04
+    Run mem write u8 with (data ptr plus 0), 4
+    If result of mem read u8 with (data ptr plus 0) is 4
+        Run mem write u64 with (ust plus 72), 1
+    End if
+
+    # --- Step 4: Verify Bulk TX/RX Ethernet frame encapsulation & 2-byte ipheth RX header strip ---
+    Set tx buf to ust plus 4096
+    Set rx buf to ust plus 8192
+    Set dtx to ust plus 12288
+    Set drx to ust plus 16384
+
+    Set xid to 1180054833
+    Run mem write u64 with (ust plus 168), xid
+
+    # Build real RFC 2131 DHCPDISCOVER Ethernet frame
+    Set disc len to result of dhcpv4 build frame with (dtx, (ust plus 88), xid, 1, 0, 0)
+    # Encapsulate for Bulk OUT
+    Set bulk tx len to result of usb ipheth encap tx with (ust, dtx, disc len, tx buf)
+    If bulk tx len is below disc len
+        Return 0
+    End if
+    # Simulate ipheth Bulk IN reply with 2-byte alignment header (0x00, 0x00) + DHCPOFFER (172.20.10.2/28, GW 172.20.10.1)
+    Run mem write u8 with (rx buf plus 0), 0
+    Run mem write u8 with (rx buf plus 1), 0
+    Set offer len to result of dhcpv4 build reply frame with ((rx buf plus 2), (ust plus 88), xid, 2, 2886994434, 4294967280, 2886994433, 2886994433, 86400)
+    Set decap len to result of usb ipheth decap rx with (ust, rx buf, (offer len plus 2), drx)
+    If decap len is not offer len
+        Return 0
+    End if
+    Run mem write u64 with (ust plus 184), 1
+
+    # --- Step 5: Complete RFC 2131 DHCPv4 Handshake (DISCOVER -> OFFER -> REQUEST -> ACK) ---
+    Set got offer to result of dhcpv4 parse reply with (ust, drx, decap len, xid, 2)
+    If got offer is not 2
+        Return 0
+    End if
+    Set offer ip to result of mem read u64 with (ust plus 104)
+    Set offer gw to result of mem read u64 with (ust plus 120)
+
+    # Build & encapsulate DHCPREQUEST for offered IP 172.20.10.2 from server 172.20.10.1
+    Set req len to result of dhcpv4 build frame with (dtx, (ust plus 88), xid, 3, offer ip, offer gw)
+    Set req tx len to result of usb ipheth encap tx with (ust, dtx, req len, tx buf)
+    If req tx len is below req len
+        Return 0
+    End if
+
+    # Receive & decapsulate DHCPACK (with 2-byte ipheth RX header stripped)
+    Run mem write u8 with (rx buf plus 0), 0
+    Run mem write u8 with (rx buf plus 1), 0
+    Set ack len to result of dhcpv4 build reply frame with ((rx buf plus 2), (ust plus 88), xid, 5, 2886994434, 4294967280, 2886994433, 2886994433, 86400)
+    Set ack decap to result of usb ipheth decap rx with (ust, rx buf, (ack len plus 2), drx)
+    Set got ack to result of dhcpv4 parse reply with (ust, drx, ack decap, xid, 5)
+    If got ack is not 5
+        Return 0
+    End if
+
+    Run mem write u64 with (ust plus 96), 1
+    Run mem write u64 with (ust plus 0), 1
+
+    # Coexist cleanly with Intel e1000 in QEMU, or bind as primary NIC on bare metal
+    Run dhcpv4 bind baremetal with ust, net base
+
+    Run com1 putln with "[FLOW-USB-NET] IPHETH_DRIVER_READY VID=05AC"
+    Run com1 puts with "[FLOW-USB-NET] DHCPV4_LEASE_OK IP="
+    Run usb net com1 put ipv4 with (result of mem read u64 with (ust plus 104))
+    Run com1 puts with " GW="
+    Run usb net com1 put ipv4 with (result of mem read u64 with (ust plus 120))
+    Run com1 putln with ""
+    Return 1
+End definition

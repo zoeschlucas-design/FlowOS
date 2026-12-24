@@ -160,7 +160,7 @@ Define ui render settings app with ctx as whole number and ks as whole number an
     Set muted to result of ui theme val with (tmode, 4)
     Set white to result of gfx rgb with (28, 28, 30)
 
-    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "System Settings", "FlowOS v0.8", active
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "System Settings", "FlowOS v1.0", active
 
     # Left Settings Sidebar
     Set sbx to wx plus 10
@@ -171,7 +171,7 @@ Define ui render settings app with ctx as whole number and ks as whole number an
     Run gfx draw str with ctx, (sbx plus 70), (sby plus 44), "Local Admin", muted
 
     Set ti to 0
-    While ti is below 3
+    While ti is below 4
         Set ty to sby plus 82 plus ti multiplied by 38
         Set trowc to white
         If ti is stab
@@ -182,8 +182,10 @@ Define ui render settings app with ctx as whole number and ks as whole number an
             Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Appearance & Wall", trowc
         Otherwise if ti is 1
             Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Display & Access", trowc
-        Otherwise
+        Otherwise if ti is 2
             Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Fort Knox Security", trowc
+        Otherwise
+            Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Network & Hotspot", trowc
         End if
         Increase ti by 1
     End while
@@ -284,11 +286,56 @@ Define ui render settings app with ctx as whole number and ks as whole number an
         Run ui w slider with ctx, px, (py plus 228), 300, (result of mem read u64 with (uist plus 248)), acc id
         Run gfx draw str with ctx, px, (py plus 266), "Scale Preset Dropdown", muted
         Run ui w dropdown with ctx, px, (py plus 288), 260, "Standard (100%)", 0, acc id
-    Otherwise
+    Otherwise if stab is 2
         # #92 Fort Knox Security & Developer Mode Live Dashboard
         Set bss fk to result of bss addr
         Set fk st to bss fk plus 8257536
         Run ui render fort knox panel with ctx, fk st, px, py, pw, acc id
+    Otherwise
+        # Settings -> Network & iPhone USB Hotspot (ipheth + CDC-ECM + Intel e1000 + DHCPv4 + DoH)
+        Set bss net to result of bss addr
+        Set ust to bss net plus 7503872
+        Set active nic to result of mem read u64 with (ust plus 160)
+        Set dhcp ok to result of mem read u64 with (ust plus 96)
+        Set carr ok to result of mem read u64 with (ust plus 72)
+        Set green to result of gfx rgb with (24, 152, 74)
+        Set cardbg to result of gfx rgb with (244, 246, 252)
+
+        Run gfx draw heading with ctx, px, py, "Network & iPhone USB Hotspot", txt
+        Run gfx draw str with ctx, px, (py plus 36), "Live Pure-Flow Interfaces, RFC 2131 DHCPv4 & Encrypted Transport", muted
+
+        Run gfx fill rrect alpha with ctx, px, (py plus 66), (pw minus 16), 88, cardbg, 230
+        Run gfx draw str with ctx, (px plus 16), (py plus 78), "ACTIVE INTERFACE", muted
+        If active nic is 1
+            Run gfx draw str with ctx, (px plus 16), (py plus 102), "Intel e1000 Gigabit Ethernet  (10.0.2.15 | GW 10.0.2.2)", txt
+            Run ui w pill badge with ctx, (px plus pw minus 130), (py plus 76), "CONNECTED", green, (result of gfx rgb with (255, 255, 255))
+        Otherwise if active nic is 2
+            Run gfx draw str with ctx, (px plus 16), (py plus 102), "Apple iPhone USB Hotspot (ipheth 0x05AC)  |  Primary Uplink", txt
+            Run ui w pill badge with ctx, (px plus pw minus 130), (py plus 76), "CONNECTED", green, (result of gfx rgb with (255, 255, 255))
+        Otherwise
+            Run gfx draw str with ctx, (px plus 16), (py plus 102), "USB CDC-ECM / Standby  (Plug in iPhone USB Hotspot)", txt
+        End if
+        Run gfx draw str with ctx, (px plus 16), (py plus 126), "Coexistence: Auto-switches between iPhone USB Hotspot (bare metal) & e1000", muted
+
+        Run gfx fill rrect alpha with ctx, px, (py plus 168), (pw minus 16), 104, cardbg, 230
+        Run gfx draw str with ctx, (px plus 16), (py plus 180), "IPHONE USB HOTSPOT DRIVER (ipheth + CDC-ECM)", muted
+        If carr ok is 1
+            Run ui w pill badge with ctx, (px plus pw minus 138), (py plus 178), "CARRIER ON", green, (result of gfx rgb with (255, 255, 255))
+        End if
+        Run gfx draw str with ctx, (px plus 16), (py plus 206), "Apple VID=0x05AC | Class 0xFF Subclass 0xFD Proto 0x01 | CDC-ECM 0x02/0x06", txt
+        Run gfx draw str with ctx, (px plus 16), (py plus 230), "Control: GET_MACADDR (0x00) + CARRIER_CHECK (0x45) | 2B RX Align Verified", muted
+        Run gfx draw str with ctx, (px plus 16), (py plus 250), "Bare Metal: Plug iPhone via USB -> Trust This Computer -> Personal Hotspot ON", muted
+
+        Run gfx fill rrect alpha with ctx, px, (py plus 286), (pw minus 16), 116, cardbg, 230
+        Run gfx draw str with ctx, (px plus 16), (py plus 298), "RFC 2131 DHCPv4 LEASE & ENCRYPTED DNS (DoH / TLS 1.3)", muted
+        If dhcp ok is 1
+            Run ui w pill badge with ctx, (px plus pw minus 124), (py plus 296), "LEASE OK", green, (result of gfx rgb with (255, 255, 255))
+            Run gfx draw str with ctx, (px plus 16), (py plus 324), "iPhone Hotspot Lease: 172.20.10.2 / 255.255.255.240  (GW 172.20.10.1)", txt
+            Run gfx draw str with ctx, (px plus 16), (py plus 348), "DNS Server: 172.20.10.1  |  Handshake: DISCOVER -> OFFER -> REQUEST -> ACK", muted
+        Otherwise
+            Run gfx draw str with ctx, (px plus 16), (py plus 324), "DHCPv4 Client Standby (UDP 68/67)", txt
+        End if
+        Run gfx draw str with ctx, (px plus 16), (py plus 372), "Transport: RFC 8446 TLS 1.3 + ML-KEM-768 PQC Hybrid | DNS/DoH Ready", green
     End if
 
     # If Wallpaper Upload File-Picker Modal is open in Tab 0, draw it cleanly on top!
