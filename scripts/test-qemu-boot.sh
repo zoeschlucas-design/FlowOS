@@ -556,4 +556,148 @@ done
 echo "PASS: Suite 4 verified ALL Milestone 5 bare-metal drivers (USB xHCI/HID, NVMe R/W, AHCI, Ring-3 ELF, X.509+PQC)!"
 echo "=== SUITE 4 (MILESTONE 5) SERIAL LOG ==="
 cat "$SERIAL4"
-echo "ALL MILESTONE 1-5 PURE-FLOW FLOWOS CHECKS PASSED!"
+
+echo "=== [Test 5/5] Bare-Metal Disk Installer + GPT/FAT32 Host Check + USB-Detached Cold-Boot from Installed AHCI SSD ==="
+SERIAL5A="build/verify/serial-install.log"
+SERIAL5B="build/verify/serial-ssd-boot.log"
+INSTALLED_SSD="build/verify/installed-ssd.img"
+MON_SOCK5="build/verify/mon5.sock"
+rm -f "$SERIAL5A" "$SERIAL5B" "$INSTALLED_SSD" "$MON_SOCK5" build/verify/flow-installer.ppm build/verify/flow-settings-v13.ppm
+dd if=/dev/zero of="$INSTALLED_SSD" bs=1M count=128 status=none
+cp "$OVMF_VARS_SRC" build/verify/OVMF_VARS_S5A.fd
+
+qemu-system-x86_64 \
+    -machine q35 -cpu max -smp 4 -m 512M -display none -no-reboot -vga std \
+    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+    -drive if=pflash,format=raw,file=build/verify/OVMF_VARS_S5A.fd \
+    -drive format=raw,file=build/flowos.img \
+    -device ich9-ahci,id=ahci0 \
+    -drive file="$INSTALLED_SSD",if=none,id=instssd,format=raw \
+    -device ide-hd,drive=instssd,bus=ahci0.0 \
+    -serial "file:$SERIAL5A" \
+    -monitor "unix:$MON_SOCK5,server,nowait" &
+QEMU_PID=$!
+
+python3 - "$MON_SOCK5" "$SERIAL5A" <<'PYEOF'
+import os, socket, sys, time
+from PIL import Image
+
+mon_sock, serial_log = sys.argv[1], sys.argv[2]
+for _ in range(100):
+    if os.path.exists(mon_sock):
+        break
+    time.sleep(0.1)
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(mon_sock)
+s.settimeout(2.0)
+try:
+    s.recv(4096)
+except Exception:
+    pass
+
+def send_mon(cmd):
+    s.sendall((cmd + "\n").encode())
+    time.sleep(0.08)
+    try:
+        s.recv(4096)
+    except Exception:
+        pass
+
+keymap = {" ": "spc", "-": "minus", ".": "dot", "/": "slash"}
+def type_cmd(txt):
+    for ch in txt:
+        send_mon(f"sendkey {keymap.get(ch, ch)}")
+    send_mon("sendkey ret")
+
+def wait_marker(marker, timeout_s=90.0):
+    t = time.time()
+    while time.time() - t < timeout_s:
+        if os.path.exists(serial_log):
+            data = open(serial_log, errors="replace").read()
+            if marker in data:
+                return data
+        time.sleep(0.15)
+    cur = open(serial_log, errors="replace").read() if os.path.exists(serial_log) else "(no log)"
+    raise RuntimeError(f"Timed out waiting for {marker}. Log:\n" + cur)
+
+wait_marker("[FLOW-KERNEL] READY_INTERACTIVE", 90.0)
+time.sleep(0.5)
+# Step through OOBE (4 steps -> Home Screen)
+for _ in range(4):
+    send_mon("sendkey ret")
+    time.sleep(0.25)
+wait_marker("[FLOW-UI] HOME_SCREEN_RENDERED", 20.0)
+time.sleep(0.3)
+
+# Capture refreshed Settings -> System & About with v1.3.0 crisp compact typography
+type_cmd("open about")
+wait_marker("[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK", 15.0)
+time.sleep(0.4)
+send_mon("screendump build/verify/flow-settings-v13.ppm")
+time.sleep(0.25)
+if os.path.exists("build/verify/flow-settings-v13.ppm"):
+    Image.open("build/verify/flow-settings-v13.ppm").save("docs/verification/flow-settings-system-about.png")
+    print("Saved docs/verification/flow-settings-system-about.png")
+
+# Run real pure-Flow Bare-Metal Disk Installer onto blank 128 MiB AHCI SATA SSD
+type_cmd("install-disk auto confirm")
+wait_marker("[FLOW-INSTALL] DISK_INSTALL_OK", 120.0)
+time.sleep(0.5)
+send_mon("screendump build/verify/flow-installer.ppm")
+time.sleep(0.25)
+if os.path.exists("build/verify/flow-installer.ppm"):
+    Image.open("build/verify/flow-installer.ppm").save("docs/verification/flow-installer.png")
+    print("Saved docs/verification/flow-installer.png")
+
+send_mon("quit")
+s.close()
+PYEOF
+
+wait "$QEMU_PID" 2>/dev/null || true
+QEMU_PID=""
+
+for m in \
+    '[FLOW-INSTALL] DISKS_ENUMERATED COUNT=' \
+    '[FLOW-INSTALL] GPT_WRITTEN CRC32_OK' \
+    '[FLOW-INSTALL] FAT32_ESP_FORMATTED FILES=5' \
+    '[FLOW-INSTALL] VAULTFS_PART_READY' \
+    '[FLOW-INSTALL] DISK_INSTALL_OK'
+do
+    grep -Fq "$m" "$SERIAL5A" || { echo "FAIL: Suite 5A missing $m"; cat "$SERIAL5A"; exit 1; }
+done
+
+echo "--- Verifying installed SSD GPT with sgdisk -v & FAT32 ESP with mdir ---"
+SGDISK_BIN="$(PATH="$PATH:/sbin:/usr/sbin" command -v sgdisk)"
+"$SGDISK_BIN" -v "$INSTALLED_SSD" | tee build/verify/sgdisk-v.log
+grep -Fq 'No problems found' build/verify/sgdisk-v.log || { echo "FAIL: sgdisk -v reported errors on installed SSD"; exit 1; }
+"$SGDISK_BIN" -p "$INSTALLED_SSD"
+mdir -i "${INSTALLED_SSD}@@1048576" ::/ ::/EFI/BOOT ::/EFI/FLOWOS | tee build/verify/mdir-esp.log
+grep -Fq 'BOOTX64  EFI' build/verify/mdir-esp.log || { echo "FAIL: BOOTX64.EFI missing on installed FAT32 ESP"; exit 1; }
+grep -Fq 'KERNEL   ELF' build/verify/mdir-esp.log || { echo "FAIL: KERNEL.ELF missing on installed FAT32 ESP"; exit 1; }
+grep -Fq 'KERNEL   SIG' build/verify/mdir-esp.log || { echo "FAIL: KERNEL.SIG missing on installed FAT32 ESP"; exit 1; }
+
+echo "--- Cold-booting QEMU with USB DETACHED (ONLY installed-ssd.img on AHCI SATA!) ---"
+cp "$OVMF_VARS_SRC" build/verify/OVMF_VARS_S5B.fd
+timeout 90 qemu-system-x86_64 \
+    -machine q35 -cpu max -smp 4 -m 512M -display none -no-reboot -vga std \
+    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+    -drive if=pflash,format=raw,file=build/verify/OVMF_VARS_S5B.fd \
+    -device ich9-ahci,id=ahci0 \
+    -drive file="$INSTALLED_SSD",if=none,id=instssd,format=raw \
+    -device ide-hd,drive=instssd,bus=ahci0.0 \
+    -serial "file:$SERIAL5B" >/dev/null 2>&1 || true
+
+for m in \
+    '[FLOW-BIOS] PQC_SIG_VERIFIED' \
+    '[FLOW-AHCI] VAULTFS_GPT_PART_FOUND' \
+    '[FLOW-KERNEL] VAULTFS_MOUNTED' \
+    '[FLOW-KERNEL] READY_INTERACTIVE'
+do
+    grep -Fq "$m" "$SERIAL5B" || { echo "FAIL: Suite 5B (USB-detached SSD boot) missing $m"; cat "$SERIAL5B"; exit 1; }
+done
+echo "PASS: Suite 5 verified Pure-Flow GPT + FAT32 ESP install, sgdisk -v zero errors, and USB-DETACHED standalone AHCI SSD cold boot!"
+echo "=== SUITE 5B (USB-DETACHED INSTALLED SSD BOOT) SERIAL LOG ==="
+cat "$SERIAL5B"
+
+echo "ALL 5 PURE-FLOW FLOWOS v1.3.0 VERIFICATION SUITES PASSED!"

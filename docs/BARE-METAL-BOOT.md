@@ -112,3 +112,24 @@ Target: Intel Xeon D-2143IT (8 cores / 16 threads), 64 GB DDR4 ECC, 960 GB M.2 S
 | **Built-in Wi-Fi / Bluetooth** | **Not yet supported** | Planned post-v1.0; use **iPhone USB Hotspot** over USB cable today. |
 | **GPU 3D Hardware Acceleration** | **Software 2D/Glass** | Uses CPU-rendered 32-bit BGRA Liquid Glass compositing over UEFI GOP framebuffer (works on Intel, AMD, and NVIDIA GPUs with zero proprietary drivers). |
 | **Audio (HDA / USB Audio)** | **Not yet supported** | Visual FlowMedia photo/video playback works; hardware audio output is planned post-v1.0. |
+
+
+## Installing FlowOS v1.3.0 Permanently onto an Internal SSD (Unplugged USB)
+
+FlowOS v1.3.0 includes a 100% pure-Flow **Bare-Metal Disk Installer & GPT Partition Manager** (`kernel/gpt_installer.flow` + `kernel/ui_installer.flow`):
+
+1. **Boot the Live USB:** Flash `flowos.img` onto a USB drive and boot via UEFI (on Lenovo ThinkSystem SE350 / Pixel, press **F12** at POST and select the UEFI USB device).
+2. **Open the Disk Installer:**
+   - On the OOBE Welcome screen, click **Install FlowOS to Disk**, **or**
+   - From the desktop, open **Settings → Install FlowOS**, **or**
+   - In the Terminal, run `install-os` (or `ui-installer`).
+3. **Select Your Target Internal SSD:**
+   - The left panel lists all detected physical **NVMe**, **AHCI SATA** (including Pixel's 960 GB M.2 SATA SSD), and **ATA** drives with model and capacity.
+   - The right panel displays the existing **GPT / MBR partition table** (`EFI System`, `Windows / Basic Data`, `Microsoft Reserved`, `Linux Filesystem`, `FlowOS VaultFS`).
+4. **Manage Partitions or Install FlowOS:**
+   - Use **Delete Partition** or **New Partition** to manage individual GPT entries (Primary & Backup GPT headers and IEEE 802.3 CRC32 checksums are updated automatically).
+   - Click **Install FlowOS** to open the mandatory destructive-write confirmation modal, then click **Confirm Erase** to:
+     - Write a standards-compliant **Protective MBR + Primary/Backup GPT** with valid IEEE 802.3 CRC32 checksums:
+       - **Partition 1 (`EF00` `FlowOS ESP`, 64 MiB, LBA 2048):** Formatted in pure Flow as **FAT32** containing `/EFI/BOOT/BOOTX64.EFI`, `/EFI/FLOWOS/KERNEL.ELF`, `/EFI/FLOWOS/KERNEL.SIG`, `/KERNEL.ELF`, and `/KERNEL.SIG`.
+       - **Partition 2 (`FlowOS VaultFS`, remaining disk space):** Initialized with an encrypted **XChaCha20-Poly1305 VaultFS v3** superblock.
+5. **Unplug USB & Cold-Boot Standalone:** When **Installation Complete - Remove USB drive and restart** appears at 100%, power off, unplug the USB stick, and boot directly from the internal SSD!

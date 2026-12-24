@@ -491,7 +491,8 @@ Define ui render oobe with ctx as whole number and ks as whole number and oobe s
         Run gfx draw str with ctx, 272, 376, "Everything is ready. Press Enter to launch your desktop.", white
     End if
 
-    Run gfx draw btn3d with ctx, 592, 560, 176, 40, 42, 134, 248, 22, 86, 198, "Continue ->"
+    Run gfx draw btn3d with ctx, 272, 560, 212, 40, 88, 96, 112, 64, 72, 86, "Install FlowOS to Disk"
+    Run gfx draw btn3d with ctx, 564, 560, 204, 40, 42, 134, 248, 22, 86, 198, "Continue Live USB ->"
     Run gfx present with ctx
 End definition
 

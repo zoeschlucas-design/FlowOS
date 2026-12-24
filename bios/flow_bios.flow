@@ -133,7 +133,8 @@ Define efi main with image handle as whole number and system table as whole numb
     Set sig buf to bss plus 20480
     Set mmap buf to bss plus 40960
     Set kern buf to bss plus 131072
-    Set bbuf to bss plus 1310720
+    Set efi buf to bss plus 2228224
+    Set bbuf to bss plus 2752512
 
     # Verify UEFI System Table signature ("IBI SYST")
     Set bs to result of mem read u64 with (system table plus 96)
@@ -294,10 +295,11 @@ Define efi main with image handle as whole number and system table as whole numb
 
     # 4. Load KERNEL.ELF and KERNEL.SIG
     Run com1 putln with "[FLOW-BIOS] LOADING_KERNEL"
-    Set ksize to result of bios read esp file with (root, "/EFI/FLOWOS/KERNEL.ELF", kern buf, 1048576, vars plus 256)
+    Set ksize to result of bios read esp file with (root, "/EFI/FLOWOS/KERNEL.ELF", kern buf, 2097152, vars plus 256)
     If ksize is at most 64
-        Set ksize to result of bios read esp file with (root, "/KERNEL.ELF", kern buf, 1048576, vars plus 256)
+        Set ksize to result of bios read esp file with (root, "/KERNEL.ELF", kern buf, 2097152, vars plus 256)
     End if
+    Set efi size to result of bios read esp file with (root, "/EFI/BOOT/BOOTX64.EFI", efi buf, 524288, vars plus 256)
     If ksize is at most 64
         Run com1 putln with "[FLOW-BIOS] ERR_READ_KERNEL"
         Return 6
@@ -436,6 +438,13 @@ Define efi main with image handle as whole number and system table as whole numb
     # Boot attestation: SHA3-256(KERNEL.ELF) + verified SLH-DSA PK
     Run pqc memcpy with (boot info plus 96), ksha, 32
     Run pqc memcpy with (boot info plus 128), pk32, 32
+    # v1.3.0 Boot payload handoff for pure-Flow Bare-Metal Disk Installer
+    Run mem write u64 with (boot info plus 960), efi buf
+    Run mem write u64 with (boot info plus 968), efi size
+    Run mem write u64 with (boot info plus 976), kern buf
+    Run mem write u64 with (boot info plus 984), ksize
+    Run mem write u64 with (boot info plus 992), sig buf
+    Run mem write u64 with (boot info plus 1000), ssize
 
     # 8. ExitBootServices (retry up to 4 times per UEFI spec)
     Set ebs fn to result of mem read u64 with (bs plus 232)

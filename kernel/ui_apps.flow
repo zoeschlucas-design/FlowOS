@@ -160,7 +160,7 @@ Define ui render settings app with ctx as whole number and ks as whole number an
     Set muted to result of ui theme val with (tmode, 4)
     Set white to result of gfx rgb with (28, 28, 30)
 
-    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "System Settings", "FlowOS v1.2 Pixel", active
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "System Settings", "FlowOS v1.3.0", active
 
     # Left Settings Sidebar
     Set sbx to wx plus 10
@@ -171,7 +171,7 @@ Define ui render settings app with ctx as whole number and ks as whole number an
     Run gfx draw str with ctx, (sbx plus 70), (sby plus 44), "Local Admin", muted
 
     Set ti to 0
-    While ti is below 5
+    While ti is below 6
         Set ty to sby plus 82 plus ti multiplied by 38
         Set trowc to white
         If ti is stab
@@ -186,8 +186,10 @@ Define ui render settings app with ctx as whole number and ks as whole number an
             Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Fort Knox Security", trowc
         Otherwise if ti is 3
             Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Network & Hotspot", trowc
-        Otherwise
+        Otherwise if ti is 4
             Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "System & About", trowc
+        Otherwise
+            Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Install FlowOS", trowc
         End if
         Increase ti by 1
     End while
@@ -350,7 +352,7 @@ Define ui render settings app with ctx as whole number and ks as whole number an
         Set cardbg to result of gfx rgb with (244, 246, 252)
 
         Run gfx draw heading with ctx, px, py, "System & Bare-Metal Hardware", txt
-        Run gfx draw str with ctx, px, (py plus 36), "FlowOS v1.2.0  |  Lenovo ThinkSystem SE350 (Pixel) Ready", muted
+        Run gfx draw str with ctx, px, (py plus 36), "FlowOS v1.3.0  |  Bare-Metal Installer & Pixel Ready", muted
 
         Run gfx fill rrect alpha with ctx, px, (py plus 66), (pw minus 16), 96, cardbg, 230
         Run gfx draw str with ctx, (px plus 16), (py plus 78), "PROCESSOR & MULTICORE SMP (ACPI MADT + LOCAL APIC)", muted

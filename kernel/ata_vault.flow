@@ -188,10 +188,21 @@ Define vault blk write with nvme st as whole number and lba as whole number and 
     Return result of ata write sector with (lba, src512)
 End definition
 
+Define vault blk base lba with nvme st as whole number returning whole number
+    If nvme st is not 0 and result of mem read u64 with (nvme st plus 0) is 1
+        Return result of mem read u64 with (nvme st plus 240)
+    End if
+    If nvme st is not 0 and result of mem read u64 with (nvme st plus 112) is 1
+        Return result of mem read u64 with (nvme st plus 224)
+    End if
+    Return 0
+End definition
+
 Define vault disk store any with nvme st as whole number and vfs base as whole number and dkey as whole number and dbuf as whole number and scr as whole number returning whole number
     If result of vault blk ready with (nvme st) is 0
         Return 0
     End if
+    Set base lba to result of vault blk base lba with (nvme st)
     Run pqc memzero with dbuf, 6656
     Run mem write u64 with (dbuf plus 0), 3626318868538641478
     Run mem write u64 with (dbuf plus 8), 3
@@ -205,7 +216,7 @@ Define vault disk store any with nvme st as whole number and vfs base as whole n
     Run aead xchacha20 poly1305 seal with dkey, (dbuf plus 24), dbuf, 24, vfs base, 6144, (dbuf plus 512), (dbuf plus 48), scr
     Set s to 0
     While s is below 13
-        If result of vault blk write with (nvme st, s, dbuf plus s multiplied by 512) is 0
+        If result of vault blk write with (nvme st, (base lba plus s), dbuf plus s multiplied by 512) is 0
             Return 0
         End if
         Increase s by 1
@@ -217,7 +228,8 @@ Define vault disk load any with nvme st as whole number and vfs base as whole nu
     If result of vault blk ready with (nvme st) is 0
         Return 0
     End if
-    If result of vault blk read with (nvme st, 0, dbuf) is 0
+    Set base lba to result of vault blk base lba with (nvme st)
+    If result of vault blk read with (nvme st, base lba, dbuf) is 0
         Return 0
     End if
     Set magic to result of mem read u64 with (dbuf plus 0)
@@ -228,7 +240,7 @@ Define vault disk load any with nvme st as whole number and vfs base as whole nu
     End if
     Set s to 1
     While s is below 13
-        If result of vault blk read with (nvme st, s, dbuf plus s multiplied by 512) is 0
+        If result of vault blk read with (nvme st, (base lba plus s), dbuf plus s multiplied by 512) is 0
             Return 0
         End if
         Increase s by 1

@@ -2,14 +2,14 @@
 from PIL import Image, ImageDraw, ImageFont
 
 FACES = [
-    (0, "/usr/share/fonts/truetype/sand-box/custom/Pretendard/Pretendard-Medium.otf", 15),
-    (1, "/usr/share/fonts/truetype/sand-box/custom/Pretendard/Pretendard-SemiBold.otf", 26),
+    (0, "/usr/share/fonts/truetype/sand-box/custom/Pretendard/Pretendard-Medium.otf", 13),
+    (1, "/usr/share/fonts/truetype/sand-box/custom/Pretendard/Pretendard-SemiBold.otf", 18),
 ]
 
 OUT_PATH = "/workspace/flowos/shared/flow_font.flow"
 
 lines = []
-lines.append("# Pure-Flow Smooth Anti-Aliased Proportional Sans-Serif Font (Pretendard Medium 15px + SemiBold 26px)")
+lines.append("# Pure-Flow Smooth Anti-Aliased Proportional Sans-Serif Font (Pretendard Medium 13px + SemiBold 18px)")
 lines.append("# 100% Pure Flow — 4-bit smooth alpha (16 anti-aliasing levels).")
 lines.append("")
 lines.append("Define flow font unpack chunk with dst as whole number and off as whole number and s as text")

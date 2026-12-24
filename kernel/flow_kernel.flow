@@ -580,6 +580,8 @@ Define ui render desktop with ctx as whole number and ks as whole number
         Set app nm to "FlowWord"
     Otherwise if view id is 9
         Set app nm to "FlowCode"
+    Otherwise if view id is 10
+        Set app nm to "Install FlowOS"
     End if
     Run ui draw macos menubar with ctx, ks, app nm, oobe st
 
@@ -600,6 +602,8 @@ Define ui render desktop with ctx as whole number and ks as whole number
         Run ui render word app with ctx, ks
     Otherwise if view id is 9
         Run ui render flowcode app with ctx, ks
+    Otherwise if view id is 10
+        Run ui render installer app with ctx, ks, 72, 46, 880, 618, 1
     Otherwise
         Run ui render multiwin workspace with ctx, ks
     End if
@@ -907,7 +911,11 @@ Define kernel main with boot info as whole number
     Run mem write u64 with (ks plus 128), tls st
     Run mem write u64 with (ks plus 136), oobe st
     Run mem write u64 with (ks plus 144), dom buf
+    Set inst st to result of inst init with (pmm st, boot info, nvme st, dkey, vfs base, scr)
     Run mem write u64 with (ks plus 152), uist
+    Run mem write u64 with (ks plus 160), pmm st
+    Run mem write u64 with (ks plus 168), nvme st
+    Run mem write u64 with (ks plus 176), inst st
     Run ui render desktop with gfx ctx, ks
     Run com1 putln with "[FLOW-KERNEL] DESKTOP_RENDERED"
     Run com1 putln with "[FLOW-KERNEL] READY_INTERACTIVE"
@@ -956,14 +964,31 @@ Define kernel main with boot info as whole number
                             Otherwise if my is at least 454 and my is at most 536
                                 Set view id to 3
                             End if
-                        Otherwise if result of band with (btns, 1) is not 0 and view id is 3 and mx is at least 90 and mx is at most 270 and my is at least 174 and my is below 364
-                            # Settings sidebar rows: 5 tabs at y = 174 + ti*38, height 30
+                        Otherwise if result of band with (btns, 1) is not 0 and result of mem read u64 with (oobe st plus 0) is 0 and mx is at least 272 and mx is at most 484 and my is at least 560 and my is at most 600
+                            Run mem write u64 with (oobe st plus 0), 2
+                            If inst st is not 0
+                                Set dc0 to result of inst enumerate disks with (inst st)
+                            End if
+                            Set view id to 10
+                            Run com1 putln with "[FLOW-INSTALL] UI_RENDERED_OK"
+                        Otherwise if result of band with (btns, 1) is not 0 and view id is 10
+                            Set iclk to result of ui installer handle click with (inst st, mx, my)
+                        Otherwise if result of band with (btns, 1) is not 0 and view id is 3 and mx is at least 90 and mx is at most 270 and my is at least 174 and my is below 402
+                            # Settings sidebar rows: 6 tabs at y = 174 + ti*38, height 30
                             Set sti to result of gfx idiv with ((my minus 174), 38)
-                            If sti is at most 4 and (my minus 174) minus sti multiplied by 38 is below 30
-                                Run mem write u64 with (uist plus 376), sti
-                                Run mem write u64 with (wpm st plus 16), 0
-                                If sti is 4
-                                    Run com1 putln with "[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK"
+                            If sti is at most 5 and (my minus 174) minus sti multiplied by 38 is below 30
+                                If sti is 5
+                                    If inst st is not 0
+                                        Set dc1 to result of inst enumerate disks with (inst st)
+                                    End if
+                                    Set view id to 10
+                                    Run com1 putln with "[FLOW-INSTALL] UI_RENDERED_OK"
+                                Otherwise
+                                    Run mem write u64 with (uist plus 376), sti
+                                    Run mem write u64 with (wpm st plus 16), 0
+                                    If sti is 4
+                                        Run com1 putln with "[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK"
+                                    End if
                                 End if
                             End if
                         Otherwise if result of band with (btns, 1) is not 0 and view id is 6 and mx is at least 132 and mx is at most 220
@@ -1273,6 +1298,32 @@ Define kernel main with boot info as whole number
                     Set view id to 3
                     Run term push line with term base, "Switched view -> Settings: System & About"
                     Run com1 putln with "[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK"
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "install-os") is 1 or result of k str eq mem with (cmd buf, cmd len, "ui-installer") is 1 or result of k str eq mem with (cmd buf, cmd len, "open installer") is 1
+                    Run mem write u64 with (uist plus 152), 0
+                    Run mem write u64 with (uist plus 216), 0
+                    If inst st is not 0
+                        Set dc2 to result of inst enumerate disks with (inst st)
+                    End if
+                    Set view id to 10
+                    Run term push line with term base, "Opened Bare-Metal Disk Installer & GPT Manager"
+                    Run com1 putln with "[FLOW-INSTALL] UI_RENDERED_OK"
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "install-disk 0 confirm") is 1 or result of k str eq mem with (cmd buf, cmd len, "install-disk 1 confirm") is 1 or result of k str eq mem with (cmd buf, cmd len, "install-disk 2 confirm") is 1 or result of k str eq mem with (cmd buf, cmd len, "install-disk auto confirm") is 1
+                    Run mem write u64 with (uist plus 152), 0
+                    Run mem write u64 with (uist plus 216), 0
+                    If inst st is not 0
+                        Set dc3 to result of inst enumerate disks with (inst st)
+                        Set tidx to result of mem read u64 with (inst st plus 16)
+                        If result of k str eq mem with (cmd buf, cmd len, "install-disk 0 confirm") is 1
+                            Set tidx to 0
+                        Otherwise if result of k str eq mem with (cmd buf, cmd len, "install-disk 1 confirm") is 1
+                            Set tidx to 1
+                        Otherwise if result of k str eq mem with (cmd buf, cmd len, "install-disk 2 confirm") is 1
+                            Set tidx to 2
+                        End if
+                        Set iok to result of inst install flowos disk with (inst st, tidx)
+                    End if
+                    Set view id to 10
+                    Run term push line with term base, "FlowOS bare-metal disk install finished"
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "wallpaper-picker") is 1
                     Run mem write u64 with (uist plus 88), 0
                     Run mem write u64 with (uist plus 96), 0
