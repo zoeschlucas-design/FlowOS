@@ -72,3 +72,9 @@ FlowOS `KERNEL.ELF` is compiled by `flowc_bare` (`bare-elf64`) with a fixed **8 
 - **`inst_st` (Dynamic UEFI PMM Allocation, 128 KiB = 32 contiguous 4 KiB pages):** Holds the Disk Installer state, 8-disk enumerator table, 16-partition parsed GPT/MBR table, 16 KiB GPT entry array, 1 KiB IEEE 802.3 CRC32 table, and 64 KiB FAT32 active FAT staging buffer. Pointer stored at `ks+176` (0 bytes added to static kernel `.bss`).
 - **`nvme_st+216..1023` (Existing 64 KiB `nvme_st` reserve):** Stores AHCI PMM DMA workspace pointer (`+216`), active AHCI VaultFS GPT partition base LBA (`+224`), NVMe namespace sector count (`+232`), NVMe VaultFS GPT base LBA (`+240`), AHCI disk count (`+248`), and up to 8 enumerated AHCI SATA drive entries at `+256..+1023` (96 B each).
 - **Compact Typography (`font_ptr`):** Regenerated `shared/flow_font.flow` at 13 px Pretendard Medium + 18 px SemiBold, reducing `font_ptr` usage from `32,284` B to `19,965` B (saving `12.3 KiB` inside `0x710000..0x717FFF`).
+
+## v1.4.0 Dynamic PMM Allocation — FlowWin Core (Zero Static `.bss` Growth)
+
+- **`fw_st` (256 KiB / 64 PMM pages, pointer stored at `ks + 184`):** Coroutine CPU context, MS-x64 IAT trampoline thunks, 4 KiB Windows x86-64 TEB (`IA32_GS_BASE`), 4 KiB PEB, 16-slot virtual file handle table, 32-slot `VirtualAlloc` tracker, 64 KiB Win64 stack, and 64 KiB default Process Heap.
+- **PE32+ Loaded Images:** Dynamically allocated per-process via `pmm_alloc_contiguous` and freed via `pmm_free_page` on `ExitProcess`.
+- **UEFI Boot Handoff (`boot_info + 1008/+1016`):** `BOOTX64.EFI` stages `/EFI/FLOWOS/HELLO.EXE` at BIOS BSS `+5898240` (64 KiB, zero overlap with BIOS backbuffer/font).

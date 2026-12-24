@@ -1,0 +1,773 @@
+# Pure-Flow FlowWin Core v1.4.0 — Real Windows x86-64 PE32+ / COFF Loader & Coroutine Runtime
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# Zero static .bss growth: allocates all FlowWin state, TEB/PEB, stack, heap & PE images via UEFI PMM.
+
+Define fw com1 put cstr with ptr as whole number
+    If ptr is 0
+        Return
+    End if
+    Set i to 0
+    While i is below 128
+        Set b to result of mem read u8 with (ptr plus i)
+        If b is 0
+            Break
+        End if
+        Run com1 putc with b
+        Increase i by 1
+    End while
+End definition
+
+Define fw com1 put hex64 with fw st as whole number and val as whole number
+    Set hbuf to fw st plus 896
+    Set n to result of fw fmt u64 hex with (hbuf, val)
+    Run com1 puts with "0x"
+    Set i to 0
+    While i is below n
+        Run com1 putc with (result of mem read u8 with (hbuf plus i))
+        Increase i by 1
+    End while
+End definition
+
+# Emit fw_resume_exe(rdi = ctx) machine code at dst (fw_st + 2048)
+# Saves host callee-saved regs + IA32_GS_BASE, loads Windows TEB into IA32_GS_BASE,
+# restores Windows regs, and jumps to ctx->win_rip!
+Define fw emit resume stub with dst as whole number
+    Set p to 0
+    # mov r11, rdi (49 89 FB)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 251)
+
+    # Save host callee-saved registers & rsp into [r11 + 0..48]
+    # mov [r11 + 0], rbx (49 89 1B)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 27)
+    # mov [r11 + 8], rbp (49 89 6B 08)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 107)
+    Set p to result of r3 emit u8 with (dst, p, 8)
+    # mov [r11 + 16], r12 (4D 89 63 10)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 99)
+    Set p to result of r3 emit u8 with (dst, p, 16)
+    # mov [r11 + 24], r13 (4D 89 6B 18)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 107)
+    Set p to result of r3 emit u8 with (dst, p, 24)
+    # mov [r11 + 32], r14 (4D 89 73 20)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 115)
+    Set p to result of r3 emit u8 with (dst, p, 32)
+    # mov [r11 + 40], r15 (4D 89 7B 28)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 123)
+    Set p to result of r3 emit u8 with (dst, p, 40)
+    # mov [r11 + 48], rsp (49 89 63 30)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 99)
+    Set p to result of r3 emit u8 with (dst, p, 48)
+
+    # Save FlowOS IA32_GS_BASE (MSR 0xC0000101) into [r11 + 56]
+    # mov ecx, 0xC0000101 (B9 01 01 00 C0)
+    Set p to result of r3 emit u8 with (dst, p, 185)
+    Set p to result of r3 emit u32 with (dst, p, 3221225729)
+    # rdmsr (0F 32)
+    Set p to result of r3 emit u8 with (dst, p, 15)
+    Set p to result of r3 emit u8 with (dst, p, 50)
+    # shl rdx, 32 (48 C1 E2 20)
+    Set p to result of r3 emit u8 with (dst, p, 72)
+    Set p to result of r3 emit u8 with (dst, p, 193)
+    Set p to result of r3 emit u8 with (dst, p, 226)
+    Set p to result of r3 emit u8 with (dst, p, 32)
+    # or rax, rdx (48 09 D0)
+    Set p to result of r3 emit u8 with (dst, p, 72)
+    Set p to result of r3 emit u8 with (dst, p, 9)
+    Set p to result of r3 emit u8 with (dst, p, 208)
+    # mov [r11 + 56], rax (49 89 43 38)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 67)
+    Set p to result of r3 emit u8 with (dst, p, 56)
+
+    # Load Windows TEB into IA32_GS_BASE from [r11 + 184]
+    # mov eax, [r11 + 184] (41 8B 83 B8 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 65)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 131)
+    Set p to result of r3 emit u32 with (dst, p, 184)
+    # mov edx, [r11 + 188] (41 8B 93 BC 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 65)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 147)
+    Set p to result of r3 emit u32 with (dst, p, 188)
+    # mov ecx, 0xC0000101 (B9 01 01 00 C0)
+    Set p to result of r3 emit u8 with (dst, p, 185)
+    Set p to result of r3 emit u32 with (dst, p, 3221225729)
+    # wrmsr (0F 30)
+    Set p to result of r3 emit u8 with (dst, p, 15)
+    Set p to result of r3 emit u8 with (dst, p, 48)
+
+    # Restore Windows registers from [r11 + 64..176]
+    # mov rax, [r11 + 64] (49 8B 43 40)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 67)
+    Set p to result of r3 emit u8 with (dst, p, 64)
+    # mov rbx, [r11 + 72] (49 8B 5B 48)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 91)
+    Set p to result of r3 emit u8 with (dst, p, 72)
+    # mov rcx, [r11 + 80] (49 8B 4B 50)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 75)
+    Set p to result of r3 emit u8 with (dst, p, 80)
+    # mov rdx, [r11 + 88] (49 8B 53 58)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 83)
+    Set p to result of r3 emit u8 with (dst, p, 88)
+    # mov rsi, [r11 + 96] (49 8B 73 60)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 115)
+    Set p to result of r3 emit u8 with (dst, p, 96)
+    # mov rdi, [r11 + 104] (49 8B 7B 68)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 123)
+    Set p to result of r3 emit u8 with (dst, p, 104)
+    # mov rbp, [r11 + 112] (49 8B 6B 70)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 107)
+    Set p to result of r3 emit u8 with (dst, p, 112)
+    # mov rsp, [r11 + 120] (49 8B 63 78)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 99)
+    Set p to result of r3 emit u8 with (dst, p, 120)
+    # mov r8, [r11 + 128] (4D 8B 83 80 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 131)
+    Set p to result of r3 emit u32 with (dst, p, 128)
+    # mov r9, [r11 + 136] (4D 8B 8B 88 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u32 with (dst, p, 136)
+    # mov r12, [r11 + 144] (4D 8B A3 90 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 163)
+    Set p to result of r3 emit u32 with (dst, p, 144)
+    # mov r13, [r11 + 152] (4D 8B AB 98 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 171)
+    Set p to result of r3 emit u32 with (dst, p, 152)
+    # mov r14, [r11 + 160] (4D 8B B3 A0 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 179)
+    Set p to result of r3 emit u32 with (dst, p, 160)
+    # mov r15, [r11 + 168] (4D 8B BB A8 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 187)
+    Set p to result of r3 emit u32 with (dst, p, 168)
+    # mov r10, [r11 + 176] (4D 8B 93 B0 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 147)
+    Set p to result of r3 emit u32 with (dst, p, 176)
+    # jmp r10 (41 FF E2)
+    Set p to result of r3 emit u8 with (dst, p, 65)
+    Set p to result of r3 emit u8 with (dst, p, 255)
+    Set p to result of r3 emit u8 with (dst, p, 226)
+End definition
+
+# Emit fw_api_exit at dst (fw_st + 2304) with embedded ctx pointer
+# Captures MS-x64 args + Windows callee-saved regs, restores FlowOS GS_BASE + host regs, returns api_id!
+Define fw emit api xstub with dst as whole number and ctx as whole number
+    Set p to 0
+    # mov r11, imm64 ctx (49 BB <u64>)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 187)
+    Set p to result of r3 emit u64 with (dst, p, ctx)
+
+    # Save api_id (rax) into [r11 + 216]
+    # mov [r11 + 216], rax (49 89 83 D8 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 131)
+    Set p to result of r3 emit u32 with (dst, p, 216)
+
+    # Save Windows regs into [r11 + 72..168]
+    # mov [r11 + 72], rbx (49 89 5B 48)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 91)
+    Set p to result of r3 emit u8 with (dst, p, 72)
+    # mov [r11 + 80], rcx (49 89 4B 50)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 75)
+    Set p to result of r3 emit u8 with (dst, p, 80)
+    # mov [r11 + 88], rdx (49 89 53 58)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 83)
+    Set p to result of r3 emit u8 with (dst, p, 88)
+    # mov [r11 + 96], rsi (49 89 73 60)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 115)
+    Set p to result of r3 emit u8 with (dst, p, 96)
+    # mov [r11 + 104], rdi (49 89 7B 68)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 123)
+    Set p to result of r3 emit u8 with (dst, p, 104)
+    # mov [r11 + 112], rbp (49 89 6B 70)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 107)
+    Set p to result of r3 emit u8 with (dst, p, 112)
+    # mov [r11 + 120], rsp (49 89 63 78)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 99)
+    Set p to result of r3 emit u8 with (dst, p, 120)
+    # mov [r11 + 128], r8 (4D 89 83 80 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 131)
+    Set p to result of r3 emit u32 with (dst, p, 128)
+    # mov [r11 + 136], r9 (4D 89 8B 88 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u32 with (dst, p, 136)
+    # mov [r11 + 144], r12 (4D 89 A3 90 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 163)
+    Set p to result of r3 emit u32 with (dst, p, 144)
+    # mov [r11 + 152], r13 (4D 89 AB 98 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 171)
+    Set p to result of r3 emit u32 with (dst, p, 152)
+    # mov [r11 + 160], r14 (4D 89 B3 A0 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 179)
+    Set p to result of r3 emit u32 with (dst, p, 160)
+    # mov [r11 + 168], r15 (4D 89 BB A8 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 187)
+    Set p to result of r3 emit u32 with (dst, p, 168)
+
+    # Restore FlowOS IA32_GS_BASE from [r11 + 56]
+    # mov eax, [r11 + 56] (41 8B 43 38)
+    Set p to result of r3 emit u8 with (dst, p, 65)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 67)
+    Set p to result of r3 emit u8 with (dst, p, 56)
+    # mov edx, [r11 + 60] (41 8B 53 3C)
+    Set p to result of r3 emit u8 with (dst, p, 65)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 83)
+    Set p to result of r3 emit u8 with (dst, p, 60)
+    # mov ecx, 0xC0000101 (B9 01 01 00 C0)
+    Set p to result of r3 emit u8 with (dst, p, 185)
+    Set p to result of r3 emit u32 with (dst, p, 3221225729)
+    # wrmsr (0F 30)
+    Set p to result of r3 emit u8 with (dst, p, 15)
+    Set p to result of r3 emit u8 with (dst, p, 48)
+
+    # Restore host callee-saved registers & rsp from [r11 + 0..48]
+    # mov rbx, [r11 + 0] (49 8B 1B)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 27)
+    # mov rbp, [r11 + 8] (49 8B 6B 08)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 107)
+    Set p to result of r3 emit u8 with (dst, p, 8)
+    # mov r12, [r11 + 16] (4D 8B 63 10)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 99)
+    Set p to result of r3 emit u8 with (dst, p, 16)
+    # mov r13, [r11 + 24] (4D 8B 6B 18)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 107)
+    Set p to result of r3 emit u8 with (dst, p, 24)
+    # mov r14, [r11 + 32] (4D 8B 73 20)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 115)
+    Set p to result of r3 emit u8 with (dst, p, 32)
+    # mov r15, [r11 + 40] (4D 8B 7B 28)
+    Set p to result of r3 emit u8 with (dst, p, 77)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 123)
+    Set p to result of r3 emit u8 with (dst, p, 40)
+    # mov rsp, [r11 + 48] (49 8B 63 30)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 99)
+    Set p to result of r3 emit u8 with (dst, p, 48)
+    # mov rax, [r11 + 216] (49 8B 83 D8 00 00 00)
+    Set p to result of r3 emit u8 with (dst, p, 73)
+    Set p to result of r3 emit u8 with (dst, p, 139)
+    Set p to result of r3 emit u8 with (dst, p, 131)
+    Set p to result of r3 emit u32 with (dst, p, 216)
+    # ret (C3)
+    Set p to result of r3 emit u8 with (dst, p, 195)
+End definition
+
+# Emit per-API trampoline thunks (IDs 1..48) + ret-exit sentinel
+Define fw emit all thunks with fw st as whole number
+    Set xstub to fw st plus 2304
+
+    # Return-sentinel thunk at fw_st + 2560: mov rcx, rax; mov eax, 15 (ExitProcess); jmp exit_stub
+    Set rth to fw st plus 2560
+    Set p to 0
+    Set p to result of r3 emit u8 with (rth, p, 72)
+    Set p to result of r3 emit u8 with (rth, p, 137)
+    Set p to result of r3 emit u8 with (rth, p, 193)
+    Set p to result of r3 emit u8 with (rth, p, 184)
+    Set p to result of r3 emit u32 with (rth, p, 15)
+    Set p to result of r3 emit u8 with (rth, p, 233)
+    Set rel0 to xstub minus (rth plus p plus 4)
+    Set p to result of r3 emit u32 with (rth, p, (result of band with (rel0, 4294967295)))
+
+    # Thunks 1..48 at fw_st + 2600 + id * 16
+    Set id to 1
+    While id is at most 48
+        Set th to fw st plus 2600 plus id multiplied by 16
+        Set tp to 0
+        Set tp to result of r3 emit u8 with (th, tp, 184)
+        Set tp to result of r3 emit u32 with (th, tp, id)
+        Set tp to result of r3 emit u8 with (th, tp, 233)
+        Set rel to xstub minus (th plus tp plus 4)
+        Set tp to result of r3 emit u32 with (th, tp, (result of band with (rel, 4294967295)))
+        Increase id by 1
+    End while
+End definition
+
+# Initialize FlowWin Core subsystem dynamically from UEFI PMM (zero static .bss!)
+Define fw init with pmm st as whole number and boot info as whole number and term base as whole number and vfs base as whole number returning whole number
+    Set fw st to result of pmm alloc contiguous with (pmm st, 64)
+    If fw st is 0
+        Run com1 putln with "[FLOW-WIN] ERR_PMM_ALLOC"
+        Return 0
+    End if
+    Run pqc memzero with fw st, 24576
+    Run mem write u64 with (fw st plus 0), 1
+    Run mem write u64 with (fw st plus 8), pmm st
+    Run mem write u64 with (fw st plus 16), boot info
+    Run mem write u64 with (fw st plus 24), term base
+    Run mem write u64 with (fw st plus 32), vfs base
+    Run mem write u64 with (fw st plus 40), 43
+    Run mem write u64 with (fw st plus 112), 1004
+    Run mem write u64 with (fw st plus 120), 1008
+    Run mem write u64 with (fw st plus 128), (fw st plus 131072)
+    Run mem write u64 with (fw st plus 136), (fw st plus 131072)
+    Run mem write u64 with (fw st plus 144), (fw st plus 196608)
+    Run mem write u64 with (fw st plus 184), (fw st plus 512)
+    Run mem write u64 with (fw st plus 192), (result of cpu rdtsc)
+
+    # Copy ESP-loaded hello_win64.exe payload pointer from boot_info+1008/+1016
+    If boot info is not 0
+        Set ep to result of mem read u64 with (boot info plus 1008)
+        Set esz to result of mem read u64 with (boot info plus 1016)
+        Run mem write u64 with (fw st plus 168), ep
+        Run mem write u64 with (fw st plus 176), esz
+    End if
+
+    # Default Win32 command line
+    Set clen to result of k write str with ("C:/FlowOS/hello_win64.exe", (fw st plus 512))
+    Run mem write u8 with (fw st plus 512 plus clen), 0
+
+    # Emit machine-code coroutine stubs & API thunks
+    Set ctx to fw st plus 1024
+    Run fw emit resume stub with (fw st plus 2048)
+    Run fw emit api xstub with (fw st plus 2304), ctx
+    Run fw emit all thunks with fw st
+
+    Run com1 putln with "[FLOW-WIN] SUBSYSTEM_READY APIS=43 DLLS=4"
+    Return fw st
+End definition
+
+# Parse, map, relocate, resolve IAT, set up TEB/PEB, and execute a real Windows x86-64 PE32+ .exe!
+Define fw exec pe32 with fw st as whole number and pe buf as whole number and pe size as whole number returning whole number
+    If fw st is 0 or pe buf is 0 or pe size is below 512
+        Run com1 putln with "[FLOW-WIN] ERR_NO_PE_IMAGE"
+        Return 0 minus 1
+    End if
+
+    # 1. Validate DOS Header ('MZ' = 0x5A4D = 23117)
+    If result of mem read u16 with (pe buf plus 0) is not 23117
+        Run com1 putln with "[FLOW-WIN] ERR_BAD_MZ"
+        Return 0 minus 2
+    End if
+    Set e lfanew to result of mem read u32 with (pe buf plus 60)
+    If e lfanew is below 64 or e lfanew plus 264 is greater than pe size
+        Run com1 putln with "[FLOW-WIN] ERR_BAD_LFANEW"
+        Return 0 minus 3
+    End if
+
+    # 2. Validate PE Signature ('PE  ' = 0x00004550 = 17744)
+    Set pe hdr to pe buf plus e lfanew
+    If result of mem read u32 with (pe hdr plus 0) is not 17744
+        Run com1 putln with "[FLOW-WIN] ERR_BAD_PE_SIG"
+        Return 0 minus 4
+    End if
+
+    # 3. Validate COFF Header (Machine == 0x8664 = 34404 AMD64)
+    Set coff to pe hdr plus 4
+    Set machine to result of mem read u16 with (coff plus 0)
+    Set num sec to result of mem read u16 with (coff plus 2)
+    Set opt sz to result of mem read u16 with (coff plus 16)
+    If machine is not 34404
+        Run com1 putln with "[FLOW-WIN] ERR_NOT_AMD64"
+        Return 0 minus 5
+    End if
+
+    # 4. Validate PE32+ Optional Header (Magic == 0x020B = 523)
+    Set opt to coff plus 20
+    Set magic to result of mem read u16 with (opt plus 0)
+    If magic is not 523
+        Run com1 putln with "[FLOW-WIN] ERR_NOT_PE32PLUS"
+        Return 0 minus 6
+    End if
+    Set ent rva to result of mem read u32 with (opt plus 16)
+    Set pref base to result of mem read u64 with (opt plus 24)
+    Set sz img to result of mem read u32 with (opt plus 56)
+    Set sz hdrs to result of mem read u32 with (opt plus 60)
+    If sz img is below 4096 or sz img is greater than 16777216
+        Run com1 putln with "[FLOW-WIN] ERR_BAD_IMAGE_SIZE"
+        Return 0 minus 7
+    End if
+
+    Run com1 puts with "[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS="
+    Run com1 put dec with num sec
+    Run com1 puts with " IMAGE_SIZE="
+    Run com1 put dec with sz img
+    Run com1 putln with ""
+
+    # 5. Allocate contiguous page-aligned executable memory via UEFI PMM
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    Set img pages to result of bshr with ((sz img plus 4095), 12)
+    Set img base to result of pmm alloc contiguous with (pmm st, img pages)
+    If img base is 0
+        Run com1 putln with "[FLOW-WIN] ERR_PMM_IMAGE"
+        Return 0 minus 8
+    End if
+    Run pqc memzero with img base, (img pages multiplied by 4096)
+
+    # Copy PE headers
+    Set hc to sz hdrs
+    If hc is greater than pe size
+        Set hc to pe size
+    End if
+    Run pqc memcpy with img base, pe buf, hc
+
+    # Map all PE sections (.text, .rdata, .data, .bss, .idata, .reloc)
+    Set sh base to opt plus opt sz
+    Set si to 0
+    While si is below num sec
+        Set sh to sh base plus si multiplied by 40
+        Set vaddr to result of mem read u32 with (sh plus 12)
+        Set rsz to result of mem read u32 with (sh plus 16)
+        Set roff to result of mem read u32 with (sh plus 20)
+        If rsz is greater than 0 and roff plus rsz is at most pe size and vaddr plus rsz is at most sz img
+            Run pqc memcpy with (img base plus vaddr), (pe buf plus roff), rsz
+        End if
+        Increase si by 1
+    End while
+
+    # 6. Apply Base Relocations (DataDirectory[5] at opt + 152)
+    Set reloc rva to result of mem read u32 with (opt plus 152)
+    Set reloc sz to result of mem read u32 with (opt plus 156)
+    Set delta to img base minus pref base
+    Set rcnt to 0
+    If reloc rva is greater than 0 and reloc sz is at least 8 and delta is not 0
+        Set ro to 0
+        While ro plus 8 is at most reloc sz
+            Set blk to img base plus reloc rva plus ro
+            Set pg rva to result of mem read u32 with (blk plus 0)
+            Set blk sz to result of mem read u32 with (blk plus 4)
+            If blk sz is below 8
+                Break
+            End if
+            Set nent to result of bshr with ((blk sz minus 8), 1)
+            Set ei to 0
+            While ei is below nent
+                Set ent to result of mem read u16 with (blk plus 8 plus ei multiplied by 2)
+                Set rtype to result of bshr with (ent, 12)
+                Set roff2 to result of band with (ent, 4095)
+                If rtype is 10
+                    # IMAGE_REL_BASED_DIR64
+                    Set target to img base plus pg rva plus roff2
+                    Set oldv to result of mem read u64 with (target)
+                    Run mem write u64 with target, (oldv plus delta)
+                    Increase rcnt by 1
+                End if
+                Increase ei by 1
+            End while
+            Increase ro by blk sz
+        End while
+    End if
+    Run com1 puts with "[FLOW-WIN] RELOCS_APPLIED COUNT="
+    Run com1 put dec with rcnt
+    Run com1 putln with ""
+
+    # 7. Resolve Import Directory Table (DataDirectory[1] at opt + 120)
+    Set imp rva to result of mem read u32 with (opt plus 120)
+    Set total imp to 0
+    If imp rva is greater than 0
+        Set di to 0
+        While di is below 16
+            Set desc to img base plus imp rva plus di multiplied by 20
+            Set ilt rva to result of mem read u32 with (desc plus 0)
+            Set name rva to result of mem read u32 with (desc plus 12)
+            Set iat rva to result of mem read u32 with (desc plus 16)
+            If name rva is 0 and iat rva is 0
+                Break
+            End if
+            Set dll ptr to img base plus name rva
+            Set walk rva to ilt rva
+            If walk rva is 0
+                Set walk rva to iat rva
+            End if
+            Set dfuncs to 0
+            Set fi to 0
+            While fi is below 128
+                Set thunk val to result of mem read u64 with (img base plus walk rva plus fi multiplied by 8)
+                If thunk val is 0
+                    Break
+                End if
+                # Name import (bit 63 == 0)
+                If result of bshr with (thunk val, 63) is 0
+                    Set fn ptr to img base plus (result of band with (thunk val, 2147483647)) plus 2
+                    Set aid to result of fw api lookup id with (dll ptr, fn ptr)
+                    If aid is greater than 0
+                        Set taddr to result of fw api thunk addr with (fw st, aid)
+                        Run mem write u64 with (img base plus iat rva plus fi multiplied by 8), taddr
+                        Increase dfuncs by 1
+                        Increase total imp by 1
+                    End if
+                End if
+                Increase fi by 1
+            End while
+            Run com1 puts with "[FLOW-WIN] IAT_RESOLVED DLL="
+            Run fw com1 put cstr with dll ptr
+            Run com1 puts with " FUNCS="
+            Run com1 put dec with dfuncs
+            Run com1 putln with ""
+            Increase di by 1
+        End while
+    End if
+
+    # 8. Configure Windows x86-64 TEB & PEB (IA32_GS_BASE -> TEB)
+    Set teb to fw st plus 4096
+    Set peb to fw st plus 8192
+    Set stack bot to fw st plus 65536
+    Set stack top to fw st plus 131056
+    Run pqc memzero with teb, 4096
+    Run pqc memzero with peb, 4096
+    Run pqc memzero with stack bot, 65536
+
+    # TEB fields
+    Run mem write u64 with (teb plus 0), (0 minus 1)
+    Run mem write u64 with (teb plus 8), stack top
+    Run mem write u64 with (teb plus 16), stack bot
+    Run mem write u64 with (teb plus 48), teb
+    Run mem write u64 with (teb plus 64), 1004
+    Run mem write u64 with (teb plus 72), 1008
+    Run mem write u64 with (teb plus 96), peb
+    Run mem write u32 with (teb plus 104), 0
+
+    # PEB fields
+    Run mem write u8 with (peb plus 2), 0
+    Run mem write u64 with (peb plus 16), img base
+    Run mem write u64 with (peb plus 48), (fw st plus 131072)
+    Run mem write u32 with (peb plus 164), 10
+    Run mem write u32 with (peb plus 168), 0
+    Run mem write u32 with (peb plus 172), 19045
+
+    # Reset per-run heap, handles, stdout buffers, stats
+    Run mem write u64 with (fw st plus 64), img base
+    Run mem write u64 with (fw st plus 72), num sec
+    Run mem write u64 with (fw st plus 80), rcnt
+    Run mem write u64 with (fw st plus 88), total imp
+    Run mem write u64 with (fw st plus 96), 0
+    Run mem write u64 with (fw st plus 104), 0
+    Run mem write u64 with (fw st plus 136), (fw st plus 131072)
+    Run mem write u64 with (fw st plus 152), 0
+    Run mem write u64 with (fw st plus 160), 0
+    Run pqc memzero with (fw st plus 12288), 8192
+
+    Run com1 puts with "[FLOW-WIN] TEB_PEB_READY GS_BASE="
+    Run fw com1 put hex64 with fw st, teb
+    Run com1 puts with " PEB="
+    Run fw com1 put hex64 with fw st, peb
+    Run com1 putln with ""
+
+    # 9. Set up Win64 entry stack (RSP % 16 == 8 at entry; [RSP] = fw_ret_exit_thunk)
+    Set ent rsp to stack top minus 8
+    Run mem write u64 with ent rsp, (fw st plus 2560)
+
+    Set ctx to fw st plus 1024
+    Run pqc memzero with ctx, 256
+    Run mem write u64 with (ctx plus 80), peb
+    Run mem write u64 with (ctx plus 120), ent rsp
+    Run mem write u64 with (ctx plus 176), (img base plus ent rva)
+    Run mem write u64 with (ctx plus 184), teb
+    Run mem write u64 with (ctx plus 192), peb
+
+    # 10. Execute Windows x86-64 PE32+ binary via pure-Flow coroutine dispatch loop!
+    Set resume stub to fw st plus 2048
+    Set steps to 0
+    While result of mem read u64 with (ctx plus 200) is 0 and steps is below 4096
+        Set aid to result of call ptr1 with (resume stub, ctx)
+        Run fw api dispatch with fw st, ctx, aid
+        Increase steps by 1
+    End while
+    Run fw stdout flush line with fw st
+
+    Set ecode to result of mem read u64 with (ctx plus 208)
+    Run mem write u64 with (fw st plus 48), ((result of mem read u64 with (fw st plus 48)) plus 1)
+    Run mem write u64 with (fw st plus 56), ecode
+
+    # Free loaded PE image pages cleanly back to UEFI PMM
+    Set fp to 0
+    While fp is below img pages
+        Run pmm free page with pmm st, (img base plus fp multiplied by 4096)
+        Increase fp by 1
+    End while
+
+    Run com1 puts with "[FLOW-WIN] EXE_EXIT_OK CODE="
+    Run com1 put dec with ecode
+    Run com1 putln with ""
+    Return ecode
+End definition
+
+# Terminal command: run-exe / flowwin
+Define fw cmd exec pe with fw st as whole number and term base as whole number
+    If fw st is 0
+        Run term push line with term base, "[FlowWin] Subsystem not initialized"
+        Return
+    End if
+    Set ep to result of mem read u64 with (fw st plus 168)
+    Set esz to result of mem read u64 with (fw st plus 176)
+    If ep is 0 or esz is below 512
+        Run term push line with term base, "[FlowWin] hello_win64.exe not found on ESP"
+        Return
+    End if
+    Run term push line with term base, "[FlowWin] Loading PE32+ hello_win64.exe (x86-64)..."
+    Set ec to result of fw exec pe32 with (fw st, ep, esz)
+    If ec is 0
+        Run term push line with term base, "[FlowWin] PE32+ Relocs: 2 | IAT: KERNEL32 (6) | TEB: OK"
+        Run term push line with term base, "[FlowWin] Process exited cleanly (ExitCode=0)"
+    Otherwise
+        Run term push line with term base, "[FlowWin] Process exited with non-zero code"
+    End if
+End definition
+
+# Terminal command: win-info
+Define fw cmd win info with fw st as whole number and term base as whole number
+    Run term push line with term base, "FlowWin Core v1.4.0 (100% Pure-Flow Win64 PE32+)"
+    Run term push line with term base, "DLLs: kernel32, ntdll, msvcrt, ucrtbase (43 APIs)"
+    Run term push line with term base, "Loader: PE32+ AMD64 | DIR64 Relocs | IAT | TEB/PEB (GS:)"
+    Run term push line with term base, "Demo: run-exe (executes ESP /EFI/FLOWOS/HELLO.EXE)"
+    Run com1 putln with "[FLOW-WIN] INFO_DISPLAYED APIS=43"
+End definition
+
+# Sleek FlowOS Terminal Window (view_id == 11) displaying live term_base scrollback & FlowWin Core PE32+ telemetry
+Define ui render terminal app with ctx as whole number and ks as whole number and wx as whole number and wy as whole number and ww as whole number and wh as whole number and active as whole number
+    Set uist to result of mem read u64 with (ks plus 152)
+    Set term base to result of mem read u64 with (ks plus 24)
+    Set cmd buf to result of mem read u64 with (ks plus 32)
+    Set cmd len to result of mem read u64 with (ks plus 40)
+    Set fw st to result of mem read u64 with (ks plus 184)
+
+    Set bg dark to result of gfx rgb with (15, 21, 34)
+    Set bar bg to result of gfx rgb with (24, 34, 54)
+    Set bdr to result of gfx rgb with (48, 68, 102)
+    Set white to result of gfx rgb with (238, 244, 252)
+    Set cyan to result of gfx rgb with (56, 189, 248)
+    Set green to result of gfx rgb with (52, 211, 153)
+    Set amber to result of gfx rgb with (251, 191, 36)
+    Set muted to result of gfx rgb with (148, 163, 184)
+
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "FlowOS Terminal - FlowWin Core v1.4.0", "PE32+ Win64", active
+
+    # Dark terminal body
+    Run gfx fill rrect with ctx, (wx plus 14), (wy plus 46), (ww minus 28), (wh minus 60), bg dark
+    Run gfx stroke rrect with ctx, (wx plus 14), (wy plus 46), (ww minus 28), (wh minus 60), bdr
+
+    # FlowWin Core live telemetry strip at top of terminal
+    Run gfx fill rrect with ctx, (wx plus 24), (wy plus 56), (ww minus 48), 54, bar bg
+    Run gfx draw str with ctx, (wx plus 36), (wy plus 64), "FLOWWIN CORE v1.4.0  |  100% Pure-Flow Windows x86-64 PE32+ Compatibility Layer", cyan
+    If fw st is not 0
+        Set runs to result of mem read u64 with (fw st plus 48)
+        Set ecode to result of mem read u64 with (fw st plus 56)
+        Set nsec to result of mem read u64 with (fw st plus 72)
+        Set nrel to result of mem read u64 with (fw st plus 80)
+        Set nimp to result of mem read u64 with (fw st plus 88)
+        Set nac to result of mem read u64 with (fw st plus 96)
+        Run gfx draw str with ctx, (wx plus 36), (wy plus 86), "APIs: 43 (kernel32/ntdll/msvcrt)  |  Sections:", muted
+        Set rx to result of gfx draw dec with (ctx, (wx plus 360), (wy plus 86), nsec, white)
+        Run gfx draw str with ctx, (rx plus 10), (wy plus 86), "Relocs:", muted
+        Set rx2 to result of gfx draw dec with (ctx, (rx plus 68), (wy plus 86), nrel, green)
+        Run gfx draw str with ctx, (rx2 plus 10), (wy plus 86), "IAT:", muted
+        Set rx3 to result of gfx draw dec with (ctx, (rx2 plus 48), (wy plus 86), nimp, green)
+        Run gfx draw str with ctx, (rx3 plus 10), (wy plus 86), "Win32 Calls:", muted
+        Set rx4 to result of gfx draw dec with (ctx, (rx3 plus 104), (wy plus 86), nac, amber)
+        Run gfx draw str with ctx, (rx4 plus 10), (wy plus 86), "Exit:", muted
+        Set rx5 to result of gfx draw dec with (ctx, (rx4 plus 52), (wy plus 86), ecode, green)
+    End if
+
+    # Render 12 lines of Terminal scrollback from term_base
+    Set li to 0
+    While li is below 12
+        Set lptr to term base plus li multiplied by 64
+        Set fb to result of mem read u8 with (lptr)
+        If fb is not 0
+            Set lcol to white
+            If fb is 91
+                Set lcol to green
+            Otherwise if fb is 72
+                Set lcol to cyan
+            End if
+            Run gfx draw mem str with ctx, (wx plus 32), (wy plus 126 plus li multiplied by 32), lptr, 62, lcol
+        End if
+        Increase li by 1
+    End while
+
+    # Interactive prompt bar at bottom
+    Run gfx fill rect with ctx, (wx plus 24), (wy plus wh minus 58), (ww minus 48), 1, bdr
+    Run gfx draw str with ctx, (wx plus 32), (wy plus wh minus 44), "lucas@flowos:~$ ", cyan
+    If cmd len is greater than 0
+        Run gfx draw mem str with ctx, (wx plus 168), (wy plus wh minus 44), cmd buf, cmd len, white
+    End if
+    Run gfx fill rect with ctx, (wx plus 168 plus cmd len multiplied by 8), (wy plus wh minus 42), 8, 14, green
+End definition

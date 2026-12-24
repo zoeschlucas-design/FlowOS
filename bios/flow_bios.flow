@@ -135,6 +135,7 @@ Define efi main with image handle as whole number and system table as whole numb
     Set kern buf to bss plus 131072
     Set efi buf to bss plus 2228224
     Set bbuf to bss plus 2752512
+    Set exe buf to bss plus 5898240
 
     # Verify UEFI System Table signature ("IBI SYST")
     Set bs to result of mem read u64 with (system table plus 96)
@@ -300,6 +301,10 @@ Define efi main with image handle as whole number and system table as whole numb
         Set ksize to result of bios read esp file with (root, "/KERNEL.ELF", kern buf, 2097152, vars plus 256)
     End if
     Set efi size to result of bios read esp file with (root, "/EFI/BOOT/BOOTX64.EFI", efi buf, 524288, vars plus 256)
+    Set exe size to result of bios read esp file with (root, "/EFI/FLOWOS/HELLO.EXE", exe buf, 65536, vars plus 256)
+    If exe size is below 512
+        Set exe size to result of bios read esp file with (root, "/HELLO.EXE", exe buf, 65536, vars plus 256)
+    End if
     If ksize is at most 64
         Run com1 putln with "[FLOW-BIOS] ERR_READ_KERNEL"
         Return 6
@@ -445,6 +450,9 @@ Define efi main with image handle as whole number and system table as whole numb
     Run mem write u64 with (boot info plus 984), ksize
     Run mem write u64 with (boot info plus 992), sig buf
     Run mem write u64 with (boot info plus 1000), ssize
+    # v1.4.0 FlowWin Core demo PE32+ .exe handoff
+    Run mem write u64 with (boot info plus 1008), exe buf
+    Run mem write u64 with (boot info plus 1016), exe size
 
     # 8. ExitBootServices (retry up to 4 times per UEFI spec)
     Set ebs fn to result of mem read u64 with (bs plus 232)

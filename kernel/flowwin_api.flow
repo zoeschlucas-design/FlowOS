@@ -1,0 +1,892 @@
+# Pure-Flow FlowWin Core v1.4.0 — Win32 / NTDLL / MSVCRT / UCRTBASE API Subsystem
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# Zero static .bss growth: all state lives in PMM-allocated fw_st (256 KiB = 64 pages).
+#
+# fw_st memory layout (262144 bytes = 64 x 4 KiB PMM pages):
+#   +0      : fw_ready (1)
+#   +8      : pmm_st
+#   +16     : boot_info
+#   +24     : term_base
+#   +32     : vfs_base
+#   +40     : api_count (43)
+#   +48     : run_count
+#   +56     : last_exit_code
+#   +64     : last_image_base
+#   +72     : last_sections
+#   +80     : last_relocs
+#   +88     : last_imports
+#   +96     : last_api_calls
+#   +104    : last_error
+#   +112    : pid (1004)
+#   +120    : tid (1008)
+#   +128    : heap_base (fw_st + 131072)
+#   +136    : heap_cur
+#   +144    : heap_end  (fw_st + 196608)
+#   +152    : out_total_len
+#   +160    : line_buf_len
+#   +168    : exe_src_ptr
+#   +176    : exe_src_size
+#   +184    : cmdline_ptr (fw_st + 512)
+#   +192    : tick_base_tsc
+#   +512    : cmdline ASCIIZ ("C:\FlowOS\hello_win64.exe\0") + printf scratch (+640)
+#   +1024   : ctx (Coroutine CPU context, 256 B)
+#   +2048   : fw_resume_exe stub
+#   +2304   : fw_api_exit stub
+#   +2560   : fw_ret_exit_thunk
+#   +2600   : thunks[64] (64 x 16 B = 1024 B)
+#   +4096   : Windows x86-64 TEB (4096 B)
+#   +8192   : Windows x86-64 PEB (4096 B)
+#   +12288  : Virtual File Handle Table (16 handles x 512 B = 8192 B)
+#             Each slot: +0 active, +8 pos, +16 size, +24 name[40], +64 data[448]
+#   +20480  : VirtualAlloc tracking table (32 entries x 32 B = 1024 B: +0 base, +8 size, +16 npages, +24 active)
+#   +22528  : stdout line buffer (512 B)
+#   +23040  : stdout full capture (1536 B)
+#   +65536  : Dedicated 64 KiB Win64 stack (top at fw_st + 131056)
+#   +131072 : Default Process Heap (64 KiB)
+
+# Case-insensitive ASCII byte lowercase helper
+Define fw lower with b as whole number returning whole number
+    If b is at least 65 and b is at most 90
+        Return b plus 32
+    End if
+    Return b
+End definition
+
+# Compare C-string at ptr against Flow text s (case-sensitive)
+Define fw cstr eq with ptr as whole number and s as text returning whole number
+    Set n to length of s
+    Set i to 1
+    While i is at most n
+        Set cb to result of mem read u8 with (ptr plus i minus 1)
+        If cb is not (byte i of s)
+            Return 0
+        End if
+        Increase i by 1
+    End while
+    If result of mem read u8 with (ptr plus n) is not 0
+        Return 0
+    End if
+    Return 1
+End definition
+
+# Case-insensitive compare C-string at ptr against Flow text s
+Define fw cstr eq icase with ptr as whole number and s as text returning whole number
+    Set n to length of s
+    Set i to 1
+    While i is at most n
+        Set cb to result of fw lower with (result of mem read u8 with (ptr plus i minus 1))
+        Set sb to result of fw lower with (byte i of s)
+        If cb is not sb
+            Return 0
+        End if
+        Increase i by 1
+    End while
+    If result of mem read u8 with (ptr plus n) is not 0
+        Return 0
+    End if
+    Return 1
+End definition
+
+# C-string length (capped at 4096)
+Define fw cstr len with ptr as whole number returning whole number
+    If ptr is 0
+        Return 0
+    End if
+    Set n to 0
+    While n is below 4096
+        If result of mem read u8 with (ptr plus n) is 0
+            Return n
+        End if
+        Increase n by 1
+    End while
+    Return n
+End definition
+
+# Flush current stdout line buffer to COM1 ([FLOW-WIN-OUT] ...) and FlowOS Terminal
+Define fw stdout flush line with fw st as whole number
+    Set llen to result of mem read u64 with (fw st plus 160)
+    If llen is at most 0
+        Return
+    End if
+    Set lbuf to fw st plus 22528
+    Run com1 puts with "[FLOW-WIN-OUT] "
+    Set i to 0
+    While i is below llen
+        Run com1 putc with (result of mem read u8 with (lbuf plus i))
+        Increase i by 1
+    End while
+    Run com1 putln with ""
+    Set tbase to result of mem read u64 with (fw st plus 24)
+    If tbase is not 0
+        Run term push mem with tbase, lbuf, llen
+    End if
+    Run mem write u64 with (fw st plus 160), 0
+End definition
+
+# Emit raw bytes to Win32 stdout (captures lines for Terminal + COM1)
+Define fw stdout write bytes with fw st as whole number and ptr as whole number and len as whole number
+    If ptr is 0 or len is at most 0
+        Return
+    End if
+    Set lbuf to fw st plus 22528
+    Set full to fw st plus 23040
+    Set i to 0
+    While i is below len
+        Set b to result of mem read u8 with (ptr plus i)
+        Set tlen to result of mem read u64 with (fw st plus 152)
+        If tlen is below 1530
+            Run mem write u8 with (full plus tlen), b
+            Run mem write u64 with (fw st plus 152), (tlen plus 1)
+        End if
+        If b is 10
+            Run fw stdout flush line with fw st
+        Otherwise if b is not 13 and b is not 0
+            Set llen to result of mem read u64 with (fw st plus 160)
+            If llen is below 480
+                Run mem write u8 with (lbuf plus llen), b
+                Run mem write u64 with (fw st plus 160), (llen plus 1)
+            End if
+        End if
+        Increase i by 1
+    End while
+End definition
+
+# Format unsigned decimal into dst, returns byte count
+Define fw fmt u64 dec with dst as whole number and val as whole number returning whole number
+    If val is 0
+        Run mem write u8 with dst, 48
+        Return 1
+    End if
+    Set cur to val
+    Set ptab to dst plus 32
+    Set p to 1
+    Set pcnt to 0
+    While pcnt is below 19
+        Run mem write u64 with (ptab plus pcnt multiplied by 8), p
+        Increase pcnt by 1
+        If p is greater than 100000000000000000
+            Break
+        End if
+        If p multiplied by 10 is greater than cur
+            Break
+        End if
+        Set p to p multiplied by 10
+    End while
+    Set n to 0
+    Set idx to pcnt minus 1
+    While idx is at least 0
+        Set div to result of mem read u64 with (ptab plus idx multiplied by 8)
+        Set dig to 0
+        While cur is at least div
+            Set cur to cur minus div
+            Increase dig by 1
+        End while
+        Run mem write u8 with (dst plus n), (48 plus dig)
+        Increase n by 1
+        Decrease idx by 1
+    End while
+    Return n
+End definition
+
+# Format unsigned hex into dst, returns byte count
+Define fw fmt u64 hex with dst as whole number and val as whole number returning whole number
+    If val is 0
+        Run mem write u8 with dst, 48
+        Return 1
+    End if
+    Set tmp to dst plus 32
+    Set n to 0
+    Set v to val
+    While v is greater than 0 and n is below 16
+        Set d to result of band with (v, 15)
+        If d is below 10
+            Run mem write u8 with (tmp plus n), (48 plus d)
+        Otherwise
+            Run mem write u8 with (tmp plus n), (87 plus d)
+        End if
+        Set v to result of bshr with (v, 4)
+        Increase n by 1
+    End while
+    Set i to 0
+    While i is below n
+        Run mem write u8 with (dst plus i), (result of mem read u8 with (tmp plus n minus 1 minus i))
+        Increase i by 1
+    End while
+    Return n
+End definition
+
+# Default Process Heap allocator (16-byte header storing usable size at [ptr - 16])
+Define fw heap alloc with fw st as whole number and sz as whole number and zflag as whole number returning whole number
+    Set req to sz
+    If req is at most 0
+        Set req to 16
+    End if
+    # 16-byte align
+    Set aligned to result of band with ((req plus 15), (0 minus 16))
+    Set cur to result of mem read u64 with (fw st plus 136)
+    Set endp to result of mem read u64 with (fw st plus 144)
+    If cur plus 16 plus aligned is at most endp
+        Run mem write u64 with (cur plus 0), aligned
+        Run mem write u64 with (cur plus 8), 1
+        Set usr to cur plus 16
+        Run mem write u64 with (fw st plus 136), (usr plus aligned)
+        If zflag is 1
+            Run pqc memzero with usr, aligned
+        End if
+        Return usr
+    End if
+    # Fallback to PMM contiguous pages for large allocations
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    Set npg to result of bshr with ((aligned plus 4111), 12)
+    Set pg to result of pmm alloc contiguous with (pmm st, npg)
+    If pg is 0
+        Return 0
+    End if
+    Run mem write u64 with (pg plus 0), aligned
+    Run mem write u64 with (pg plus 8), 2
+    Return pg plus 16
+End definition
+
+Define fw heap free with fw st as whole number and ptr as whole number returning whole number
+    If ptr is 0
+        Return 1
+    End if
+    Run mem write u64 with (ptr minus 8), 0
+    Return 1
+End definition
+
+Define fw heap realloc with fw st as whole number and old ptr as whole number and nsz as whole number and zflag as whole number returning whole number
+    If old ptr is 0
+        Return result of fw heap alloc with (fw st, nsz, zflag)
+    End if
+    Set old sz to result of mem read u64 with (old ptr minus 16)
+    Set np to result of fw heap alloc with (fw st, nsz, zflag)
+    If np is 0
+        Return 0
+    End if
+    Set cpy to old sz
+    If nsz is below cpy
+        Set cpy to nsz
+    End if
+    If cpy is greater than 0
+        Run pqc memcpy with np, old ptr, cpy
+    End if
+    Set ffd to result of fw heap free with (fw st, old ptr)
+    Return np
+End definition
+
+# VirtualAlloc backed by FlowOS UEFI PMM
+Define fw virtual alloc with fw st as whole number and sz as whole number returning whole number
+    Set req to sz
+    If req is at most 0
+        Set req to 4096
+    End if
+    Set npg to result of bshr with ((req plus 4095), 12)
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    Set base to result of pmm alloc contiguous with (pmm st, npg)
+    If base is 0
+        Return 0
+    End if
+    # Record in VirtualAlloc tracking table (fw_st + 20480, 32 entries x 32 B)
+    Set i to 0
+    While i is below 32
+        Set ent to fw st plus 20480 plus i multiplied by 32
+        If result of mem read u64 with (ent plus 24) is 0
+            Run mem write u64 with (ent plus 0), base
+            Run mem write u64 with (ent plus 8), (npg multiplied by 4096)
+            Run mem write u64 with (ent plus 16), npg
+            Run mem write u64 with (ent plus 24), 1
+            Break
+        End if
+        Increase i by 1
+    End while
+    Return base
+End definition
+
+Define fw virtual free with fw st as whole number and base as whole number returning whole number
+    If base is 0
+        Return 0
+    End if
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    Set i to 0
+    While i is below 32
+        Set ent to fw st plus 20480 plus i multiplied by 32
+        If result of mem read u64 with (ent plus 24) is 1 and result of mem read u64 with (ent plus 0) is base
+            Set npg to result of mem read u64 with (ent plus 16)
+            Run mem write u64 with (ent plus 24), 0
+            Set p to 0
+            While p is below npg
+                Run pmm free page with pmm st, (base plus p multiplied by 4096)
+                Increase p by 1
+            End while
+            Return 1
+        End if
+        Increase i by 1
+    End while
+    Return 1
+End definition
+
+# Map (dll_name_ptr, fn_name_ptr) -> API ID (1..43), or 0 if unknown
+Define fw api lookup id with dll ptr as whole number and fn ptr as whole number returning whole number
+    If fn ptr is 0
+        Return 0
+    End if
+    Set m k32 to 0
+    Set m ntdll to 0
+    Set m crt to 0
+    If dll ptr is 0
+        Set m k32 to 1
+        Set m ntdll to 1
+        Set m crt to 1
+    Otherwise
+        If result of fw cstr eq icase with (dll ptr, "kernel32.dll") is 1 or result of fw cstr eq icase with (dll ptr, "kernel32") is 1
+            Set m k32 to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "ntdll.dll") is 1 or result of fw cstr eq icase with (dll ptr, "ntdll") is 1
+            Set m ntdll to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "msvcrt.dll") is 1 or result of fw cstr eq icase with (dll ptr, "ucrtbase.dll") is 1 or result of fw cstr eq icase with (dll ptr, "msvcrt") is 1 or result of fw cstr eq icase with (dll ptr, "ucrtbase") is 1
+            Set m crt to 1
+        End if
+    End if
+
+    If m k32 is 1
+        If result of fw cstr eq with (fn ptr, "GetStdHandle") is 1
+            Return 1
+        Otherwise if result of fw cstr eq with (fn ptr, "WriteFile") is 1
+            Return 2
+        Otherwise if result of fw cstr eq with (fn ptr, "WriteConsoleA") is 1
+            Return 3
+        Otherwise if result of fw cstr eq with (fn ptr, "ReadFile") is 1
+            Return 4
+        Otherwise if result of fw cstr eq with (fn ptr, "CreateFileA") is 1
+            Return 5
+        Otherwise if result of fw cstr eq with (fn ptr, "CloseHandle") is 1
+            Return 6
+        Otherwise if result of fw cstr eq with (fn ptr, "SetFilePointerEx") is 1
+            Return 7
+        Otherwise if result of fw cstr eq with (fn ptr, "GetFileSizeEx") is 1
+            Return 8
+        Otherwise if result of fw cstr eq with (fn ptr, "VirtualAlloc") is 1
+            Return 9
+        Otherwise if result of fw cstr eq with (fn ptr, "VirtualFree") is 1
+            Return 10
+        Otherwise if result of fw cstr eq with (fn ptr, "GetProcessHeap") is 1
+            Return 11
+        Otherwise if result of fw cstr eq with (fn ptr, "HeapAlloc") is 1
+            Return 12
+        Otherwise if result of fw cstr eq with (fn ptr, "HeapReAlloc") is 1
+            Return 13
+        Otherwise if result of fw cstr eq with (fn ptr, "HeapFree") is 1
+            Return 14
+        Otherwise if result of fw cstr eq with (fn ptr, "ExitProcess") is 1
+            Return 15
+        Otherwise if result of fw cstr eq with (fn ptr, "GetCurrentProcessId") is 1
+            Return 16
+        Otherwise if result of fw cstr eq with (fn ptr, "GetCurrentThreadId") is 1
+            Return 17
+        Otherwise if result of fw cstr eq with (fn ptr, "GetCommandLineA") is 1
+            Return 18
+        Otherwise if result of fw cstr eq with (fn ptr, "GetLastError") is 1
+            Return 19
+        Otherwise if result of fw cstr eq with (fn ptr, "SetLastError") is 1
+            Return 20
+        Otherwise if result of fw cstr eq with (fn ptr, "GetTickCount64") is 1
+            Return 21
+        Otherwise if result of fw cstr eq with (fn ptr, "QueryPerformanceCounter") is 1
+            Return 22
+        Otherwise if result of fw cstr eq with (fn ptr, "QueryPerformanceFrequency") is 1
+            Return 23
+        Otherwise if result of fw cstr eq with (fn ptr, "GetSystemInfo") is 1
+            Return 24
+        Otherwise if result of fw cstr eq with (fn ptr, "GetVersionExA") is 1
+            Return 25
+        Otherwise if result of fw cstr eq with (fn ptr, "GetModuleHandleA") is 1
+            Return 26
+        Otherwise if result of fw cstr eq with (fn ptr, "GetProcAddress") is 1
+            Return 27
+        Otherwise if result of fw cstr eq with (fn ptr, "Sleep") is 1
+            Return 28
+        End if
+    End if
+
+    If m ntdll is 1
+        If result of fw cstr eq with (fn ptr, "RtlAllocateHeap") is 1
+            Return 29
+        Otherwise if result of fw cstr eq with (fn ptr, "RtlFreeHeap") is 1
+            Return 30
+        Otherwise if result of fw cstr eq with (fn ptr, "RtlZeroMemory") is 1
+            Return 31
+        Otherwise if result of fw cstr eq with (fn ptr, "RtlCopyMemory") is 1
+            Return 32
+        Otherwise if result of fw cstr eq with (fn ptr, "NtTerminateProcess") is 1
+            Return 33
+        Otherwise if result of fw cstr eq with (fn ptr, "NtQuerySystemInformation") is 1
+            Return 34
+        End if
+    End if
+
+    If m crt is 1
+        If result of fw cstr eq with (fn ptr, "puts") is 1
+            Return 35
+        Otherwise if result of fw cstr eq with (fn ptr, "printf") is 1
+            Return 36
+        Otherwise if result of fw cstr eq with (fn ptr, "malloc") is 1
+            Return 37
+        Otherwise if result of fw cstr eq with (fn ptr, "calloc") is 1
+            Return 38
+        Otherwise if result of fw cstr eq with (fn ptr, "free") is 1
+            Return 39
+        Otherwise if result of fw cstr eq with (fn ptr, "strlen") is 1
+            Return 40
+        Otherwise if result of fw cstr eq with (fn ptr, "memcpy") is 1
+            Return 41
+        Otherwise if result of fw cstr eq with (fn ptr, "memset") is 1
+            Return 42
+        Otherwise if result of fw cstr eq with (fn ptr, "exit") is 1
+            Return 43
+        End if
+    End if
+
+    Return 0
+End definition
+
+Define fw api thunk addr with fw st as whole number and api id as whole number returning whole number
+    If api id is at most 0 or api id is greater than 60
+        Return 0
+    End if
+    Return fw st plus 2600 plus api id multiplied by 16
+End definition
+
+# Basic printf implementation (%s, %d, %u, %x, %p, %%) reading MS-x64 args from ctx
+Define fw api printf with fw st as whole number and ctx as whole number returning whole number
+    Set fmt to result of mem read u64 with (ctx plus 80)
+    If fmt is 0
+        Return 0
+    End if
+    Set wrsp to result of mem read u64 with (ctx plus 120)
+    Set out to fw st plus 640
+    Set olen to 0
+    Set arg idx to 0
+    Set i to 0
+    While i is below 256 and olen is below 320
+        Set ch to result of mem read u8 with (fmt plus i)
+        If ch is 0
+            Break
+        End if
+        If ch is 37
+            Increase i by 1
+            Set sp to result of mem read u8 with (fmt plus i)
+            If sp is 0
+                Break
+            End if
+            If sp is 37
+                Run mem write u8 with (out plus olen), 37
+                Increase olen by 1
+            Otherwise
+                # Fetch next variadic arg: 0=rdx, 1=r8, 2=r9, >=3=[wrsp + 40 + (arg_idx-3)*8]
+                Set aval to 0
+                If arg idx is 0
+                    Set aval to result of mem read u64 with (ctx plus 88)
+                Otherwise if arg idx is 1
+                    Set aval to result of mem read u64 with (ctx plus 128)
+                Otherwise if arg idx is 2
+                    Set aval to result of mem read u64 with (ctx plus 136)
+                Otherwise
+                    Set aval to result of mem read u64 with (wrsp plus 40 plus (arg idx minus 3) multiplied by 8)
+                End if
+                Increase arg idx by 1
+                If sp is 115
+                    # %s
+                    Set sl to result of fw cstr len with (aval)
+                    If sl is greater than 128
+                        Set sl to 128
+                    End if
+                    Run pqc memcpy with (out plus olen), aval, sl
+                    Increase olen by sl
+                Otherwise if sp is 100 or sp is 117
+                    # %d / %u
+                    Set v to aval
+                    If sp is 100 and v is below 0
+                        Run mem write u8 with (out plus olen), 45
+                        Increase olen by 1
+                        Set v to 0 minus v
+                    End if
+                    Set dl to result of fw fmt u64 dec with ((out plus olen), v)
+                    Increase olen by dl
+                Otherwise if sp is 120 or sp is 88 or sp is 112
+                    # %x / %X / %p
+                    If sp is 112
+                        Run mem write u8 with (out plus olen), 48
+                        Run mem write u8 with (out plus olen plus 1), 120
+                        Increase olen by 2
+                    End if
+                    Set hl to result of fw fmt u64 hex with ((out plus olen), aval)
+                    Increase olen by hl
+                End if
+            End if
+        Otherwise
+            Run mem write u8 with (out plus olen), ch
+            Increase olen by 1
+        End if
+        Increase i by 1
+    End while
+    Run fw stdout write bytes with fw st, out, olen
+    Return olen
+End definition
+
+# Main pure-Flow Win32 API dispatcher (reads MS-x64 args from ctx, writes return value to ctx->win_rax)
+Define fw api dispatch with fw st as whole number and ctx as whole number and api id as whole number
+    Set rcx to result of mem read u64 with (ctx plus 80)
+    Set rdx to result of mem read u64 with (ctx plus 88)
+    Set r8 to result of mem read u64 with (ctx plus 128)
+    Set r9 to result of mem read u64 with (ctx plus 136)
+    Set wrsp to result of mem read u64 with (ctx plus 120)
+    Set arg5 to result of mem read u64 with (wrsp plus 40)
+    Set arg6 to result of mem read u64 with (wrsp plus 48)
+    Set arg7 to result of mem read u64 with (wrsp plus 56)
+
+    Run mem write u64 with (fw st plus 96), ((result of mem read u64 with (fw st plus 96)) plus 1)
+    Set ret to 0
+
+    If api id is 1
+        # GetStdHandle(nStdHandle): -10=stdin(0x10), -11=stdout(0x11), -12=stderr(0x12)
+        Set h32 to result of band with (rcx, 4294967295)
+        If h32 is 4294967286
+            Set ret to 16
+        Otherwise if h32 is 4294967285
+            Set ret to 17
+        Otherwise if h32 is 4294967284
+            Set ret to 18
+        Otherwise
+            Set ret to 0 minus 1
+        End if
+
+    Otherwise if api id is 2 or api id is 3
+        # WriteFile(hFile, lpBuf, nBytes, lpWritten, lpOverlapped) / WriteConsoleA
+        Set nbytes to result of band with (r8, 4294967295)
+        If rcx is 17 or rcx is 18
+            Run fw stdout write bytes with fw st, rdx, nbytes
+            If r9 is not 0
+                Run mem write u32 with r9, nbytes
+            End if
+            Set ret to 1
+        Otherwise if rcx is at least 256 and rcx is below 272
+            Set fslot to fw st plus 12288 plus (rcx minus 256) multiplied by 512
+            If result of mem read u64 with (fslot plus 0) is 1
+                Set fpos to result of mem read u64 with (fslot plus 8)
+                Set wlen to nbytes
+                If fpos plus wlen is greater than 448
+                    Set wlen to 448 minus fpos
+                End if
+                If wlen is greater than 0
+                    Run pqc memcpy with (fslot plus 64 plus fpos), rdx, wlen
+                    Set nfpos to fpos plus wlen
+                    Run mem write u64 with (fslot plus 8), nfpos
+                    If nfpos is greater than result of mem read u64 with (fslot plus 16)
+                        Run mem write u64 with (fslot plus 16), nfpos
+                    End if
+                End if
+                If r9 is not 0
+                    Run mem write u32 with r9, wlen
+                End if
+                Set ret to 1
+            End if
+        End if
+
+    Otherwise if api id is 4
+        # ReadFile(hFile, lpBuf, nBytes, lpRead, lpOverlapped)
+        Set nbytes to result of band with (r8, 4294967295)
+        If rcx is at least 256 and rcx is below 272
+            Set fslot to fw st plus 12288 plus (rcx minus 256) multiplied by 512
+            If result of mem read u64 with (fslot plus 0) is 1
+                Set fpos to result of mem read u64 with (fslot plus 8)
+                Set fsz to result of mem read u64 with (fslot plus 16)
+                Set avail to 0
+                If fsz is greater than fpos
+                    Set avail to fsz minus fpos
+                End if
+                Set rlen to nbytes
+                If rlen is greater than avail
+                    Set rlen to avail
+                End if
+                If rlen is greater than 0
+                    Run pqc memcpy with rdx, (fslot plus 64 plus fpos), rlen
+                    Run mem write u64 with (fslot plus 8), (fpos plus rlen)
+                End if
+                If r9 is not 0
+                    Run mem write u32 with r9, rlen
+                End if
+                Set ret to 1
+            End if
+        End if
+
+    Otherwise if api id is 5
+        # CreateFileA(lpFileName, ...) -> allocate/open slot in RAM VFS handle table (0x100..0x10F)
+        Set found to 0 minus 1
+        Set fi to 0
+        While fi is below 16
+            Set fslot to fw st plus 12288 plus fi multiplied by 512
+            If result of mem read u64 with (fslot plus 0) is 0
+                Run pqc memzero with fslot, 512
+                Run mem write u64 with (fslot plus 0), 1
+                Set nlen to result of fw cstr len with (rcx)
+                If nlen is greater than 39
+                    Set nlen to 39
+                End if
+                If nlen is greater than 0
+                    Run pqc memcpy with (fslot plus 24), rcx, nlen
+                End if
+                Set found to 256 plus fi
+                Break
+            End if
+            Increase fi by 1
+        End while
+        Set ret to found
+
+    Otherwise if api id is 6
+        # CloseHandle(hObject)
+        If rcx is at least 256 and rcx is below 272
+            Set fslot to fw st plus 12288 plus (rcx minus 256) multiplied by 512
+            Run mem write u64 with (fslot plus 0), 0
+        End if
+        Set ret to 1
+
+    Otherwise if api id is 7
+        # SetFilePointerEx(hFile, liDistanceToMove, lpNewFilePointer, dwMoveMethod)
+        If rcx is at least 256 and rcx is below 272
+            Set fslot to fw st plus 12288 plus (rcx minus 256) multiplied by 512
+            Set np to rdx
+            If r9 is 1
+                Set np to (result of mem read u64 with (fslot plus 8)) plus rdx
+            Otherwise if r9 is 2
+                Set np to (result of mem read u64 with (fslot plus 16)) plus rdx
+            End if
+            If np is below 0
+                Set np to 0
+            End if
+            If np is greater than 448
+                Set np to 448
+            End if
+            Run mem write u64 with (fslot plus 8), np
+            If r8 is not 0
+                Run mem write u64 with r8, np
+            End if
+            Set ret to 1
+        End if
+
+    Otherwise if api id is 8
+        # GetFileSizeEx(hFile, lpFileSize)
+        If rcx is at least 256 and rcx is below 272 and rdx is not 0
+            Set fslot to fw st plus 12288 plus (rcx minus 256) multiplied by 512
+            Run mem write u64 with rdx, (result of mem read u64 with (fslot plus 16))
+            Set ret to 1
+        End if
+
+    Otherwise if api id is 9
+        # VirtualAlloc(lpAddress, dwSize, flAllocationType, flProtect)
+        Set ret to result of fw virtual alloc with (fw st, rdx)
+
+    Otherwise if api id is 10
+        # VirtualFree(lpAddress, dwSize, dwFreeType)
+        Set ret to result of fw virtual free with (fw st, rcx)
+
+    Otherwise if api id is 11
+        # GetProcessHeap()
+        Set ret to result of mem read u64 with (fw st plus 128)
+
+    Otherwise if api id is 12 or api id is 29
+        # HeapAlloc(hHeap, dwFlags, dwBytes) / RtlAllocateHeap
+        Set zf to 0
+        If result of band with (rdx, 8) is not 0
+            Set zf to 1
+        End if
+        Set ret to result of fw heap alloc with (fw st, r8, zf)
+
+    Otherwise if api id is 13
+        # HeapReAlloc(hHeap, dwFlags, lpMem, dwBytes)
+        Set zf to 0
+        If result of band with (rdx, 8) is not 0
+            Set zf to 1
+        End if
+        Set ret to result of fw heap realloc with (fw st, r8, r9, zf)
+
+    Otherwise if api id is 14 or api id is 30
+        # HeapFree(hHeap, dwFlags, lpMem) / RtlFreeHeap
+        Set ret to result of fw heap free with (fw st, r8)
+
+    Otherwise if api id is 15 or api id is 43
+        # ExitProcess(uExitCode) / exit(code)
+        Run fw stdout flush line with fw st
+        Run mem write u64 with (ctx plus 200), 1
+        Run mem write u64 with (ctx plus 208), (result of band with (rcx, 4294967295))
+        Return
+
+    Otherwise if api id is 33
+        # NtTerminateProcess(ProcessHandle, ExitStatus)
+        Run fw stdout flush line with fw st
+        Run mem write u64 with (ctx plus 200), 1
+        Run mem write u64 with (ctx plus 208), (result of band with (rdx, 4294967295))
+        Return
+
+    Otherwise if api id is 16
+        # GetCurrentProcessId()
+        Set ret to result of mem read u64 with (fw st plus 112)
+
+    Otherwise if api id is 17
+        # GetCurrentThreadId()
+        Set ret to result of mem read u64 with (fw st plus 120)
+
+    Otherwise if api id is 18
+        # GetCommandLineA()
+        Set ret to result of mem read u64 with (fw st plus 184)
+
+    Otherwise if api id is 19
+        # GetLastError()
+        Set ret to result of mem read u64 with (fw st plus 104)
+
+    Otherwise if api id is 20
+        # SetLastError(dwErrCode)
+        Set e32 to result of band with (rcx, 4294967295)
+        Run mem write u64 with (fw st plus 104), e32
+        Run mem write u32 with ((fw st plus 4096 plus 104)), e32
+        Set ret to 0
+
+    Otherwise if api id is 21
+        # GetTickCount64() -> monotonic ms derived from rdtsc
+        Set now to result of cpu rdtsc
+        Set ret to (result of bshr with (now, 20)) plus 1
+
+    Otherwise if api id is 22
+        # QueryPerformanceCounter(lpPerformanceCount)
+        If rcx is not 0
+            Run mem write u64 with rcx, (result of cpu rdtsc)
+            Set ret to 1
+        End if
+
+    Otherwise if api id is 23
+        # QueryPerformanceFrequency(lpFrequency)
+        If rcx is not 0
+            Run mem write u64 with rcx, 1000000000
+            Set ret to 1
+        End if
+
+    Otherwise if api id is 24
+        # GetSystemInfo(lpSystemInfo) - 48-byte SYSTEM_INFO struct
+        If rcx is not 0
+            Run pqc memzero with rcx, 48
+            Run mem write u16 with (rcx plus 0), 9
+            Run mem write u32 with (rcx plus 4), 4096
+            Run mem write u64 with (rcx plus 8), 65536
+            Run mem write u64 with (rcx plus 16), 140737488289792
+            Run mem write u32 with (rcx plus 32), 4
+            Run mem write u32 with (rcx plus 36), 8664
+            Run mem write u32 with (rcx plus 40), 65536
+            Set ret to 0
+        End if
+
+    Otherwise if api id is 25
+        # GetVersionExA(lpVersionInfo) - Windows 10.0 Build 19045
+        If rcx is not 0
+            Run mem write u32 with (rcx plus 4), 10
+            Run mem write u32 with (rcx plus 8), 0
+            Run mem write u32 with (rcx plus 12), 19045
+            Run mem write u32 with (rcx plus 16), 2
+            Set ret to 1
+        End if
+
+    Otherwise if api id is 26
+        # GetModuleHandleA(lpModuleName)
+        If rcx is 0
+            Set ret to result of mem read u64 with (fw st plus 64)
+        Otherwise if result of fw cstr eq icase with (rcx, "kernel32.dll") is 1 or result of fw cstr eq icase with (rcx, "kernel32") is 1
+            Set ret to 1
+        Otherwise if result of fw cstr eq icase with (rcx, "ntdll.dll") is 1 or result of fw cstr eq icase with (rcx, "ntdll") is 1
+            Set ret to 2
+        Otherwise if result of fw cstr eq icase with (rcx, "msvcrt.dll") is 1 or result of fw cstr eq icase with (rcx, "ucrtbase.dll") is 1
+            Set ret to 3
+        End if
+
+    Otherwise if api id is 27
+        # GetProcAddress(hModule, lpProcName) -> returns callable thunk address!
+        Set pid to result of fw api lookup id with (0, rdx)
+        If pid is greater than 0
+            Set ret to result of fw api thunk addr with (fw st, pid)
+        End if
+
+    Otherwise if api id is 28
+        # Sleep(dwMilliseconds) -> brief cpu pause loop
+        Set cnt to result of band with (rcx, 65535)
+        If cnt is greater than 50
+            Set cnt to 50
+        End if
+        Set si to 0
+        While si is below cnt
+            Run cpu pause
+            Increase si by 1
+        End while
+        Set ret to 0
+
+    Otherwise if api id is 31
+        # RtlZeroMemory(Destination, Length)
+        If rcx is not 0 and rdx is greater than 0
+            Run pqc memzero with rcx, rdx
+        End if
+
+    Otherwise if api id is 32 or api id is 41
+        # RtlCopyMemory / memcpy(dst, src, len)
+        If rcx is not 0 and rdx is not 0 and r8 is greater than 0
+            Run pqc memcpy with rcx, rdx, r8
+        End if
+        Set ret to rcx
+
+    Otherwise if api id is 34
+        # NtQuerySystemInformation
+        Set ret to 0
+
+    Otherwise if api id is 35
+        # puts(str)
+        If rcx is not 0
+            Set sl to result of fw cstr len with (rcx)
+            Run fw stdout write bytes with fw st, rcx, sl
+            Run fw stdout flush line with fw st
+            Set ret to sl plus 1
+        End if
+
+    Otherwise if api id is 36
+        # printf(fmt, ...)
+        Set ret to result of fw api printf with (fw st, ctx)
+
+    Otherwise if api id is 37
+        # malloc(size)
+        Set ret to result of fw heap alloc with (fw st, rcx, 0)
+
+    Otherwise if api id is 38
+        # calloc(num, size)
+        Set ret to result of fw heap alloc with (fw st, (rcx multiplied by rdx), 1)
+
+    Otherwise if api id is 39
+        # free(ptr)
+        Set ret to result of fw heap free with (fw st, rcx)
+
+    Otherwise if api id is 40
+        # strlen(s)
+        Set ret to result of fw cstr len with (rcx)
+
+    Otherwise if api id is 42
+        # memset(dst, val, len)
+        Set vb to result of band with (rdx, 255)
+        Set mi to 0
+        While mi is below r8
+            Run mem write u8 with (rcx plus mi), vb
+            Increase mi by 1
+        End while
+        Set ret to rcx
+    End if
+
+    # Write return value to ctx->win_rax and simulate x86-64 'ret' (pop win_rip from [win_rsp])
+    Run mem write u64 with (ctx plus 64), ret
+    Set ret rip to result of mem read u64 with (wrsp)
+    Run mem write u64 with (ctx plus 176), ret rip
+    Run mem write u64 with (ctx plus 120), (wrsp plus 8)
+End definition

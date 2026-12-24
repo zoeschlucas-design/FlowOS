@@ -700,4 +700,106 @@ echo "PASS: Suite 5 verified Pure-Flow GPT + FAT32 ESP install, sgdisk -v zero e
 echo "=== SUITE 5B (USB-DETACHED INSTALLED SSD BOOT) SERIAL LOG ==="
 cat "$SERIAL5B"
 
-echo "ALL 5 PURE-FLOW FLOWOS v1.3.0 VERIFICATION SUITES PASSED!"
+# ==============================================================================
+# SUITE 6: FlowOS v1.4.0 FlowWin Core (Real Windows x86-64 PE32+ .exe Execution)
+# ==============================================================================
+echo "=== [SUITE 6/6] Verifying FlowWin Core v1.4.0 (Real Windows x86-64 PE32+ .exe on FlowOS) ==="
+test -f build/verify/hello_win64.exe || python3 scripts/gen-hello-win64.py build/verify/hello_win64.exe
+FILE_OUT="$(file build/verify/hello_win64.exe)"
+echo "Host file(1): $FILE_OUT"
+echo "$FILE_OUT" | grep -Fq "PE32+ executable" || { echo "FAIL: hello_win64.exe is not PE32+"; exit 1; }
+echo "$FILE_OUT" | grep -Fq "x86-64" || { echo "FAIL: hello_win64.exe is not x86-64"; exit 1; }
+echo "$FILE_OUT" | grep -Fq "MS Windows" || { echo "FAIL: hello_win64.exe is not MS Windows"; exit 1; }
+
+SERIAL6="build/verify/serial-flowwin.log"
+MON_SOCK6="/tmp/flowos-mon6-$.sock"
+rm -f "$SERIAL6" "$MON_SOCK6"
+cp "$OVMF_VARS_SRC" build/verify/OVMF_VARS_S6.fd
+
+qemu-system-x86_64     -machine q35 -cpu max -smp 4 -m 512M -display none -no-reboot -vga std     -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE"     -drive if=pflash,format=raw,file=build/verify/OVMF_VARS_S6.fd     -drive format=raw,file=build/flowos.img     -serial "file:$SERIAL6"     -monitor "unix:$MON_SOCK6,server,nowait" &
+QEMU_PID=$!
+
+python3 - "$MON_SOCK6" "$SERIAL6" <<'PYEOF'
+import os, socket, sys, time
+from PIL import Image
+
+mon_sock, serial_log = sys.argv[1], sys.argv[2]
+for _ in range(100):
+    if os.path.exists(mon_sock):
+        break
+    time.sleep(0.1)
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(mon_sock)
+s.settimeout(2.0)
+try:
+    s.recv(4096)
+except Exception:
+    pass
+
+def send_mon(cmd):
+    s.sendall((cmd + "\n").encode())
+    time.sleep(0.08)
+    try:
+        s.recv(4096)
+    except Exception:
+        pass
+
+keymap = {" ": "spc", "-": "minus", ".": "dot", "/": "slash"}
+def type_cmd(txt):
+    for ch in txt:
+        send_mon(f"sendkey {keymap.get(ch, ch)}")
+    send_mon("sendkey ret")
+
+def wait_marker(marker, timeout_s=90.0):
+    t = time.time()
+    while time.time() - t < timeout_s:
+        if os.path.exists(serial_log):
+            data = open(serial_log, errors="replace").read()
+            if marker in data:
+                return data
+        time.sleep(0.15)
+    cur = open(serial_log, errors="replace").read() if os.path.exists(serial_log) else "(no log)"
+    raise RuntimeError(f"Timed out waiting for {marker}. Log:\n" + cur)
+
+wait_marker("[FLOW-KERNEL] READY_INTERACTIVE", 90.0)
+time.sleep(0.4)
+# Step through OOBE (4 steps -> Home Screen)
+for _ in range(4):
+    send_mon("sendkey ret")
+    time.sleep(0.25)
+wait_marker("[FLOW-UI] HOME_SCREEN_RENDERED", 20.0)
+time.sleep(0.3)
+
+# Display FlowWin Core subsystem info and run real Windows x86-64 PE32+ hello_win64.exe!
+type_cmd("win-info")
+wait_marker("[FLOW-WIN] INFO_DISPLAYED", 15.0)
+time.sleep(0.3)
+
+type_cmd("run-exe")
+wait_marker("[FLOW-WIN] EXE_EXIT_OK CODE=0", 30.0)
+time.sleep(0.5)
+send_mon("screendump build/verify/flow-win-core.ppm")
+time.sleep(0.25)
+if os.path.exists("build/verify/flow-win-core.ppm"):
+    Image.open("build/verify/flow-win-core.ppm").save("docs/verification/flow-win-core.png")
+    print("Saved docs/verification/flow-win-core.png")
+
+send_mon("quit")
+s.close()
+PYEOF
+
+wait "$QEMU_PID" 2>/dev/null || true
+QEMU_PID=""
+
+for m in     '[FLOW-WIN] SUBSYSTEM_READY APIS=43 DLLS=4'     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS='     '[FLOW-WIN] RELOCS_APPLIED COUNT='     '[FLOW-WIN] IAT_RESOLVED DLL=KERNEL32.dll FUNCS='     '[FLOW-WIN] TEB_PEB_READY GS_BASE='     '[FLOW-WIN-OUT] Hello from real Win64 PE32+ .exe on FlowOS!'     '[FLOW-WIN-OUT] [Win64] TEB/PEB + VirtualAlloc + Tick64 OK!'     '[FLOW-WIN] EXE_EXIT_OK CODE=0'
+do
+    grep -Fq "$m" "$SERIAL6" || { echo "FAIL: Suite 6 missing $m"; cat "$SERIAL6"; exit 1; }
+done
+
+echo "PASS: Suite 6 verified FlowWin Core v1.4.0 real Windows x86-64 PE32+ .exe execution!"
+echo "=== SUITE 6 (FLOWWIN CORE PE32+) SERIAL LOG ==="
+grep -E '\[FLOW-WIN' "$SERIAL6"
+
+echo "ALL 6 PURE-FLOW FLOWOS v1.4.0 VERIFICATION SUITES PASSED!"
+
