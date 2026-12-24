@@ -204,6 +204,48 @@ Define exec pqc tests returning whole number
         Increase fails by 1
     End if
 
+    # 7. NIST FIPS 180-4 SHA-256("abc")
+    Set l2 to result of write str mem with ("abc", msg)
+    Run sha256 hash with msg, l2, out, scr
+    Set h7 to result of mem hex str with (out, 32)
+    If h7 is "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        Say "[PASS] NIST FIPS 180-4 SHA-256 abc  : " followed by h7
+    Otherwise
+        Say "[FAIL] SHA-256 abc: " followed by h7
+        Increase fails by 1
+    End if
+
+    # 8. RFC 5869 HKDF-SHA256 Test Case 1
+    Set hikm to base plus 98000
+    Set hsalt to base plus 98064
+    Set hinfo to base plus 98128
+    Set hprk to base plus 98192
+    Set hokm to base plus 98256
+    Set i to 0
+    While i is below 22
+        Run mem write u8 with (hikm plus i), 11
+        Increase i by 1
+    End while
+    Set i to 0
+    While i is below 13
+        Run mem write u8 with (hsalt plus i), i
+        Increase i by 1
+    End while
+    Set i to 0
+    While i is below 10
+        Run mem write u8 with (hinfo plus i), (240 plus i)
+        Increase i by 1
+    End while
+    Run hkdf sha256 extract with hsalt, 13, hikm, 22, hprk, scr
+    Run hkdf sha256 expand with hprk, hinfo, 10, hokm, 42, scr
+    Set okm hex to result of mem hex str with (hokm, 42)
+    If okm hex is "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+        Say "[PASS] RFC 5869 HKDF-SHA256 TC1 OKM : " followed by okm hex
+    Otherwise
+        Say "[FAIL] RFC 5869 HKDF-SHA256: " followed by okm hex
+        Increase fails by 1
+    End if
+
     If fails is 0
         Say "ALL_PQC_TESTS_PASSED"
     Otherwise
@@ -273,6 +315,20 @@ If cmd is "test"
     If rc is not 0
         Halt
     End if
+Otherwise if cmd is "encaps"
+    Set base to result of bss addr
+    Set scr to base
+    Set ek to base plus 70000
+    Set r32 to base plus 72000
+    Set kct to base plus 73000
+    Set ss to base plus 75000
+    Ask "" and save the answer as ekh as text
+    Ask "" and save the answer as r32h as text
+    Set ekl to result of parse hex mem with (ekh, ek)
+    Set r32l to result of parse hex mem with (r32h, r32)
+    Run mlkem768 encaps with ek, r32, kct, ss, scr
+    Say "CT=" followed by result of mem hex str with (kct, 1088)
+    Say "SS=" followed by result of mem hex str with (ss, 32)
 Otherwise if cmd is "sign"
     Set rc to result of exec kernel sign
     If rc is not 0

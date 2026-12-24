@@ -158,6 +158,20 @@ Define e1000 init with net base as whole number returning whole number
     Run mem write u32 with (bar0 plus 1024), 262410
     Run mem write u32 with (bar0 plus 1040), 6299658
 
+    # Wait for e1000 link up (STATUS reg 0x08 bit 1 = LU) and settle
+    Set lw to 0
+    While lw is below 200000
+        If result of band with (result of mem read u32 with (bar0 plus 8), 2) is not 0
+            Break
+        End if
+        Run cpu pause
+        Increase lw by 1
+    End while
+    Set sw to 0
+    While sw is below 50000
+        Run cpu pause
+        Increase sw by 1
+    End while
     Run mem write u64 with (ctl plus 8), 1
     Run com1 putln with "[FLOW-NET] NIC_E1000_READY"
     Return 1
@@ -256,20 +270,23 @@ Define net arp resolve gw with net base as whole number and rx tmp as whole numb
     Run net put be32 with (tx plus 28), (result of mem read u64 with (ctl plus 56))
     Run pqc memzero with (tx plus 32), 6
     Run net put be32 with (tx plus 38), (result of mem read u64 with (ctl plus 64))
-    Run e1000 send with net base, tx, 42
-
-    Set tries to 0
-    While tries is below 300000
-        Set n to result of e1000 poll rx with (net base, rx tmp)
-        If n is at least 42
-            If result of net rd be16 with (rx tmp plus 12) is 2054 and result of net rd be16 with (rx tmp plus 20) is 2
-                Run pqc memcpy with (ctl plus 40), (rx tmp plus 22), 6
-                Run mem write u64 with (ctl plus 48), 1
-                Return 1
+    Set arptry to 0
+    While arptry is below 5
+        Run e1000 send with net base, tx, 42
+        Set tries to 0
+        While tries is below 600000
+            Set n to result of e1000 poll rx with (net base, rx tmp)
+            If n is at least 42
+                If result of net rd be16 with (rx tmp plus 12) is 2054 and result of net rd be16 with (rx tmp plus 20) is 2
+                    Run pqc memcpy with (ctl plus 40), (rx tmp plus 22), 6
+                    Run mem write u64 with (ctl plus 48), 1
+                    Return 1
+                End if
             End if
-        End if
-        Run cpu pause
-        Increase tries by 1
+            Run cpu pause
+            Increase tries by 1
+        End while
+        Increase arptry by 1
     End while
     Return 0
 End definition
@@ -528,4 +545,174 @@ Define browser parse http with resp buf as whole number and resp len as whole nu
         Increase lidx by 1
     End if
     Return lidx
+End definition
+
+
+# Send UDP packet over Ethernet + IPv4 (proto 17) to dst_ip_be32 (via gateway MAC)
+Define net send udp with net base as whole number and dst ip as whole number and sport as whole number and dport as whole number and payload as whole number and plen as whole number
+    Set ctl to net base plus 384
+    Set tx to net base plus 512
+    Set ip len to 28 plus plen
+    Set udp len to 8 plus plen
+
+    # Ethernet header (dst = gateway MAC, src = our MAC, type = 0x0800)
+    Run pqc memcpy with (tx plus 0), (ctl plus 40), 6
+    Run pqc memcpy with (tx plus 6), (ctl plus 32), 6
+    Run net put be16 with (tx plus 12), 2048
+
+    # IPv4 header
+    Set ip to tx plus 14
+    Run mem write u8 with (ip plus 0), 69
+    Run mem write u8 with (ip plus 1), 0
+    Run net put be16 with (ip plus 2), ip len
+    Run net put be16 with (ip plus 4), 1234
+    Run net put be16 with (ip plus 6), 16384
+    Run mem write u8 with (ip plus 8), 64
+    Run mem write u8 with (ip plus 9), 17
+    Run net put be16 with (ip plus 10), 0
+    Run net put be32 with (ip plus 12), (result of mem read u64 with (ctl plus 56))
+    Run net put be32 with (ip plus 16), dst ip
+    Run net put be16 with (ip plus 10), (result of net csum16 with (ip, 20, 0))
+
+    # UDP header (checksum 0 allowed in IPv4 UDP RFC 768)
+    Set uh to ip plus 20
+    Run net put be16 with (uh plus 0), sport
+    Run net put be16 with (uh plus 2), dport
+    Run net put be16 with (uh plus 4), udp len
+    Run net put be16 with (uh plus 6), 0
+    If plen is greater than 0
+        Run pqc memcpy with (uh plus 8), payload, plen
+    End if
+
+    Set flen to 14 plus ip len
+    If flen is below 60
+        Run pqc memzero with (tx plus flen), (60 minus flen)
+        Set flen to 60
+    End if
+    Run e1000 send with net base, tx, flen
+End definition
+
+# RFC 1035 DNS Type-A Query over UDP.
+# Queries dns_ip:dns_port for host_str (e.g. "flowos.local"), stores resolved IPv4 BE32 in out_ip_ptr.
+# Returns 1 on success, 0 on timeout/failure.
+Define net dns resolve with net base as whole number and rx tmp as whole number and dns ip as whole number and dns port as whole number and host str as text and out ip ptr as whole number returning whole number
+    Set ctl to net base plus 384
+    If result of mem read u64 with (ctl plus 8) is 0
+        Return 0
+    End if
+    If result of mem read u64 with (ctl plus 48) is 0
+        If result of net arp resolve gw with (net base, rx tmp) is 0
+            Run com1 putln with "[FLOW-NET] DNS_ARP_FAIL"
+            Return 0
+        End if
+    End if
+
+    # Build RFC 1035 DNS query in rx_tmp + 2048
+    Set qbuf to rx tmp plus 2048
+    Run pqc memzero with qbuf, 128
+    # Transaction ID = 0x464C ("FL"), Flags = 0x0100 (RD=1), QDCOUNT = 1
+    Run net put be16 with (qbuf plus 0), 17996
+    Run net put be16 with (qbuf plus 2), 256
+    Run net put be16 with (qbuf plus 4), 1
+    Run net put be16 with (qbuf plus 6), 0
+    Run net put be16 with (qbuf plus 8), 0
+    Run net put be16 with (qbuf plus 10), 0
+
+    # Encode QNAME labels
+    Set qpos to 12
+    Set hlen to length of host str
+    Set lbl start to qpos
+    Increase qpos by 1
+    Set lbl cnt to 0
+    Set hi to 1
+    While hi is at most hlen
+        Set hc to byte hi of host str
+        If hc is 46
+            Run mem write u8 with (qbuf plus lbl start), lbl cnt
+            Set lbl start to qpos
+            Increase qpos by 1
+            Set lbl cnt to 0
+        Otherwise
+            Run mem write u8 with (qbuf plus qpos), hc
+            Increase qpos by 1
+            Increase lbl cnt by 1
+        End if
+        Increase hi by 1
+    End while
+    Run mem write u8 with (qbuf plus lbl start), lbl cnt
+    Run mem write u8 with (qbuf plus qpos), 0
+    Increase qpos by 1
+    # QTYPE = A (1), QCLASS = IN (1)
+    Run net put be16 with (qbuf plus qpos), 1
+    Run net put be16 with (qbuf plus qpos plus 2), 1
+    Increase qpos by 4
+
+    Set sport to 53123
+    Run net send udp with net base, dns ip, sport, dns port, qbuf, qpos
+
+    # Poll for UDP DNS response
+    Set tries to 0
+    While tries is below 300000
+        Set rlen to result of e1000 poll rx with (net base, rx tmp)
+        If rlen is at least 54
+            If result of net rd be16 with (rx tmp plus 12) is 2048 and result of mem read u8 with (rx tmp plus 23) is 17
+                Set ihl to result of band with (result of mem read u8 with (rx tmp plus 14), 15) multiplied by 4
+                Set uh to rx tmp plus 14 plus ihl
+                If result of net rd be16 with (uh plus 2) is sport
+                    Set dns to uh plus 8
+                    If result of net rd be16 with (dns plus 0) is 17996
+                        Set ancount to result of net rd be16 with (dns plus 6)
+                        If ancount is greater than 0
+                            # Skip header (12) + question section
+                            Set off to 12
+                            While off is below 200
+                                Set ll to result of mem read u8 with (dns plus off)
+                                If ll is 0
+                                    Increase off by 1
+                                    Break
+                                End if
+                                Increase off by (ll plus 1)
+                            End while
+                            # Skip QTYPE + QCLASS (4 bytes)
+                            Increase off by 4
+                            # Parse first Answer RR (handle compression pointer 0xC0 or label)
+                            If result of band with (result of mem read u8 with (dns plus off), 192) is 192
+                                Increase off by 2
+                            Otherwise
+                                While off is below 300
+                                    Set ll to result of mem read u8 with (dns plus off)
+                                    If ll is 0
+                                        Increase off by 1
+                                        Break
+                                    End if
+                                    Increase off by (ll plus 1)
+                                End while
+                            End if
+                            Set atype to result of net rd be16 with (dns plus off)
+                            Set rdlen to result of net rd be16 with (dns plus off plus 8)
+                            If atype is 1 and rdlen is 4
+                                Set res ip to result of net rd be32 with (dns plus off plus 10)
+                                Run mem write u64 with out ip ptr, res ip
+                                Run com1 puts with "[FLOW-NET] DNS_RESOLVED "
+                                Run com1 puts with host str
+                                Run com1 puts with " -> "
+                                Run com1 put dec with (result of band with (result of bshr with (res ip, 24), 255))
+                                Run com1 putc with 46
+                                Run com1 put dec with (result of band with (result of bshr with (res ip, 16), 255))
+                                Run com1 putc with 46
+                                Run com1 put dec with (result of band with (result of bshr with (res ip, 8), 255))
+                                Run com1 putc with 46
+                                Run com1 put dec with (result of band with (res ip, 255))
+                                Run com1 putln with ""
+                                Return 1
+                            End if
+                        End if
+                    End if
+                End if
+            End if
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+    Return 0
 End definition

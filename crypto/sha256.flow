@@ -1,0 +1,277 @@
+# Pure-Flow NIST FIPS 180-4 SHA-256, HMAC-SHA256, and RFC 5869 HKDF-SHA256
+# 100% Pure Flow — zero C, zero Rust, zero external libraries.
+# Uses 32-bit unsigned arithmetic masked with 4294967295 (0xFFFFFFFF).
+
+Define sha256 u32 with x as whole number returning whole number
+    Return result of band with (x, 4294967295)
+End definition
+
+Define sha256 rotr32 with x as whole number and n as whole number returning whole number
+    Set v to result of band with (x, 4294967295)
+    Set va to result of bshr with (v, n)
+    Set vb to result of band with (result of bshl with (v, (32 minus n)), 4294967295)
+    Return result of bor with (va, vb)
+End definition
+
+Define sha256 rd be32 with ptr as whole number returning whole number
+    Set b0 to result of mem read u8 with (ptr plus 0)
+    Set b1 to result of mem read u8 with (ptr plus 1)
+    Set b2 to result of mem read u8 with (ptr plus 2)
+    Set b3 to result of mem read u8 with (ptr plus 3)
+    Return result of bor with (result of bor with (result of bshl with (b0, 24), result of bshl with (b1, 16)), result of bor with (result of bshl with (b2, 8), b3))
+End definition
+
+Define sha256 wr be32 with ptr as whole number and v as whole number
+    Run mem write u8 with (ptr plus 0), (result of band with (result of bshr with (v, 24), 255))
+    Run mem write u8 with (ptr plus 1), (result of band with (result of bshr with (v, 16), 255))
+    Run mem write u8 with (ptr plus 2), (result of band with (result of bshr with (v, 8), 255))
+    Run mem write u8 with (ptr plus 3), (result of band with (v, 255))
+End definition
+
+Define sha256 init k with kptr as whole number
+    Run mem write u32 with (kptr plus 0), 1116352408
+    Run mem write u32 with (kptr plus 4), 1899447441
+    Run mem write u32 with (kptr plus 8), 3049323471
+    Run mem write u32 with (kptr plus 12), 3921009573
+    Run mem write u32 with (kptr plus 16), 961987163
+    Run mem write u32 with (kptr plus 20), 1508970993
+    Run mem write u32 with (kptr plus 24), 2453635748
+    Run mem write u32 with (kptr plus 28), 2870763221
+    Run mem write u32 with (kptr plus 32), 3624381080
+    Run mem write u32 with (kptr plus 36), 310598401
+    Run mem write u32 with (kptr plus 40), 607225278
+    Run mem write u32 with (kptr plus 44), 1426881987
+    Run mem write u32 with (kptr plus 48), 1925078388
+    Run mem write u32 with (kptr plus 52), 2162078206
+    Run mem write u32 with (kptr plus 56), 2614888103
+    Run mem write u32 with (kptr plus 60), 3248222580
+    Run mem write u32 with (kptr plus 64), 3835390401
+    Run mem write u32 with (kptr plus 68), 4022224774
+    Run mem write u32 with (kptr plus 72), 264347078
+    Run mem write u32 with (kptr plus 76), 604807628
+    Run mem write u32 with (kptr plus 80), 770255983
+    Run mem write u32 with (kptr plus 84), 1249150122
+    Run mem write u32 with (kptr plus 88), 1555081692
+    Run mem write u32 with (kptr plus 92), 1996064986
+    Run mem write u32 with (kptr plus 96), 2554220882
+    Run mem write u32 with (kptr plus 100), 2821834349
+    Run mem write u32 with (kptr plus 104), 2952996808
+    Run mem write u32 with (kptr plus 108), 3210313671
+    Run mem write u32 with (kptr plus 112), 3336571891
+    Run mem write u32 with (kptr plus 116), 3584528711
+    Run mem write u32 with (kptr plus 120), 113926993
+    Run mem write u32 with (kptr plus 124), 338241895
+    Run mem write u32 with (kptr plus 128), 666307205
+    Run mem write u32 with (kptr plus 132), 773529912
+    Run mem write u32 with (kptr plus 136), 1294757372
+    Run mem write u32 with (kptr plus 140), 1396182291
+    Run mem write u32 with (kptr plus 144), 1695183700
+    Run mem write u32 with (kptr plus 148), 1986661051
+    Run mem write u32 with (kptr plus 152), 2177026350
+    Run mem write u32 with (kptr plus 156), 2456956037
+    Run mem write u32 with (kptr plus 160), 2730485921
+    Run mem write u32 with (kptr plus 164), 2820302411
+    Run mem write u32 with (kptr plus 168), 3259730800
+    Run mem write u32 with (kptr plus 172), 3345764771
+    Run mem write u32 with (kptr plus 176), 3516065817
+    Run mem write u32 with (kptr plus 180), 3600352804
+    Run mem write u32 with (kptr plus 184), 4094571909
+    Run mem write u32 with (kptr plus 188), 275423344
+    Run mem write u32 with (kptr plus 192), 430227734
+    Run mem write u32 with (kptr plus 196), 506948616
+    Run mem write u32 with (kptr plus 200), 659060556
+    Run mem write u32 with (kptr plus 204), 883997877
+    Run mem write u32 with (kptr plus 208), 958139571
+    Run mem write u32 with (kptr plus 212), 1322822218
+    Run mem write u32 with (kptr plus 216), 1537002063
+    Run mem write u32 with (kptr plus 220), 1747873779
+    Run mem write u32 with (kptr plus 224), 1955562222
+    Run mem write u32 with (kptr plus 228), 2024104815
+    Run mem write u32 with (kptr plus 232), 2227730452
+    Run mem write u32 with (kptr plus 236), 2361852424
+    Run mem write u32 with (kptr plus 240), 2428436474
+    Run mem write u32 with (kptr plus 244), 2756734187
+    Run mem write u32 with (kptr plus 248), 3204031479
+    Run mem write u32 with (kptr plus 252), 3329325298
+End definition
+
+Define sha256 compress with hptr as whole number and blk as whole number and kptr as whole number and wptr as whole number
+    Set i to 0
+    While i is below 16
+        Run mem write u32 with (wptr plus i multiplied by 4), (result of sha256 rd be32 with (blk plus i multiplied by 4))
+        Increase i by 1
+    End while
+    While i is below 64
+        Set w15 to result of mem read u32 with (wptr plus (i minus 15) multiplied by 4)
+        Set w2 to result of mem read u32 with (wptr plus (i minus 2) multiplied by 4)
+        Set s0 to result of bxor with (result of bxor with (result of sha256 rotr32 with (w15, 7), result of sha256 rotr32 with (w15, 18)), result of bshr with (w15, 3))
+        Set s1 to result of bxor with (result of bxor with (result of sha256 rotr32 with (w2, 17), result of sha256 rotr32 with (w2, 19)), result of bshr with (w2, 10))
+        Set w16 to result of mem read u32 with (wptr plus (i minus 16) multiplied by 4)
+        Set w7 to result of mem read u32 with (wptr plus (i minus 7) multiplied by 4)
+        Set wi to result of sha256 u32 with (w16 plus s0 plus w7 plus s1)
+        Run mem write u32 with (wptr plus i multiplied by 4), wi
+        Increase i by 1
+    End while
+
+    Set va to result of mem read u32 with (hptr plus 0)
+    Set vb to result of mem read u32 with (hptr plus 4)
+    Set vc to result of mem read u32 with (hptr plus 8)
+    Set vd to result of mem read u32 with (hptr plus 12)
+    Set ve to result of mem read u32 with (hptr plus 16)
+    Set vf to result of mem read u32 with (hptr plus 20)
+    Set vg to result of mem read u32 with (hptr plus 24)
+    Set vh to result of mem read u32 with (hptr plus 28)
+
+    Set i to 0
+    While i is below 64
+        Set sig1 to result of bxor with (result of bxor with (result of sha256 rotr32 with (ve, 6), result of sha256 rotr32 with (ve, 11)), result of sha256 rotr32 with (ve, 25))
+        Set ch to result of bxor with (result of band with (ve, vf), result of band with (result of band with (result of bnot with (ve), 4294967295), vg))
+        Set ki to result of mem read u32 with (kptr plus i multiplied by 4)
+        Set wi to result of mem read u32 with (wptr plus i multiplied by 4)
+        Set temp1 to result of sha256 u32 with (vh plus sig1 plus ch plus ki plus wi)
+        Set sig0 to result of bxor with (result of bxor with (result of sha256 rotr32 with (va, 2), result of sha256 rotr32 with (va, 13)), result of sha256 rotr32 with (va, 22))
+        Set maj to result of bxor with (result of bxor with (result of band with (va, vb), result of band with (va, vc)), result of band with (vb, vc))
+        Set temp2 to result of sha256 u32 with (sig0 plus maj)
+
+        Set vh to vg
+        Set vg to vf
+        Set vf to ve
+        Set ve to result of sha256 u32 with (vd plus temp1)
+        Set vd to vc
+        Set vc to vb
+        Set vb to va
+        Set va to result of sha256 u32 with (temp1 plus temp2)
+        Increase i by 1
+    End while
+
+    Run mem write u32 with (hptr plus 0), (result of sha256 u32 with (result of mem read u32 with (hptr plus 0) plus va))
+    Run mem write u32 with (hptr plus 4), (result of sha256 u32 with (result of mem read u32 with (hptr plus 4) plus vb))
+    Run mem write u32 with (hptr plus 8), (result of sha256 u32 with (result of mem read u32 with (hptr plus 8) plus vc))
+    Run mem write u32 with (hptr plus 12), (result of sha256 u32 with (result of mem read u32 with (hptr plus 12) plus vd))
+    Run mem write u32 with (hptr plus 16), (result of sha256 u32 with (result of mem read u32 with (hptr plus 16) plus ve))
+    Run mem write u32 with (hptr plus 20), (result of sha256 u32 with (result of mem read u32 with (hptr plus 20) plus vf))
+    Run mem write u32 with (hptr plus 24), (result of sha256 u32 with (result of mem read u32 with (hptr plus 24) plus vg))
+    Run mem write u32 with (hptr plus 28), (result of sha256 u32 with (result of mem read u32 with (hptr plus 28) plus vh))
+End definition
+
+# sha256_hash(msg, len, out32, scr) — uses 1024 bytes of scr
+Define sha256 hash with msg as whole number and mlen as whole number and out32 as whole number and scr as whole number
+    Set hptr to scr
+    Set kptr to scr plus 64
+    Set wptr to scr plus 320
+    Set blk to scr plus 576
+    Run sha256 init k with kptr
+
+    Run mem write u32 with (hptr plus 0), 1779033703
+    Run mem write u32 with (hptr plus 4), 3144134277
+    Run mem write u32 with (hptr plus 8), 1013904242
+    Run mem write u32 with (hptr plus 12), 2773480762
+    Run mem write u32 with (hptr plus 16), 1359893119
+    Run mem write u32 with (hptr plus 20), 2600822924
+    Run mem write u32 with (hptr plus 24), 528734635
+    Run mem write u32 with (hptr plus 28), 1541459225
+
+    Set pos to 0
+    While pos plus 64 is at most mlen
+        Run sha256 compress with hptr, (msg plus pos), kptr, wptr
+        Increase pos by 64
+    End while
+
+    Set rem to mlen minus pos
+    Run pqc memzero with blk, 128
+    If rem is greater than 0
+        Run pqc memcpy with blk, (msg plus pos), rem
+    End if
+    Run mem write u8 with (blk plus rem), 128
+    Set bitlen to mlen multiplied by 8
+    If rem is below 56
+        Run sha256 wr be32 with (blk plus 56), (result of bshr with (bitlen, 32))
+        Run sha256 wr be32 with (blk plus 60), (result of band with (bitlen, 4294967295))
+        Run sha256 compress with hptr, blk, kptr, wptr
+    Otherwise
+        Run sha256 wr be32 with (blk plus 120), (result of bshr with (bitlen, 32))
+        Run sha256 wr be32 with (blk plus 124), (result of band with (bitlen, 4294967295))
+        Run sha256 compress with hptr, blk, kptr, wptr
+        Run sha256 compress with hptr, (blk plus 64), kptr, wptr
+    End if
+
+    Set i to 0
+    While i is below 8
+        Run sha256 wr be32 with (out32 plus i multiplied by 4), (result of mem read u32 with (hptr plus i multiplied by 4))
+        Increase i by 1
+    End while
+End definition
+
+# hmac_sha256(key, klen, msg, mlen, out32, scr) — uses scr..scr+4096+mlen
+Define hmac sha256 with key as whole number and klen as whole number and msg as whole number and mlen as whole number and out32 as whole number and scr as whole number
+    Set sscr to scr
+    Set kpad to scr plus 1024
+    Set inner to scr plus 1152
+    Set ibuf to scr plus 1280
+    Run pqc memzero with kpad, 64
+    If klen is greater than 64
+        Run sha256 hash with key, klen, kpad, sscr
+    Otherwise
+        If klen is greater than 0
+            Run pqc memcpy with kpad, key, klen
+        End if
+    End if
+
+    Set i to 0
+    While i is below 64
+        Run mem write u8 with (ibuf plus i), (result of bxor with (result of mem read u8 with (kpad plus i), 54))
+        Increase i by 1
+    End while
+    If mlen is greater than 0
+        Run pqc memcpy with (ibuf plus 64), msg, mlen
+    End if
+    Run sha256 hash with ibuf, (64 plus mlen), inner, sscr
+
+    Set i to 0
+    While i is below 64
+        Run mem write u8 with (ibuf plus i), (result of bxor with (result of mem read u8 with (kpad plus i), 92))
+        Increase i by 1
+    End while
+    Run pqc memcpy with (ibuf plus 64), inner, 32
+    Run sha256 hash with ibuf, 96, out32, sscr
+End definition
+
+# RFC 5869 HKDF-Extract(salt, IKM) -> PRK (32 bytes)
+Define hkdf sha256 extract with salt as whole number and slen as whole number and ikm as whole number and ilen as whole number and prk as whole number and scr as whole number
+    If slen is 0
+        Set zsalt to scr plus 8192
+        Run pqc memzero with zsalt, 32
+        Run hmac sha256 with zsalt, 32, ikm, ilen, prk, scr
+    Otherwise
+        Run hmac sha256 with salt, slen, ikm, ilen, prk, scr
+    End if
+End definition
+
+# RFC 5869 HKDF-Expand(PRK, info, L) -> OKM (L bytes, up to 256)
+Define hkdf sha256 expand with prk as whole number and info as whole number and ilen as whole number and out as whole number and olen as whole number and scr as whole number
+    Set tbuf to scr plus 8192
+    Set prev to scr plus 8256
+    Set pos to 0
+    Set ctr to 1
+    While pos is below olen
+        Set mlen to 0
+        If ctr is greater than 1
+            Run pqc memcpy with tbuf, prev, 32
+            Set mlen to 32
+        End if
+        If ilen is greater than 0
+            Run pqc memcpy with (tbuf plus mlen), info, ilen
+            Increase mlen by ilen
+        End if
+        Run mem write u8 with (tbuf plus mlen), ctr
+        Increase mlen by 1
+        Run hmac sha256 with prk, 32, tbuf, mlen, prev, scr
+        Set take to olen minus pos
+        If take is greater than 32
+            Set take to 32
+        End if
+        Run pqc memcpy with (out plus pos), prev, take
+        Increase pos by take
+        Increase ctr by 1
+    End while
+End definition

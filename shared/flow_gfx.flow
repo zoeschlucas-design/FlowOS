@@ -280,6 +280,17 @@ Define gfx draw str2x with ctx as whole number and x as whole number and y as wh
     End while
 End definition
 
+Define gfx draw str3x with ctx as whole number and x as whole number and y as whole number and msg as text and col as whole number
+    Set n to length of msg
+    Set i to 1
+    Set cx to x
+    While i is at most n
+        Run gfx draw char with ctx, cx, y, (byte i of msg), col, 3
+        Increase cx by 24
+        Increase i by 1
+    End while
+End definition
+
 Define gfx draw hex64 with ctx as whole number and x as whole number and y as whole number and v as whole number and col as whole number
     Set hx to "0123456789ABCDEF"
     Set sh to 60

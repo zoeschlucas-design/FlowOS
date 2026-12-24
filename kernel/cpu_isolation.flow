@@ -1,0 +1,153 @@
+# Pure-Flow x86-64 Hardware Isolation: GDT, 256-Entry IDT, 4-Level Paging (CR3) & Task Scheduler
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+#
+# cpu_state layout (16384 bytes at cpu_state in .bss):
+#   +0..63      : GDT (5 x 8-byte descriptors: Null, KCode64 0x08, KData64 0x10, UData64 0x18, UCode64 0x20)
+#   +64..79     : GDTR (u16 limit=39 at +64, u64 base at +66)
+#   +128..143   : IDTR (u16 limit=4095 at +128, u64 base at +130)
+#   +256        : cr0
+#   +264        : cr3 (PML4 physical base)
+#   +272        : cr4
+#   +280        : pml4_present_cnt
+#   +288        : isr_stub_addr
+#   +296        : gdt_ok
+#   +304        : idt_ok
+#   +312        : paging_ok
+#   +320        : task_cnt
+#   +328        : tick_cnt
+#   +336        : boot_tsc
+#   +512..1535  : Task table (8 slots x 128 bytes: +0 pid, +8 ring, +16 state, +24 cr3, +32 ticks, +40 name[32])
+#   +4096..8191 : 256-entry x86-64 IDT (256 x 16 bytes)
+
+Define cpu proc reg with cpu st as whole number and pid as whole number and ring as whole number and state as whole number and cr3 as whole number and nm as text
+    Set cnt to result of mem read u64 with (cpu st plus 320)
+    If cnt is at least 8
+        Return
+    End if
+    Set slot to cpu st plus 512 plus cnt multiplied by 128
+    Run mem write u64 with (slot plus 0), pid
+    Run mem write u64 with (slot plus 8), ring
+    Run mem write u64 with (slot plus 16), state
+    Run mem write u64 with (slot plus 24), cr3
+    Run mem write u64 with (slot plus 32), 1
+    Set nlen to length of nm
+    If nlen is greater than 31
+        Set nlen to 31
+    End if
+    Set i to 1
+    While i is at most nlen
+        Run mem write u8 with (slot plus 40 plus i minus 1), (byte i of nm)
+        Increase i by 1
+    End while
+    Run mem write u8 with (slot plus 40 plus nlen), 0
+    Run mem write u64 with (cpu st plus 320), (cnt plus 1)
+End definition
+
+Define cpu scheduler tick with cpu st as whole number
+    Set tc to result of mem read u64 with (cpu st plus 328)
+    Increase tc by 1
+    Run mem write u64 with (cpu st plus 328), tc
+    Set cnt to result of mem read u64 with (cpu st plus 320)
+    If cnt is greater than 0
+        Set idx to result of bmod with (tc, cnt)
+        Set slot to cpu st plus 512 plus idx multiplied by 128
+        Set tks to result of mem read u64 with (slot plus 32)
+        Run mem write u64 with (slot plus 32), (tks plus 1)
+    End if
+End definition
+
+Define cpu isolation init with cpu st as whole number returning whole number
+    Run pqc memzero with cpu st, 8192
+    Run mem write u64 with (cpu st plus 336), (result of cpu rdtsc)
+
+    # 1. Build 5-entry x86-64 GDT (Null, Kernel Code64 0x08, Kernel Data64 0x10, User Data64 0x18, User Code64 0x20)
+    # Entry 0 (0x00): Null
+    Run mem write u64 with (cpu st plus 0), 0
+    # Entry 1 (0x08): Kernel Code64 (L=1, D=0, G=1, P=1, DPL=0, Type=0xA)
+    Run mem write u32 with (cpu st plus 8), 65535
+    Run mem write u32 with (cpu st plus 12), 11508224
+    # Entry 2 (0x10): Kernel Data64 (G=1, P=1, DPL=0, Type=0x2)
+    Run mem write u32 with (cpu st plus 16), 65535
+    Run mem write u32 with (cpu st plus 20), 13603328
+    # Entry 3 (0x18): User Data64 Ring-3 (G=1, P=1, DPL=3, Type=0x2)
+    Run mem write u32 with (cpu st plus 24), 65535
+    Run mem write u32 with (cpu st plus 28), 13627904
+    # Entry 4 (0x20): User Code64 Ring-3 (L=1, D=0, G=1, P=1, DPL=3, Type=0xA)
+    Run mem write u32 with (cpu st plus 32), 65535
+    Run mem write u32 with (cpu st plus 36), 11532800
+
+    # GDTR at cpu_st + 64: limit=39 (5*8-1), base=cpu_st
+    Run mem write u16 with (cpu st plus 64), 39
+    Run mem write u64 with (cpu st plus 66), cpu st
+    Run cpu lgdt with (cpu st plus 64)
+    Run mem write u64 with (cpu st plus 296), 1
+    Run com1 putln with "[FLOW-KERNEL] GDT_LOADED_OK (5 descriptors: Ring-0 + Ring-3)"
+
+    # 2. Build 256-entry x86-64 IDT pointing to pure-Flow iretq ISR stub
+    Set isr to result of cpu isr stub
+    Run mem write u64 with (cpu st plus 288), isr
+    Set idt base to cpu st plus 4096
+    Set off lo to result of band with (isr, 65535)
+    Set off mid to result of band with (result of bshr with (isr, 16), 65535)
+    Set off hi to result of band with (result of bshr with (isr, 32), 4294967295)
+    Set vec to 0
+    While vec is below 256
+        Set gate to idt base plus vec multiplied by 16
+        Run mem write u16 with (gate plus 0), off lo
+        Run mem write u16 with (gate plus 2), 8
+        Run mem write u8 with (gate plus 4), 0
+        # 0x8E = Present(1) | DPL(0) | 64-bit Interrupt Gate(0xE)
+        Run mem write u8 with (gate plus 5), 142
+        Run mem write u16 with (gate plus 6), off mid
+        Run mem write u32 with (gate plus 8), off hi
+        Run mem write u32 with (gate plus 12), 0
+        Increase vec by 1
+    End while
+    Run mem write u16 with (cpu st plus 128), 4095
+    Run mem write u64 with (cpu st plus 130), idt base
+    Run cpu lidt with (cpu st plus 128)
+    Run mem write u64 with (cpu st plus 304), 1
+    Run com1 putln with "[FLOW-KERNEL] IDT_LOADED_OK (256 gates -> pure-Flow ISR)"
+
+    # 3. Inspect and verify 4-level x86-64 Page Tables (CR0, CR3, CR4)
+    Set cr0 to result of cpu read cr0
+    Set cr3 to result of cpu read cr3
+    Set cr4 to result of cpu read cr4
+    Run mem write u64 with (cpu st plus 256), cr0
+    Run mem write u64 with (cpu st plus 264), cr3
+    Run mem write u64 with (cpu st plus 272), cr4
+    Set pml4 to result of band with (cr3, 4294963200)
+    Set pcnt to 0
+    If pml4 is greater than 0
+        Set pi to 0
+        While pi is below 512
+            Set pte to result of mem read u64 with (pml4 plus pi multiplied by 8)
+            If result of band with (pte, 1) is 1
+                Increase pcnt by 1
+            End if
+            Increase pi by 1
+        End while
+    End if
+    Run mem write u64 with (cpu st plus 280), pcnt
+    # Verify CR0.PG (bit 31) and CR4.PAE (bit 5) and PML4 present entries
+    Set pg on to result of band with (result of bshr with (cr0, 31), 1)
+    Set pae on to result of band with (result of bshr with (cr4, 5), 1)
+    If pg on is 1 and pae on is 1 and pcnt is greater than 0
+        Run cpu invlpg with cpu st
+        Run mem write u64 with (cpu st plus 312), 1
+        Run com1 puts with "[FLOW-KERNEL] PAGING_CR3_VERIFIED CR3="
+        Run com1 put hex64 with cr3
+        Run com1 puts with " PML4_PRESENT="
+        Run com1 put dec with pcnt
+        Run com1 putln with ""
+    End if
+
+    # 4. Initialize Pure-Flow Scheduler Task Table
+    Run cpu proc reg with cpu st, 1, 0, 1, cr3, "flow-kernel"
+    Run cpu proc reg with cpu st, 2, 0, 1, cr3, "flowguard-av"
+    Run cpu proc reg with cpu st, 3, 0, 1, cr3, "vaultfs-aead"
+    Run cpu proc reg with cpu st, 4, 0, 1, cr3, "net-e1000-tls"
+    Run cpu proc reg with cpu st, 5, 3, 1, cr3, "ui-compositor"
+    Run com1 putln with "[FLOW-KERNEL] SCHEDULER_TASKS_READY (5 tasks)"
+    Return 1
+End definition

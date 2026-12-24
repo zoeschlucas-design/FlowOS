@@ -1,0 +1,312 @@
+# Pure-Flow PQC-Hybrid TLS 1.3 Client (FlowTLS-PQC)
+# 100% Pure Flow — zero C, zero Rust, zero external libraries.
+# Protocol:
+#   - Transport: Pure-Flow TCP over Intel e1000 (10.0.2.2:18443)
+#   - Key Exchange: NIST FIPS 203 ML-KEM-768 (1184B ek -> 1088B ct -> 32B ss)
+#   - Transcript & Key Schedule: NIST FIPS 180-4 SHA-256 + RFC 5869 HKDF-SHA256
+#   - Record AEAD: RFC 8439 ChaCha20-Poly1305 (TLS 1.3 record header as AAD, iv XOR seq)
+#
+# tls_st layout (65536 bytes at tls_st in .bss):
+#   +0..63       : seed64 (ML-KEM-768 keygen seed)
+#   +64..95      : client_random (32 B)
+#   +96..127     : server_random (32 B)
+#   +128..159    : mlkem_ss (32 B)
+#   +160..191    : transcript_hash (32 B)
+#   +192..223    : prk (32 B)
+#   +224..255    : c_key (32 B)
+#   +256..287    : c_iv (12 B)
+#   +288..319    : s_key (32 B)
+#   +320..351    : s_iv (12 B)
+#   +352..383    : nonce_tmp (12 B) + tag_tmp (16 B at +368)
+#   +384..447    : label_buf (64 B)
+#   +512..1791   : ek (1184 B)
+#   +2048..4607  : dk (2400 B)
+#   +5120..6399  : kct (1088 B)
+#   +8192..12287 : tx_rec (4096 B)
+#   +12288..20479: rx_stream (8192 B)
+#   +20480..24575: transcript_buf (4096 B)
+#   +24576..28671: pt_buf (4096 B)
+#   +32768..32831: status fields (+0 tls_ok, +8 cipher_id, +16 http_status)
+
+Define tls write label with dst as whole number and s as text returning whole number
+    Set n to length of s
+    Set i to 1
+    While i is at most n
+        Run mem write u8 with (dst plus i minus 1), (byte i of s)
+        Increase i by 1
+    End while
+    Return n
+End definition
+
+Define tls build nonce with iv ptr as whole number and seq as whole number and out ptr as whole number
+    Run pqc memcpy with out ptr, iv ptr, 12
+    Set b0 to result of bxor with (result of mem read u8 with (out ptr plus 11), (result of band with (seq, 255)))
+    Set b1 to result of bxor with (result of mem read u8 with (out ptr plus 10), (result of band with (result of bshr with (seq, 8), 255)))
+    Run mem write u8 with (out ptr plus 11), b0
+    Run mem write u8 with (out ptr plus 10), b1
+End definition
+
+# Receive TCP payload bytes into dst_buf until at least need_bytes arrive or FIN/timeout.
+# Updates seq_ack_ptr[0]=seq, seq_ack_ptr[8]=ack. Returns total bytes received.
+Define tls tcp recv exact with net base as whole number and rx tmp as whole number and sport as whole number and dst port as whole number and sa ptr as whole number and dst buf as whole number and need bytes as whole number and max bytes as whole number returning whole number
+    Set seq to result of mem read u64 with (sa ptr plus 0)
+    Set ack to result of mem read u64 with (sa ptr plus 8)
+    Set got to 0
+    Set idle to 0
+    While idle is below 450000
+        Set rlen to result of e1000 poll rx with (net base, rx tmp)
+        If rlen is at least 54
+            If result of net rd be16 with (rx tmp plus 12) is 2048 and result of mem read u8 with (rx tmp plus 23) is 6
+                Set ihl to result of band with (result of mem read u8 with (rx tmp plus 14), 15) multiplied by 4
+                Set tot ip to result of net rd be16 with (rx tmp plus 16)
+                Set th to rx tmp plus 14 plus ihl
+                If result of net rd be16 with (th plus 2) is sport
+                    Set doff to result of bshr with (result of mem read u8 with (th plus 12), 4) multiplied by 4
+                    Set fl to result of mem read u8 with (th plus 13)
+                    Set plen to tot ip minus ihl minus doff
+                    Set pseq to result of net rd be32 with (th plus 4)
+                    If plen is greater than 0 and pseq is ack
+                        Set copy n to plen
+                        If got plus copy n is greater than max bytes
+                            Set copy n to max bytes minus got
+                        End if
+                        If copy n is greater than 0
+                            Run pqc memcpy with (dst buf plus got), (th plus doff), copy n
+                            Increase got by copy n
+                        End if
+                        Increase ack by plen
+                        Run net send tcp with net base, sport, dst port, seq, ack, 16, 0, 0
+                        Set idle to 0
+                        If need bytes is greater than 0 and got is at least need bytes
+                            Break
+                        End if
+                    End if
+                    If result of band with (fl, 1) is not 0
+                        Increase ack by 1
+                        Run net send tcp with net base, sport, dst port, seq, ack, 16, 0, 0
+                        Break
+                    End if
+                End if
+            End if
+        End if
+        Run cpu pause
+        Increase idle by 1
+    End while
+    Run mem write u64 with (sa ptr plus 0), seq
+    Run mem write u64 with (sa ptr plus 8), ack
+    Return got
+End definition
+
+# Perform full PQC-Hybrid TLS 1.3 handshake + encrypted HTTP/1.1 GET over 10.0.2.2:dst_port
+# Returns decrypted HTTP response length (stored in out_buf), or 0 on failure.
+Define tls13 https get with net base as whole number and rx tmp as whole number and tls st as whole number and pool ptr as whole number and dst port as whole number and out buf as whole number and out max as whole number and scr as whole number returning whole number
+    Set ctl to net base plus 384
+    Set tstat to tls st plus 32768
+    Run mem write u64 with (tstat plus 0), 0
+    If result of mem read u64 with (ctl plus 8) is 0
+        Return 0
+    End if
+    If result of mem read u64 with (ctl plus 48) is 0
+        If result of net arp resolve gw with (net base, rx tmp) is 0
+            Return 0
+        End if
+    End if
+
+    # 1. Generate ephemeral ML-KEM-768 keypair & client_random from hardware entropy pool
+    Set seed64 to tls st plus 0
+    Set crand to tls st plus 64
+    Set srand to tls st plus 96
+    Set ss to tls st plus 128
+    Set thash to tls st plus 160
+    Set prk to tls st plus 192
+    Set ckey to tls st plus 224
+    Set civ to tls st plus 256
+    Set skey to tls st plus 288
+    Set siv to tls st plus 320
+    Set ntmp to tls st plus 352
+    Set ttmp to tls st plus 368
+    Set lbuf to tls st plus 384
+    Set ek to tls st plus 512
+    Set dk to tls st plus 2048
+    Set kct to tls st plus 5120
+    Set tx rec to tls st plus 8192
+    Set rx stm to tls st plus 12288
+    Set tbuf to tls st plus 20480
+    Set pt buf to tls st plus 24576
+    Set sa ptr to tls st plus 32800
+
+    Run mem write u64 with (pool ptr plus 64), (result of cpu rdrand64)
+    Run mem write u64 with (pool ptr plus 72), (result of cpu rdtsc)
+    Run shake256 with pool ptr, 80, seed64, 64, scr
+    Run shake256 with seed64, 64, crand, 32, scr
+    Run mlkem768 keygen with seed64, ek, dk, scr
+
+    # 2. TCP 3-way handshake to 10.0.2.2:dst_port
+    Set sport to 49200 plus result of band with (result of cpu rdtsc, 255)
+    Set seq to 200001
+    Set ack to 0
+    Run net send tcp with net base, sport, dst port, seq, 0, 2, 0, 0
+    Increase seq by 1
+
+    Set connected to 0
+    Set tries to 0
+    While tries is below 350000
+        Set rlen to result of e1000 poll rx with (net base, rx tmp)
+        If rlen is at least 54
+            If result of net rd be16 with (rx tmp plus 12) is 2048 and result of mem read u8 with (rx tmp plus 23) is 6
+                Set ihl to result of band with (result of mem read u8 with (rx tmp plus 14), 15) multiplied by 4
+                Set th to rx tmp plus 14 plus ihl
+                If result of net rd be16 with (th plus 2) is sport
+                    Set fl to result of mem read u8 with (th plus 13)
+                    If result of band with (fl, 18) is 18
+                        Set ack to result of net rd be32 with (th plus 4) plus 1
+                        Set connected to 1
+                        Break
+                    End if
+                End if
+            End if
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+    If connected is 0
+        Run com1 putln with "[FLOW-TLS] TCP_CONNECT_FAIL"
+        Return 0
+    End if
+    Run net send tcp with net base, sport, dst port, seq, ack, 16, 0, 0
+    Run mem write u64 with (sa ptr plus 0), seq
+    Run mem write u64 with (sa ptr plus 8), ack
+
+    # 3. Build TLS 1.3 ClientHello Handshake Record (type 0x16, ver 0x0303)
+    # Body (1224 B): hs_type(1)=0x01, len(3)=1220, ver(2)=0x0304, client_random(32), cipher(2)=0x1303, group(2)=0x11EC, ek_len(2)=1184, ek(1184)
+    Set ch body to tx rec plus 5
+    Run mem write u8 with (tx rec plus 0), 22
+    Run mem write u8 with (tx rec plus 1), 3
+    Run mem write u8 with (tx rec plus 2), 3
+    Run net put be16 with (tx rec plus 3), 1228
+    Run mem write u8 with (ch body plus 0), 1
+    Run mem write u8 with (ch body plus 1), 0
+    Run net put be16 with (ch body plus 2), 1224
+    Run net put be16 with (ch body plus 4), 772
+    Run pqc memcpy with (ch body plus 6), crand, 32
+    # TLS_CHACHA20_POLY1305_SHA256 = 0x1303 (4867), MLKEM768 = 0x11EC (4588)
+    Run net put be16 with (ch body plus 38), 4867
+    Run net put be16 with (ch body plus 40), 4588
+    Run net put be16 with (ch body plus 42), 1184
+    Run pqc memcpy with (ch body plus 44), ek, 1184
+
+    # Save ClientHello body to transcript_buf
+    Run pqc memcpy with tbuf, ch body, 1228
+
+    # Send ClientHello record in 1 TCP segment (1233 B <= 1460 MSS)
+    Run net send tcp with net base, sport, dst port, seq, ack, 24, tx rec, 1233
+    Increase seq by 1233
+    Run mem write u64 with (sa ptr plus 0), seq
+
+    # 4. Receive ServerHello record (5 B header + 1132 B body = 1137 B)
+    # Body (1132 B): hs_type(1)=0x02, len(3)=1128, ver(2)=0x0304, server_random(32), cipher(2)=0x1303, group(2)=0x11EC, ct_len(2)=1088, ct(1088)
+    Set got sh to result of tls tcp recv exact with (net base, rx tmp, sport, dst port, sa ptr, rx stm, 1137, 4096)
+    If got sh is below 1137
+        Run com1 puts with "[FLOW-TLS] SH_SHORT got="
+        Run com1 put dec with got sh
+        Run com1 putln with ""
+        Return 0
+    End if
+    If result of mem read u8 with (rx stm plus 0) is not 22 or result of mem read u8 with (rx stm plus 5) is not 2
+        Return 0
+    End if
+    Set sh body to rx stm plus 5
+    Run pqc memcpy with srand, (sh body plus 6), 32
+    Run pqc memcpy with kct, (sh body plus 44), 1088
+
+    # Append ServerHello body to transcript_buf and compute SHA-256 transcript hash
+    Run pqc memcpy with (tbuf plus 1228), sh body, 1132
+    Run sha256 hash with tbuf, 2360, thash, scr
+
+    # 5. NIST FIPS 203 ML-KEM-768 Decapsulate -> 32-byte shared secret ss
+    Run mlkem768 decaps with dk, kct, ss, scr
+
+    # 6. RFC 5869 HKDF-SHA256 TLS 1.3 Key Schedule
+    Run hkdf sha256 extract with thash, 32, ss, 32, prk, scr
+    Set ll1 to result of tls write label with (lbuf, "flow-tls13 c ap key")
+    Run hkdf sha256 expand with prk, lbuf, ll1, ckey, 32, scr
+    Set ll2 to result of tls write label with (lbuf, "flow-tls13 c ap iv")
+    Run hkdf sha256 expand with prk, lbuf, ll2, civ, 12, scr
+    Set ll3 to result of tls write label with (lbuf, "flow-tls13 s ap key")
+    Run hkdf sha256 expand with prk, lbuf, ll3, skey, 32, scr
+    Set ll4 to result of tls write label with (lbuf, "flow-tls13 s ap iv")
+    Run hkdf sha256 expand with prk, lbuf, ll4, siv, 12, scr
+
+    Run mem write u64 with (tstat plus 0), 1
+    Run com1 putln with "[FLOW-TLS] PQC_HANDSHAKE_OK (ML-KEM-768 + HKDF-SHA256 + ChaCha20-Poly1305)"
+
+    # 7. Seal HTTP/1.1 GET / request as TLS 1.3 ApplicationData record (0x17)
+    Set rpos to 0
+    Set l1 to result of tls write label with ((pt buf plus rpos), "GET / HTTP/1.1")
+    Increase rpos by l1
+    Run mem write u8 with (pt buf plus rpos), 13
+    Run mem write u8 with (pt buf plus rpos plus 1), 10
+    Increase rpos by 2
+    Set l2 to result of tls write label with ((pt buf plus rpos), "Host: flowos.local")
+    Increase rpos by l2
+    Run mem write u8 with (pt buf plus rpos), 13
+    Run mem write u8 with (pt buf plus rpos plus 1), 10
+    Increase rpos by 2
+    Set l3 to result of tls write label with ((pt buf plus rpos), "Connection: close")
+    Increase rpos by l3
+    Run mem write u8 with (pt buf plus rpos), 13
+    Run mem write u8 with (pt buf plus rpos plus 1), 10
+    Run mem write u8 with (pt buf plus rpos plus 2), 13
+    Run mem write u8 with (pt buf plus rpos plus 3), 10
+    Increase rpos by 4
+
+    Run mem write u8 with (tx rec plus 0), 23
+    Run mem write u8 with (tx rec plus 1), 3
+    Run mem write u8 with (tx rec plus 2), 3
+    Run net put be16 with (tx rec plus 3), (rpos plus 16)
+    Run tls build nonce with civ, 0, ntmp
+    Run aead chacha20 poly1305 seal with ckey, ntmp, tx rec, 5, pt buf, rpos, (tx rec plus 5), (tx rec plus 5 plus rpos), scr
+
+    Set seq to result of mem read u64 with (sa ptr plus 0)
+    Set ack to result of mem read u64 with (sa ptr plus 8)
+    Run net send tcp with net base, sport, dst port, seq, ack, 24, tx rec, (5 plus rpos plus 16)
+    Increase seq by (5 plus rpos plus 16)
+    Run mem write u64 with (sa ptr plus 0), seq
+
+    # 8. Receive encrypted ApplicationData record from server
+    # Note: if ServerHello TCP stream already carried extra bytes beyond 1137, preserve them!
+    Set extra to got sh minus 1137
+    If extra is greater than 0
+        Run pqc memcpy with rx stm, (rx stm plus 1137), extra
+    End if
+    Set rxmore to result of tls tcp recv exact with (net base, rx tmp, sport, dst port, sa ptr, (rx stm plus extra), 0, (8192 minus extra))
+    Set tot rx to extra plus rxmore
+    If tot rx is below 21
+        Run com1 puts with "[FLOW-TLS] APPDATA_SHORT got="
+        Run com1 put dec with tot rx
+        Run com1 putln with ""
+        Return 0
+    End if
+    If result of mem read u8 with (rx stm plus 0) is not 23
+        Return 0
+    End if
+    Set rec len to result of net rd be16 with (rx stm plus 3)
+    If rec len is below 17 or (5 plus rec len) is greater than tot rx
+        Return 0
+    End if
+    Set pt len to rec len minus 16
+    If pt len is greater than out max
+        Set pt len to out max
+    End if
+
+    # 9. Authenticate & decrypt ApplicationData with RFC 8439 ChaCha20-Poly1305
+    Run tls build nonce with siv, 0, ntmp
+    Set ok to result of aead chacha20 poly1305 open with (skey, ntmp, rx stm, 5, (rx stm plus 5), pt len, (rx stm plus 5 plus pt len), out buf, scr)
+    If ok is not 1
+        Run com1 putln with "[FLOW-TLS] RECORD_AUTH_FAILED"
+        Return 0
+    End if
+    Run mem write u64 with (tstat plus 16), 200
+    Run com1 putln with "[FLOW-BROWSER] HTTPS_PQC_200_RENDERED"
+    Return pt len
+End definition

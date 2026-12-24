@@ -16,7 +16,7 @@ cd "$ROOT"
 mkdir -p build/pure build/pqc build/esp/EFI/BOOT build/esp/EFI/FLOWOS
 
 echo "=== [1/5] Building & verifying pure-Flow PQC tool (pqc_tool) ==="
-cat crypto/sha3.flow crypto/chacha20_poly1305.flow crypto/ml_kem768.flow crypto/slh_dsa.flow crypto/pqc_tool.flow > build/pqc/pqc_tool_all.flow
+cat crypto/sha3.flow crypto/sha256.flow crypto/chacha20_poly1305.flow crypto/ml_kem768.flow crypto/slh_dsa.flow crypto/pqc_tool.flow > build/pqc/pqc_tool_all.flow
 { printf 'native-x64
 1
 '; wc -l < build/pqc/pqc_tool_all.flow | tr -d ' '; cat build/pqc/pqc_tool_all.flow; } > build/pqc/pqc_tool.in
@@ -38,7 +38,7 @@ grep -q '^FLOW_UEFI_HEX_BEGIN$' build/pure/bios.hex || { grep -v '^$' build/pure
 "$HEX2BIN" FLOW_UEFI_HEX_BEGIN FLOW_UEFI_HEX_END < build/pure/bios.hex > build/BOOTX64.EFI
 
 echo "=== [3/5] Compiling 100% pure-Flow KERNEL.ELF (bare-elf64, zero C) ==="
-cat crypto/sha3.flow crypto/chacha20_poly1305.flow crypto/ml_kem768.flow shared/flow_font.flow shared/flow_gfx.flow kernel/ata_vault.flow kernel/flowguard.flow kernel/net_e1000.flow kernel/ps2_mouse.flow kernel/flow_kernel.flow > build/pure/kernel_all.flow
+cat crypto/sha3.flow crypto/sha256.flow crypto/chacha20_poly1305.flow crypto/ml_kem768.flow shared/flow_font.flow shared/flow_gfx.flow kernel/cpu_isolation.flow kernel/ata_vault.flow kernel/flowguard.flow kernel/net_e1000.flow kernel/tls13.flow kernel/ps2_mouse.flow kernel/ui_shell.flow kernel/flow_kernel.flow > build/pure/kernel_all.flow
 { printf 'bare-elf64
 1
 '; wc -l < build/pure/kernel_all.flow | tr -d ' '; cat build/pure/kernel_all.flow; } > build/pure/kernel.in

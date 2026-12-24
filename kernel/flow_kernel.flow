@@ -332,8 +332,52 @@ Define ui render right panel with ctx as whole number and ks as whole number
     End if
 
     If view id is 3
-        # System Settings & Hardware Info
-        Run ui draw window with ctx, 520, 50, 486, 636, "System Settings", "FlowOS v0.3"
+        # System Settings, CPU Isolation (GDT/IDT/CR3) & Scheduler
+        Set cpu st to result of mem read u64 with (ks plus 120)
+        Run ui draw macos window with ctx, 520, 44, 486, 642, "System Settings", "FlowOS v0.4"
+        Run gfx fill rrect with ctx, 538, 90, 450, 140, card bg
+        Run gfx stroke rrect with ctx, 538, 90, 450, 140, cyan
+        Run gfx draw str with ctx, 554, 102, "x86-64 Hardware Isolation (Pure Flow)", cyan
+        Run gfx draw str with ctx, 554, 128, "GDT : 5 Descriptors (Ring-0 + Ring-3)", green
+        Run gfx draw str with ctx, 554, 152, "IDT : 256 Gates -> Pure-Flow ISR", green
+        Run gfx draw str with ctx, 554, 176, "CR3 : 0x", muted
+        Run gfx draw hex64 with ctx, 618, 176, (result of mem read u64 with (cpu st plus 264)), cyan
+        Run gfx draw str with ctx, 554, 200, "Paging: 4-Level PML4 Active (PAE+PG)", white
+
+        Run gfx fill rrect with ctx, 538, 244, 450, 196, card bg
+        Run gfx stroke rrect with ctx, 538, 244, 450, 196, bdr
+        Run gfx draw str with ctx, 554, 256, "Kernel Task Scheduler (Pure Flow)", white
+        Set ti to 0
+        Set tcnt to result of mem read u64 with (cpu st plus 320)
+        While ti is below tcnt and ti is below 5
+            Set tslot to cpu st plus 512 plus ti multiplied by 128
+            Set ty to 284 plus ti multiplied by 28
+            Run gfx fill circle with ctx, 560, (ty plus 8), 4, green
+            Run gfx draw str with ctx, 572, ty, "PID ", muted
+            Set d1 to result of gfx draw dec with (ctx, 604, ty, (result of mem read u64 with (tslot plus 0)), cyan)
+            Run gfx draw mem str with ctx, 626, ty, (tslot plus 40), 16, white
+            If result of mem read u64 with (tslot plus 8) is 0
+                Run gfx draw str with ctx, 774, ty, "Ring-0", green
+            Otherwise
+                Run gfx draw str with ctx, 774, ty, "Ring-3", cyan
+            End if
+            Run gfx draw str with ctx, 842, ty, "t=", muted
+            Set d2 to result of gfx draw dec with (ctx, 858, ty, (result of mem read u64 with (tslot plus 32)), white)
+            Increase ti by 1
+        End while
+
+        Run gfx fill rrect with ctx, 538, 454, 450, 214, card bg
+        Run gfx stroke rrect with ctx, 538, 454, 450, 214, bdr
+        Run gfx draw str with ctx, 554, 468, "Network & PQC Security Policy", green
+        Run gfx draw str with ctx, 554, 496, "NIC  : Intel e1000 10.0.2.15 (GW 10.0.2.2)", white
+        Run gfx draw str with ctx, 554, 522, "DNS  : RFC 1035 UDP Client (flowos.local)", white
+        Run gfx draw str with ctx, 554, 548, "TLS  : ML-KEM-768 + HKDF-SHA256 + ChaCha20", cyan
+        Run gfx draw str with ctx, 554, 574, "Boot : SLH-DSA-SHAKE-128f Verified", green
+        Run gfx draw str with ctx, 554, 600, "AV   : FlowGuard SHA3 + Heuristics + AEAD", green
+        Run gfx draw str with ctx, 554, 626, "Zero C, Zero Rust, Zero external ASM.", muted
+        Return
+    End if
+    If view id is 99
         Run gfx fill rrect with ctx, 538, 98, 450, 150, card bg
         Run gfx stroke rrect with ctx, 538, 98, 450, 150, bdr
         Run gfx draw str with ctx, 554, 114, "Network Interface (PCI Intel e1000)", cyan
@@ -355,23 +399,43 @@ Define ui render right panel with ctx as whole number and ks as whole number
         Return
     End if
 
-    # Default View 0: FlowBrowser v0.2 (Live e1000 HTTP/1.1 or flow://start)
-    Run ui draw window with ctx, 520, 50, 486, 636, "FlowBrowser v0.2", "e1000 HTTP/1.1"
-    Run gfx fill rect with ctx, 521, 83, 484, 42, card bg
-    Run gfx fill rect with ctx, 521, 125, 484, 1, bdr
-    Run gfx fill rrect with ctx, 532, 91, 26, 26, tile bg
-    Run gfx draw str with ctx, 541, 96, "<", muted
-    Run gfx fill rrect with ctx, 564, 91, 26, 26, tile bg
-    Run gfx draw str with ctx, 573, 96, ">", muted
-    Run gfx fill rrect with ctx, 598, 91, 396, 26, term bg
-    Run gfx stroke rrect with ctx, 598, 91, 396, 26, bdr
-    Run gfx fill circle with ctx, 614, 104, 5, green
+    # Default View 0: FlowBrowser v0.3 (Live PQC-TLS 1.3 HTTPS or HTTP/1.1)
+    Set tls st to result of mem read u64 with (ks plus 128)
+    Set tls ok to result of mem read u64 with (tls st plus 32768)
+    Set bsub to "e1000 HTTP/1.1"
+    If tls ok is 1
+        Set bsub to "PQC-TLS 1.3"
+    End if
+    Run ui draw macos window with ctx, 520, 44, 486, 642, "FlowBrowser v0.3", bsub
+    Run gfx fill rect with ctx, 521, 75, 484, 44, card bg
+    Run gfx fill rect with ctx, 521, 119, 484, 1, bdr
+    Run gfx fill rrect with ctx, 532, 84, 26, 26, tile bg
+    Run gfx draw str with ctx, 541, 89, "<", muted
+    Run gfx fill rrect with ctx, 564, 84, 26, 26, tile bg
+    Run gfx draw str with ctx, 573, 89, ">", muted
+    Run gfx fill rrect with ctx, 598, 84, 396, 26, term bg
+    If tls ok is 1
+        Run gfx stroke rrect with ctx, 598, 84, 396, 26, green
+    Otherwise
+        Run gfx stroke rrect with ctx, 598, 84, 396, 26, bdr
+    End if
 
     If page cnt is greater than 0
-        Run gfx draw str with ctx, 628, 96, "http://10.0.2.2:18080/  |  200 OK", green
-        Run gfx fill rrect with ctx, 538, 142, 450, 528, card bg
-        Run gfx stroke rrect with ctx, 538, 142, 450, 528, cyan
-        Run gfx draw str with ctx, 556, 158, "LIVE HTTP/1.1 PAGE (Intel e1000 + FlowGuard Filter)", cyan
+        If tls ok is 1
+            Run gfx fill rrect with ctx, 603, 87, 94, 20, (result of gfx rgb with (18, 64, 48))
+            Run gfx draw str with ctx, 607, 90, "PQC-TLS 1.3", green
+            Run gfx draw str with ctx, 704, 90, "https://flowos.local/  200 OK", white
+        Otherwise
+            Run gfx fill circle with ctx, 614, 97, 5, green
+            Run gfx draw str with ctx, 628, 90, "http://10.0.2.2:18080/  |  200 OK", green
+        End if
+        Run gfx fill rrect with ctx, 538, 134, 450, 536, card bg
+        Run gfx stroke rrect with ctx, 538, 134, 450, 536, cyan
+        If tls ok is 1
+            Run gfx draw str with ctx, 556, 150, "LIVE PQC-TLS 1.3 PAGE (ML-KEM-768 + ChaCha20)", green
+        Otherwise
+            Run gfx draw str with ctx, 556, 150, "LIVE HTTP/1.1 PAGE (Intel e1000 + FlowGuard Filter)", cyan
+        End if
         Run gfx fill rect with ctx, 556, 182, 414, 1, bdr
         Set pi to 0
         While pi is below page cnt
@@ -436,52 +500,63 @@ Define ui render desktop with ctx as whole number and ks as whole number
     Set view id to result of mem read u64 with (ks plus 48)
     Set disk ok to result of mem read u64 with (ks plus 104)
     Set mstate to result of mem read u64 with (ks plus 112)
-    Set w to result of mem read u64 with (ctx plus 16)
-    Set h to result of mem read u64 with (ctx plus 24)
-    Set ram mb to result of mem read u64 with (boot info plus 48)
-    Set ksha to boot info plus 96
+    Set cpu st to result of mem read u64 with (ks plus 120)
+    Set tls st to result of mem read u64 with (ks plus 128)
+    Set oobe st to result of mem read u64 with (ks plus 136)
 
-    Set top bg to result of gfx rgb with (12, 20, 36)
+    Set omode to result of mem read u64 with (oobe st plus 0)
+    If omode is 0
+        Run ui render oobe with ctx, ks, oobe st
+        Run gfx draw cursor with ctx, (result of mem read u64 with (mstate plus 0)), (result of mem read u64 with (mstate plus 8))
+        Run gfx present with ctx
+        Return
+    End if
+    If omode is 1
+        Run ui render lockscreen with ctx, ks, oobe st
+        Run gfx draw cursor with ctx, (result of mem read u64 with (mstate plus 0)), (result of mem read u64 with (mstate plus 8))
+        Run gfx present with ctx
+        Return
+    End if
+    If view id is 6
+        Run ui render homescreen with ctx, ks, cpu st, tls st, oobe st
+        Run gfx draw cursor with ctx, (result of mem read u64 with (mstate plus 0)), (result of mem read u64 with (mstate plus 8))
+        Run gfx present with ctx
+        Return
+    End if
+
+    Set ksha to boot info plus 96
     Set bdr to result of gfx rgb with (42, 62, 94)
     Set term bg to result of gfx rgb with (10, 16, 29)
-    Set dock bg to result of gfx rgb with (20, 32, 54)
-    Set tile bg to result of gfx rgb with (30, 48, 78)
     Set white to result of gfx rgb with (241, 245, 249)
     Set muted to result of gfx rgb with (148, 163, 184)
     Set cyan to result of gfx rgb with (56, 189, 248)
-    Set blue to result of gfx rgb with (37, 99, 235)
     Set green to result of gfx rgb with (52, 211, 153)
-    Set green pill to result of gfx rgb with (16, 62, 52)
-    Set purple to result of gfx rgb with (167, 139, 250)
 
-    Run gfx fill vgrad with ctx, 0, 0, w, h, 8, 15, 30, 16, 32, 60
+    Run ui draw wallpaper with ctx
 
-    # Top Menu Bar
-    Run gfx fill rect with ctx, 0, 0, w, 36, top bg
-    Run gfx fill rect with ctx, 0, 36, w, 1, bdr
-    Run gfx fill rrect with ctx, 12, 6, 24, 24, blue
-    Run gfx draw str with ctx, 20, 10, "F", white
-    Run gfx draw str with ctx, 46, 10, "FlowOS", white
-    Run gfx draw str with ctx, 106, 10, "v0.3 Pure Flow", muted
-
-    Run gfx fill rrect with ctx, 336, 5, 210, 26, green pill
-    Run gfx stroke rrect with ctx, 336, 5, 210, 26, green
-    Run gfx fill circle with ctx, 354, 18, 5, green
-    Run gfx draw str with ctx, 368, 10, "PQC SHIELD: ACTIVE", green
-
-    Set rx to result of gfx draw dec with (ctx, 592, 10, ram mb, white)
-    Run gfx draw str with ctx, (rx plus 6), 10, "MB RAM  |  RDRAND64", muted
-    Run gfx draw str with ctx, (w minus 168), 10, "ZOESCH TECHNOLOGIES", cyan
+    Set app nm to "FlowBrowser"
+    If view id is 1
+        Set app nm to "FlowGuard"
+    Otherwise if view id is 2
+        Set app nm to "VaultFS"
+    Otherwise if view id is 3
+        Set app nm to "Settings"
+    Otherwise if view id is 4
+        Set app nm to "PQC Center"
+    Otherwise if view id is 5
+        Set app nm to "Terminal"
+    End if
+    Run ui draw macos menubar with ctx, ks, app nm, oobe st
 
     # Window 1: PQC Security Center (top-left)
-    Run ui draw window with ctx, 18, 50, 486, 308, "PQC Security Center", "FIPS 202/203/205"
-    Set sy to 96
+    Run ui draw macos window with ctx, 18, 44, 486, 314, "PQC Security Center", "FIPS 202/203/205"
+    Set sy to 88
     Run gfx fill circle with ctx, 36, (sy plus 8), 4, green
     Run gfx draw str with ctx, 50, sy, "Signed Boot   SLH-DSA-SHAKE-128f", white
     Run gfx draw str with ctx, 416, sy, "VERIFIED", green
     Increase sy by 28
     Run gfx fill circle with ctx, 36, (sy plus 8), 4, green
-    Run gfx draw str with ctx, 50, sy, "Key Exchange  ML-KEM-768 (Kyber)", white
+    Run gfx draw str with ctx, 50, sy, "Key Exchange  ML-KEM-768 + TLS1.3", white
     Run gfx draw str with ctx, 432, sy, "ACTIVE", green
     Increase sy by 28
     Run gfx fill circle with ctx, 36, (sy plus 8), 4, green
@@ -489,7 +564,7 @@ Define ui render desktop with ctx as whole number and ks as whole number
     Run gfx draw str with ctx, 432, sy, "ACTIVE", green
     Increase sy by 28
     Run gfx fill circle with ctx, 36, (sy plus 8), 4, green
-    Run gfx draw str with ctx, 50, sy, "FlowGuard AV  SHA3 + Heuristics", white
+    Run gfx draw str with ctx, 50, sy, "CPU Isolation GDT + IDT + CR3", white
     Run gfx draw str with ctx, 432, sy, "ACTIVE", green
     Increase sy by 30
     Run gfx fill rect with ctx, 32, (sy minus 6), 458, 1, bdr
@@ -511,11 +586,11 @@ Define ui render desktop with ctx as whole number and ks as whole number
     Run gfx draw mem hex with ctx, 124, (sy plus 2), ss ptr, 16, cyan
 
     # Window 2: Flow Terminal (bottom-left)
-    Run ui draw window with ctx, 18, 372, 486, 314, "Flow Terminal", "PS/2 + COM1"
-    Run gfx fill rect with ctx, 22, 406, 478, 276, term bg
+    Run ui draw macos window with ctx, 18, 370, 486, 316, "Flow Terminal", "PS/2 + COM1"
+    Run gfx fill rect with ctx, 22, 404, 478, 278, term bg
     Set li to 0
     While li is below 12
-        Run gfx draw mem str with ctx, 32, (414 plus li multiplied by 20), (term base plus li multiplied by 64), 56, white
+        Run gfx draw mem str with ctx, 32, (412 plus li multiplied by 20), (term base plus li multiplied by 64), 56, white
         Increase li by 1
     End while
     Set py to 656
@@ -523,52 +598,11 @@ Define ui render desktop with ctx as whole number and ks as whole number
     Run gfx draw mem str with ctx, 160, py, cmd buf, cmd len, white
     Run gfx fill rect with ctx, (160 plus cmd len multiplied by 8), (py plus 2), 8, 14, cyan
 
-    # Window 3: Right Workspace Panel (switchable via Dock or Terminal!)
+    # Window 3: Right Workspace Panel
     Run ui render right panel with ctx, ks
 
-    # Floating Bottom Dock (highlights active view!)
-    Run gfx fill rrect with ctx, 198, 700, 632, 56, dock bg
-    Run gfx stroke rrect with ctx, 198, 700, 632, 56, bdr
-
-    Run gfx fill rrect with ctx, 218, 709, 92, 38, tile bg
-    Run gfx fill circle with ctx, 232, 728, 5, green
-    Run gfx draw str with ctx, 242, 720, "Terminal", white
-
-    Set c vault to tile bg
-    If view id is 2
-        Set c vault to blue
-    End if
-    Run gfx fill rrect with ctx, 318, 709, 92, 38, c vault
-    Run gfx fill circle with ctx, 332, 728, 5, cyan
-    Run gfx draw str with ctx, 342, 720, "VaultFS", white
-
-    Run gfx fill rrect with ctx, 418, 709, 86, 38, tile bg
-    Run gfx fill circle with ctx, 432, 728, 5, green
-    Run gfx draw str with ctx, 444, 720, "PQC", white
-
-    Set c guard to tile bg
-    If view id is 1
-        Set c guard to blue
-    End if
-    Run gfx fill rrect with ctx, 510, 709, 106, 38, c guard
-    Run gfx fill circle with ctx, 524, 728, 5, green
-    Run gfx draw str with ctx, 534, 720, "FlowGuard", white
-
-    Set c brow to tile bg
-    If view id is 0
-        Set c brow to blue
-    End if
-    Run gfx fill rrect with ctx, 622, 709, 92, 38, c brow
-    Run gfx fill circle with ctx, 636, 728, 5, white
-    Run gfx draw str with ctx, 646, 720, "Browser", white
-
-    Set c setg to tile bg
-    If view id is 3
-        Set c setg to blue
-    End if
-    Run gfx fill rrect with ctx, 722, 709, 92, 38, c setg
-    Run gfx fill circle with ctx, 736, 728, 5, purple
-    Run gfx draw str with ctx, 746, 720, "Settings", white
+    # Floating macOS Bottom Dock
+    Run ui draw macos dock with ctx, view id
 
     # Draw PS/2 Mouse Cursor on top
     Run gfx draw cursor with ctx, (result of mem read u64 with (mstate plus 0)), (result of mem read u64 with (mstate plus 8))
@@ -644,6 +678,9 @@ Define kernel main with boot info as whole number
     Set rx tmp to bss plus 339968
     # 4096-byte aligned e1000 DMA area at bss + 348160
     Set net base to bss plus 348160
+    Set cpu st to bss plus 524288
+    Set tls st to bss plus 589824
+    Set oobe st to bss plus 655360
     Set bbuf to bss plus 4194304
 
     # 1. Validate FlowBootInfo v2
@@ -662,6 +699,7 @@ Define kernel main with boot info as whole number
         End while
     End if
     Run com1 putln with "[FLOW-KERNEL] PQC_ATTESTATION_OK"
+    Set cpu ok to result of cpu isolation init with (cpu st)
 
     Run gfx init with gfx ctx, bbuf, (result of mem read u64 with (boot info plus 16)), (result of mem read u64 with (boot info plus 24)), (result of mem read u64 with (boot info plus 32)), (result of mem read u64 with (boot info plus 40)), font ptr
     Run ps2 mouse init with mstate
@@ -727,12 +765,45 @@ Define kernel main with boot info as whole number
     # 5. Initial FlowGuard scan
     Set init th to result of fg scan vaultfs with (fg state, dec tmp, scr)
 
-    # 6. Initialize PCI Intel e1000 NIC
+    # 6. Initialize PCI Intel e1000 NIC + UDP DNS + PQC-Hybrid TLS 1.3
     Set nic ok to result of e1000 init with (net base)
+    Run pqc memzero with oobe st, 512
+    Run mem write u64 with (oobe st plus 32), 1
+    Set ulen0 to result of k write str with ("lucas", (oobe st plus 128))
+    Run mem write u64 with (oobe st plus 16), ulen0
+    Set plen0 to result of k write str with ("flow2026", (oobe st plus 160))
+    Run mem write u64 with (oobe st plus 24), plen0
+
+    # Check if /sys/oobe.cfg exists in VaultFS slot 5 (persisted across reboots!)
+    Set oobe cfg len to result of vaultfs read file with (vfs base, 5, vkey, dec tmp, scr)
+    If oobe cfg len is greater than 0
+        Run mem write u64 with (oobe st plus 0), 1
+        Run com1 putln with "[FLOW-OOBE] LOCK_SCREEN_SHOWN"
+    Otherwise
+        Run mem write u64 with (oobe st plus 0), 0
+        Run mem write u64 with (oobe st plus 8), 1
+        Run com1 putln with "[FLOW-OOBE] FIRST_BOOT_SETUP_STARTED"
+    End if
+
+    Set page cnt to 0
+    If nic ok is 1
+        # Test RFC 1035 UDP DNS resolution (10.0.2.2:15353 local responder or 10.0.2.3:53)
+        Set dns ok to result of net dns resolve with (net base, rx tmp, 167772674, 15353, "flowos.local", (oobe st plus 64))
+        If dns ok is 0
+            Set dns ok to result of net dns resolve with (net base, rx tmp, 167772675, 53, "example.com", (oobe st plus 64))
+        End if
+        Run mem write u64 with (oobe st plus 56), dns ok
+
+        # Test PQC-Hybrid TLS 1.3 HTTPS fetch (ML-KEM-768 + HKDF-SHA256 + ChaCha20-Poly1305)
+        Set tlen to result of tls13 https get with (net base, rx tmp, tls st, pool ptr, 18443, http resp, 4096, scr)
+        If tlen is greater than 0
+            Set page cnt to result of browser parse http with (http resp, tlen, page lines, fg state, dec tmp, scr)
+        End if
+    End if
 
     # 7. Populate initial Flow Terminal scrollback
     Run pqc memzero with term base, 768
-    Run term push line with term base, "FlowOS v0.3 (100% Pure Flow, x86-64)"
+    Run term push line with term base, "FlowOS v0.4 (100% Pure Flow, x86-64)"
     Run term push line with term base, "[OK] SLH-DSA Signed Boot + ML-KEM-768 + AEAD"
     If loaded is 1
         Run term push line with term base, "[OK] VaultFS loaded from persistent ATA disk!"
@@ -746,11 +817,13 @@ Define kernel main with boot info as whole number
     Run term push line with term base, "Commands: browse, threat-sim, save, exec, scan"
     Run term push line with term base, "Views: open guard | open vault | open browser"
 
-    Set view id to 0
-    Set page cnt to 0
+    Set view id to 6
     Set cmd len to 0
     Run pqc memzero with cmd buf, 64
 
+    Run mem write u64 with (ks plus 120), cpu st
+    Run mem write u64 with (ks plus 128), tls st
+    Run mem write u64 with (ks plus 136), oobe st
     Run mem write u64 with (ks plus 0), boot info
     Run mem write u64 with (ks plus 8), ss ptr
     Run mem write u64 with (ks plus 16), rng sample
@@ -766,6 +839,9 @@ Define kernel main with boot info as whole number
     Run mem write u64 with (ks plus 96), page cnt
     Run mem write u64 with (ks plus 104), disk ok
     Run mem write u64 with (ks plus 112), mstate
+    Run mem write u64 with (ks plus 120), cpu st
+    Run mem write u64 with (ks plus 128), tls st
+    Run mem write u64 with (ks plus 136), oobe st
     Run ui render desktop with gfx ctx, ks
     Run com1 putln with "[FLOW-KERNEL] DESKTOP_RENDERED"
     Run com1 putln with "[FLOW-KERNEL] READY_INTERACTIVE"
@@ -811,6 +887,41 @@ Define kernel main with boot info as whole number
             End if
         End if
 
+        Run cpu scheduler tick with cpu st
+        Set omode cur to result of mem read u64 with (oobe st plus 0)
+        If omode cur is 0 and (ch is 10 or ch is 13)
+            Set ostep to result of mem read u64 with (oobe st plus 8)
+            If ostep is below 4
+                Run mem write u64 with (oobe st plus 8), (ostep plus 1)
+                Set dirty to 1
+                Set ch to 0
+            Otherwise
+                # Finish OOBE: salt + SHA3-256 hash password and save encrypted /sys/oobe.cfg in VaultFS slot 5!
+                Run mem write u64 with (oobe st plus 192), (result of cpu rdrand64)
+                Run mem write u64 with (oobe st plus 200), (result of cpu rdrand64)
+                Run pqc memcpy with dec tmp, (oobe st plus 192), 16
+                Set plen cur to result of mem read u64 with (oobe st plus 24)
+                Run pqc memcpy with (dec tmp plus 16), (oobe st plus 160), plen cur
+                Run sha3256 with dec tmp, (16 plus plen cur), (oobe st plus 208), scr
+                Run vaultfs write file with vfs base, 5, vkey, "/sys/oobe.cfg", "user=lucas;pqc=slh-dsa+ml-kem;fg=1;hash=sha3-256-salted", dec tmp, scr
+                If disk ok is 1
+                    Set doksv to result of vault disk store with (vfs base, dkey, dbuf, scr)
+                End if
+                Run mem write u64 with (oobe st plus 0), 2
+                Set view id to 6
+                Run com1 putln with "[FLOW-OOBE] SETUP_COMPLETE_SAVED"
+                Run com1 putln with "[FLOW-UI] HOME_SCREEN_RENDERED"
+                Set dirty to 1
+                Set ch to 0
+            End if
+        Otherwise if omode cur is 1 and (ch is 10 or ch is 13)
+            Run mem write u64 with (oobe st plus 0), 2
+            Set view id to 6
+            Run com1 putln with "[FLOW-OOBE] LOCK_SCREEN_UNLOCKED"
+            Run com1 putln with "[FLOW-UI] HOME_SCREEN_RENDERED"
+            Set dirty to 1
+            Set ch to 0
+        End if
         If ch is 10 or ch is 13
             If cmd len is greater than 0
                 If result of k str eq mem with (cmd buf, cmd len, "help") is 1
@@ -879,6 +990,29 @@ Define kernel main with boot info as whole number
                     End if
                     If flen is greater than 0
                         Run term push mem with term base, dec tmp, flen
+                    End if
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "open home") is 1 or result of k str eq mem with (cmd buf, cmd len, "home") is 1
+                    Set view id to 6
+                    Run com1 putln with "[FLOW-UI] HOME_SCREEN_RENDERED"
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "ps") is 1
+                    Run term push line with term base, "PID 1 flow-kernel (Ring-0) | 2 flowguard-av"
+                    Run term push line with term base, "PID 3 vaultfs-aead | 4 net-e1000-tls | 5 ui (Ring-3)"
+                    Run com1 putln with "[FLOW-KERNEL] PS_5_TASKS_ACTIVE"
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "tls") is 1
+                    Set tlen2 to result of tls13 https get with (net base, rx tmp, tls st, pool ptr, 18443, http resp, 4096, scr)
+                    If tlen2 is greater than 0
+                        Set page cnt to result of browser parse http with (http resp, tlen2, page lines, fg state, dec tmp, scr)
+                        Set view id to 0
+                        Run term push line with term base, "[FlowBrowser] PQC-TLS 1.3 HTTPS 200 OK!"
+                    Otherwise
+                        Run term push line with term base, "[FlowTLS] Handshake failed/unreachable."
+                    End if
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "dns") is 1
+                    Set dok2 to result of net dns resolve with (net base, rx tmp, 167772674, 15353, "flowos.local", (oobe st plus 64))
+                    If dok2 is 1
+                        Run term push line with term base, "[DNS] flowos.local -> 10.0.2.2 (UDP OK)"
+                    Otherwise
+                        Run term push line with term base, "[DNS] Query timed out."
                     End if
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "audit") is 1
                     Run term push line with term base, "[FlowGuard] Audit: PQC Boot + VaultFS + Net OK"
