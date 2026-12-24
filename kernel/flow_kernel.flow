@@ -701,6 +701,20 @@ Define kernel main with boot info as whole number
     Run com1 putln with "[FLOW-KERNEL] PQC_ATTESTATION_OK"
     Set cpu ok to result of cpu isolation init with (cpu st)
 
+    # Milestone 5: Bare-Metal USB xHCI, NVMe/AHCI Storage, Preemptive Ring-3 ELF64 & X.509+PQC Chain
+    Set xhci st to bss plus 7864320
+    Set nvme st to bss plus 7929856
+    Set r3 base to bss plus 7995392
+    Set x509 base to bss plus 8060928
+    Set xhci ok to result of xhci init with (xhci st)
+    Set nvme ok to result of nvme init with (nvme st)
+    Set ahci ok to result of ahci probe with (nvme st)
+    Set r3 ok to result of ring3 multitask init with (cpu st, r3 base)
+    If result of x509 kernel selftest with (x509 base, boot info plus 128, scr) is 1
+        Run com1 putln with "[FLOW-X509] CERT_CHAIN_VERIFIED (ASN.1 DER v3 + SLH-DSA-SHAKE-128f Root->Leaf)"
+        Run com1 putln with "[FLOW-X509] TAMPER_CERT_REJECTED (1-bit TBS flip rejected)"
+    End if
+
     Run gfx init with gfx ctx, bbuf, (result of mem read u64 with (boot info plus 16)), (result of mem read u64 with (boot info plus 24)), (result of mem read u64 with (boot info plus 32)), (result of mem read u64 with (boot info plus 40)), font ptr
     Set uist to bss plus 7602176
     Run ui state init with uist, wall buf
@@ -740,10 +754,10 @@ Define kernel main with boot info as whole number
     Run shake256 with dec tmp, (32 plus qlen), qkey, 32, scr
 
     # 4. Mount persistent ATA PIO VaultFS (or initialize fresh encrypted disk)
-    Set disk ok to result of ata probe
+    Set disk ok to result of vault blk ready with (nvme st)
     Set loaded to 0
     If disk ok is 1
-        Set loaded to result of vault disk load with (vfs base, dkey, dbuf, scr)
+        Set loaded to result of vault disk load any with (nvme st, vfs base, dkey, dbuf, scr)
     End if
     If loaded is 1
         Run com1 putln with "[VAULTFS] PERSISTENT_READ_OK"
@@ -759,7 +773,7 @@ Define kernel main with boot info as whole number
         Run vaultfs write file with vfs base, 2, vkey, "/home/welcome.txt", "Welcome Lucas! FlowOS v0.3 is 100% pure Flow.", dec tmp, scr
         Run vaultfs write file with vfs base, 3, vkey, "/browser/start.flow", "flow://start | FlowBrowser v0.2 e1000 Engine", dec tmp, scr
         If disk ok is 1
-            If result of vault disk store with (vfs base, dkey, dbuf, scr) is 1
+            If result of vault disk store any with (nvme st, vfs base, dkey, dbuf, scr) is 1
                 Run com1 putln with "[VAULTFS] DISK_SAVED_OK"
             End if
         End if
@@ -949,7 +963,7 @@ Define kernel main with boot info as whole number
                 Run sha3256 with dec tmp, (16 plus plen cur), (oobe st plus 208), scr
                 Run vaultfs write file with vfs base, 5, vkey, "/sys/oobe.cfg", "user=lucas;pqc=slh-dsa+ml-kem;fg=1;hash=sha3-256-salted", dec tmp, scr
                 If disk ok is 1
-                    Set doksv to result of vault disk store with (vfs base, dkey, dbuf, scr)
+                    Set doksv to result of vault disk store any with (nvme st, vfs base, dkey, dbuf, scr)
                 End if
                 Run mem write u64 with (oobe st plus 0), 2
                 Set view id to 6
@@ -992,7 +1006,7 @@ Define kernel main with boot info as whole number
                     Run term push line with term base, "[FlowGuard] BLOCKED unsigned exec attempt!"
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "save") is 1
                     Run vaultfs write file with vfs base, 4, vkey, "/home/persist.txt", "Persisted across QEMU reboot via ChaCha20-Poly1305!", dec tmp, scr
-                    If result of vault disk store with (vfs base, dkey, dbuf, scr) is 1
+                    If result of vault disk store any with (nvme st, vfs base, dkey, dbuf, scr) is 1
                         Run term push line with term base, "[VaultFS] Encrypted & saved /home/persist.txt"
                         Run com1 putln with "[VAULTFS] DISK_SAVED_OK"
                     Otherwise

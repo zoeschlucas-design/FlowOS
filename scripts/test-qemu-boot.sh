@@ -473,4 +473,44 @@ echo "=== BOOT #1 SERIAL LOG ==="
 cat "$SERIAL1"
 echo "=== BOOT #2 (PERSISTENCE + LOCK SCREEN) SERIAL LOG ==="
 cat "$SERIAL2"
-echo "ALL MILESTONE 4 PURE-FLOW FLOWOS CHECKS PASSED!"
+
+echo "=== [Test 4/4] Milestone 5 Bare-Metal Hardware Suite (USB xHCI + HID + NVMe + AHCI + Preemptive Ring-3 ELF + X.509/PQC) ==="
+SERIAL4="build/verify/serial-m5.log"
+NVME_DISK="build/verify/nvme-test.img"
+rm -f "$SERIAL4" "$NVME_DISK"
+dd if=/dev/zero of="$NVME_DISK" bs=1M count=4 status=none
+cp "$OVMF_VARS_SRC" build/verify/OVMF_VARS_M5.fd
+timeout 35 qemu-system-x86_64 \
+    -machine q35 -cpu max -m 512M -display none -no-reboot -vga std \
+    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+    -drive if=pflash,format=raw,file=build/verify/OVMF_VARS_M5.fd \
+    -drive format=raw,file=build/flowos.img \
+    -device qemu-xhci,id=xhci \
+    -device usb-kbd,bus=xhci.0 \
+    -device usb-mouse,bus=xhci.0 \
+    -drive file="$NVME_DISK",if=none,id=nvme0,format=raw \
+    -device nvme,drive=nvme0,serial=FLOWOSNVME01 \
+    -device ich9-ahci,id=ahci0 \
+    -netdev user,id=net0 \
+    -device e1000,netdev=net0 \
+    -serial "file:$SERIAL4" >/dev/null 2>&1 || true
+
+for m in \
+    '[FLOW-USB] XHCI_CONTROLLER_READY' \
+    '[FLOW-USB] USB_HID_READY' \
+    '[FLOW-NVME] NVME_IDENTIFY_OK' \
+    '[FLOW-NVME] NVME_RW_VERIFIED' \
+    '[FLOW-AHCI] AHCI_PROBE_OK' \
+    '[FLOW-RING3] PREEMPTIVE_TICK_OK' \
+    '[FLOW-RING3] USER_ELF_EXEC_OK' \
+    '[FLOW-X509] CERT_CHAIN_VERIFIED' \
+    '[FLOW-X509] TAMPER_CERT_REJECTED' \
+    '[VAULTFS] DISK_SAVED_OK' \
+    '[FLOW-KERNEL] READY_INTERACTIVE'
+do
+    grep -Fq "$m" "$SERIAL4" || { echo "FAIL: Suite 4 missing $m"; cat "$SERIAL4"; exit 1; }
+done
+echo "PASS: Suite 4 verified ALL Milestone 5 bare-metal drivers (USB xHCI/HID, NVMe R/W, AHCI, Ring-3 ELF, X.509+PQC)!"
+echo "=== SUITE 4 (MILESTONE 5) SERIAL LOG ==="
+cat "$SERIAL4"
+echo "ALL MILESTONE 1-5 PURE-FLOW FLOWOS CHECKS PASSED!"

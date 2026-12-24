@@ -757,6 +757,36 @@ Define tls13 live https get with net base as whole number and rx tmp as whole nu
         Return 0
     End if
 
+    # 6b. Parse real TLS 1.3 Certificate (0x0B) message from transcript via ASN.1 DER X.509 parser
+    Set tpos to 0
+    While tpos plus 4 is at most tr len
+        Set hty to result of mem read u8 with (tr buf plus tpos)
+        Set hln to result of bor with (result of bshl with (result of mem read u8 with (tr buf plus tpos plus 1), 16), result of bor with (result of bshl with (result of mem read u8 with (tr buf plus tpos plus 2), 8), result of mem read u8 with (tr buf plus tpos plus 3)))
+        If hty is 11 and tpos plus 4 plus hln is at most tr len and hln is greater than 7
+            # Certificate message: u8 ctx_len, [ctx], u24 cert_list_len, u24 cert0_len, cert0_der...
+            Set cctx to result of mem read u8 with (tr buf plus tpos plus 4)
+            Set cstart to tpos plus 4 plus 1 plus cctx plus 3
+            If cstart plus 3 is at most tpos plus 4 plus hln
+                Set clen0 to result of bor with (result of bshl with (result of mem read u8 with (tr buf plus cstart), 16), result of bor with (result of bshl with (result of mem read u8 with (tr buf plus cstart plus 1), 8), result of mem read u8 with (tr buf plus cstart plus 2)))
+                If clen0 is greater than 32 and cstart plus 3 plus clen0 is at most tpos plus 4 plus hln
+                    # Use dec_buf + 8192 for parsed X.509 cert struct (512 B) + tmp (64 B)
+                    If result of x509 parse cert with (tr buf plus cstart plus 3, clen0, dec buf plus 8192, dec buf plus 8704) is 1
+                        Run com1 puts with "[FLOW-X509] TLS_PEER_CERT_PARSED DER_BYTES="
+                        Run com1 put dec with clen0
+                        Run com1 puts with " SANS="
+                        Run com1 put dec with (result of mem read u64 with (dec buf plus 8192 plus 88))
+                        Run com1 putln with ""
+                    End if
+                End if
+            End if
+            Break
+        End if
+        If hln is 0
+            Break
+        End if
+        Increase tpos by (4 plus hln)
+    End while
+
     # 7. Derive Application Traffic Keys + Send Client Finished
     Run sha256 hash with tr buf, tr len, thash, scr
     Run tls13 hkdf label with hs s, "derived", esha, 32, deriv s, 32, htmp, scr

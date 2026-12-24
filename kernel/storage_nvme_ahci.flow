@@ -1,0 +1,382 @@
+# Pure-Flow Bare-Metal NVMe & AHCI Storage Drivers
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+#
+# Memory layout at nvme_base (64 KiB, 4096-byte aligned):
+#   +0      : nvme_ok (1 if NVMe controller + IO queues ready)
+#   +8      : nvme_bar0
+#   +16     : nvme_stride (4 << DSTRD)
+#   +24     : asq_tail
+#   +32     : acq_head
+#   +40     : acq_phase
+#   +48     : iosq_tail
+#   +56     : iocq_head
+#   +64     : iocq_phase
+#   +72     : cid_seq
+#   +80     : ahci_ok (1 if AHCI controller probed)
+#   +88     : ahci_abar
+#   +96     : ahci_pi (Ports Implemented bitmask)
+#   +104    : ahci_active_ports
+#   +4096   : ASQ (4096 B, 16+ entries x 64 B)
+#   +8192   : ACQ (4096 B, 16+ entries x 16 B)
+#   +12288  : IOSQ (4096 B, 16+ entries x 64 B)
+#   +16384  : IOCQ (4096 B, 16+ entries x 16 B)
+#   +20480  : Identify Controller DMA buffer (4096 B)
+#   +24576  : Sector I/O DMA buffer (4096 B)
+#   +28672  : Verify scratch buffer (1024 B)
+
+Define nvme write64 with addr as whole number and val as whole number
+    Run mem write u32 with addr, (result of band with (val, 4294967295))
+    Run mem write u32 with (addr plus 4), (result of band with (result of bshr with (val, 32), 4294967295))
+End definition
+
+Define nvme read64 with addr as whole number returning whole number
+    Set lo to result of mem read u32 with (addr)
+    Set hi to result of mem read u32 with (addr plus 4)
+    Return result of bor with (lo, result of bshl with (hi, 32))
+End definition
+
+Define nvme admin cmd with nst as whole number and opc as whole number and nsid as whole number and prp1 as whole number and cdw10 as whole number and cdw11 as whole number returning whole number
+    Set bar0 to result of mem read u64 with (nst plus 8)
+    Set stride to result of mem read u64 with (nst plus 16)
+    Set tail to result of mem read u64 with (nst plus 24)
+    Set head to result of mem read u64 with (nst plus 32)
+    Set phase to result of mem read u64 with (nst plus 40)
+    Set cid to result of mem read u64 with (nst plus 72)
+    Increase cid by 1
+    Run mem write u64 with (nst plus 72), cid
+
+    Set sqe to nst plus 4096 plus tail multiplied by 64
+    Run pqc memzero with sqe, 64
+    # DW0: OPC[7:0] | CID[31:16]
+    Run mem write u32 with (sqe plus 0), (result of bor with (opc, result of bshl with (result of band with (cid, 65535), 16)))
+    Run mem write u32 with (sqe plus 4), nsid
+    Run mem write u64 with (sqe plus 24), prp1
+    Run mem write u32 with (sqe plus 40), cdw10
+    Run mem write u32 with (sqe plus 44), cdw11
+
+    Set ntail to result of band with (tail plus 1, 15)
+    Run mem write u64 with (nst plus 24), ntail
+    # Ring Admin SQ Tail Doorbell (bar0 + 0x1000)
+    Run mem write u32 with (bar0 plus 4096), ntail
+
+    # Poll ACQ at head for phase bit match
+    Set cqe to nst plus 8192 plus head multiplied by 16
+    Set ok to 0
+    Set tries to 0
+    While tries is below 300000
+        Set dw3 to result of mem read u32 with (cqe plus 12)
+        Set pbit to result of band with (result of bshr with (dw3, 16), 1)
+        If pbit is phase
+            Set status to result of band with (result of bshr with (dw3, 17), 32767)
+            If status is 0
+                Set ok to 1
+            End if
+            Set nhead to head plus 1
+            If nhead is at least 16
+                Set nhead to 0
+                Set phase to result of bxor with (phase, 1)
+            End if
+            Run mem write u64 with (nst plus 32), nhead
+            Run mem write u64 with (nst plus 40), phase
+            # Ring Admin CQ Head Doorbell (bar0 + 0x1000 + stride)
+            Run mem write u32 with (bar0 plus 4096 plus stride), nhead
+            Return ok
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+    Return 0
+End definition
+
+Define nvme io cmd with nst as whole number and opc as whole number and lba as whole number and prp1 as whole number returning whole number
+    Set bar0 to result of mem read u64 with (nst plus 8)
+    Set stride to result of mem read u64 with (nst plus 16)
+    Set tail to result of mem read u64 with (nst plus 48)
+    Set head to result of mem read u64 with (nst plus 56)
+    Set phase to result of mem read u64 with (nst plus 64)
+    Set cid to result of mem read u64 with (nst plus 72)
+    Increase cid by 1
+    Run mem write u64 with (nst plus 72), cid
+
+    Set sqe to nst plus 12288 plus tail multiplied by 64
+    Run pqc memzero with sqe, 64
+    Run mem write u32 with (sqe plus 0), (result of bor with (opc, result of bshl with (result of band with (cid, 65535), 16)))
+    # NSID = 1
+    Run mem write u32 with (sqe plus 4), 1
+    Run mem write u64 with (sqe plus 24), prp1
+    # CDW10 = LBA low 32, CDW11 = LBA high 32, CDW12 = NLB(0 -> 1 block)
+    Run mem write u32 with (sqe plus 40), (result of band with (lba, 4294967295))
+    Run mem write u32 with (sqe plus 44), (result of band with (result of bshr with (lba, 32), 4294967295))
+    Run mem write u32 with (sqe plus 48), 0
+
+    Set ntail to result of band with (tail plus 1, 15)
+    Run mem write u64 with (nst plus 48), ntail
+    # Ring I/O SQ1 Tail Doorbell (bar0 + 0x1000 + 2 * stride)
+    Run mem write u32 with (bar0 plus 4096 plus stride multiplied by 2), ntail
+
+    Set cqe to nst plus 16384 plus head multiplied by 16
+    Set ok to 0
+    Set tries to 0
+    While tries is below 300000
+        Set dw3 to result of mem read u32 with (cqe plus 12)
+        Set pbit to result of band with (result of bshr with (dw3, 16), 1)
+        If pbit is phase
+            Set status to result of band with (result of bshr with (dw3, 17), 32767)
+            If status is 0
+                Set ok to 1
+            End if
+            Set nhead to head plus 1
+            If nhead is at least 16
+                Set nhead to 0
+                Set phase to result of bxor with (phase, 1)
+            End if
+            Run mem write u64 with (nst plus 56), nhead
+            Run mem write u64 with (nst plus 64), phase
+            # Ring I/O CQ1 Head Doorbell (bar0 + 0x1000 + 3 * stride)
+            Run mem write u32 with (bar0 plus 4096 plus stride multiplied by 3), nhead
+            Return ok
+        End if
+        Run cpu pause
+        Increase tries by 1
+    End while
+    Return 0
+End definition
+
+Define nvme read sector with nst as whole number and lba as whole number and dst512 as whole number returning whole number
+    If result of mem read u64 with (nst plus 0) is not 1
+        Return 0
+    End if
+    Set iobuf to nst plus 24576
+    Set ok to result of nvme io cmd with (nst, 2, lba, iobuf)
+    If ok is not 1
+        Return 0
+    End if
+    Run pqc memcpy with dst512, iobuf, 512
+    Return 1
+End definition
+
+Define nvme write sector with nst as whole number and lba as whole number and src512 as whole number returning whole number
+    If result of mem read u64 with (nst plus 0) is not 1
+        Return 0
+    End if
+    Set iobuf to nst plus 24576
+    Run pqc memcpy with iobuf, src512, 512
+    Return result of nvme io cmd with (nst, 1, lba, iobuf)
+End definition
+
+Define nvme init with nst as whole number returning whole number
+    Run pqc memzero with nst, 28672
+    # Scan PCI for NVMe controller: Class 0x01, Subclass 0x08, ProgIF 0x02
+    Set found to 0
+    Set fbus to 0
+    Set fdev to 0
+    Set ffn to 0
+    Set bus to 0
+    While bus is below 4 and found is 0
+        Set dev to 0
+        While dev is below 32 and found is 0
+            Set fn to 0
+            While fn is below 8 and found is 0
+                Set id to result of pci read32 with (bus, dev, fn, 0)
+                If id is not 4294967295 and id is not 0
+                    Set cc to result of pci read32 with (bus, dev, fn, 8)
+                    Set cls to result of band with (result of bshr with (cc, 24), 255)
+                    Set sub to result of band with (result of bshr with (cc, 16), 255)
+                    Set pif to result of band with (result of bshr with (cc, 8), 255)
+                    If cls is 1 and sub is 8 and pif is 2
+                        Set found to 1
+                        Set fbus to bus
+                        Set fdev to dev
+                        Set ffn to fn
+                    End if
+                End if
+                Increase fn by 1
+            End while
+            Increase dev by 1
+        End while
+        Increase bus by 1
+    End while
+
+    If found is 0
+        Return 0
+    End if
+
+    # Enable PCI Memory Space + Bus Master
+    Set pcmd to result of pci read32 with (fbus, fdev, ffn, 4)
+    Run pci write32 with fbus, fdev, ffn, 4, (result of bor with (pcmd, 6))
+
+    # Read 64-bit BAR0
+    Set bar0 lo to result of pci read32 with (fbus, fdev, ffn, 16)
+    Set bar0 hi to 0
+    If result of band with (bar0 lo, 6) is 4
+        Set bar0 hi to result of pci read32 with (fbus, fdev, ffn, 20)
+    End if
+    Set bar0 to result of bor with (result of band with (bar0 lo, 4294967280), result of bshl with (bar0 hi, 32))
+    If bar0 is 0
+        Return 0
+    End if
+
+    Set cap to result of nvme read64 with (bar0)
+    Set dstrd to result of band with (result of bshr with (cap, 32), 15)
+    Set stride to result of bshl with (4, dstrd)
+    Run mem write u64 with (nst plus 8), bar0
+    Run mem write u64 with (nst plus 16), stride
+    Run mem write u64 with (nst plus 40), 1
+    Run mem write u64 with (nst plus 64), 1
+
+    # 1. Disable controller (CC.EN = 0) & wait for CSTS.RDY == 0
+    Run mem write u32 with (bar0 plus 20), 0
+    Set w to 0
+    While w is below 300000
+        If result of band with (result of mem read u32 with (bar0 plus 28), 1) is 0
+            Break
+        End if
+        Run cpu pause
+        Increase w by 1
+    End while
+
+    # 2. Configure Admin Queue Attributes (AQA: ACQS=15 << 16 | ASQS=15 -> 983055)
+    Run mem write u32 with (bar0 plus 36), 983055
+    Run nvme write64 with (bar0 plus 40), (nst plus 4096)
+    Run nvme write64 with (bar0 plus 48), (nst plus 8192)
+
+    # 3. Enable controller: CC = (4 << 20) | (6 << 16) | 1 = 4587521
+    Run mem write u32 with (bar0 plus 20), 4587521
+    Set rdy to 0
+    Set w to 0
+    While w is below 300000
+        If result of band with (result of mem read u32 with (bar0 plus 28), 1) is 1
+            Set rdy to 1
+            Break
+        End if
+        Run cpu pause
+        Increase w by 1
+    End while
+    If rdy is 0
+        Return 0
+    End if
+
+    # 4. Admin Identify Controller (OPC=0x06, CNS=1)
+    Set idbuf to nst plus 20480
+    If result of nvme admin cmd with (nst, 6, 0, idbuf, 1, 0) is not 1
+        Return 0
+    End if
+    Run com1 puts with "[FLOW-NVME] NVME_IDENTIFY_OK SERIAL="
+    Set si to 0
+    While si is below 12
+        Set ch to result of mem read u8 with (idbuf plus 4 plus si)
+        If ch is at least 32 and ch is at most 126
+            Run com1 putc with ch
+        End if
+        Increase si by 1
+    End while
+    Run com1 putln with ""
+
+    # 5. Create I/O Completion Queue (OPC=0x05, QID=1, QSIZE=15 -> CDW10=983041, CDW11=1 PC)
+    If result of nvme admin cmd with (nst, 5, 0, (nst plus 16384), 983041, 1) is not 1
+        Return 0
+    End if
+
+    # 6. Create I/O Submission Queue (OPC=0x01, QID=1, QSIZE=15 -> CDW10=983041, CDW11=65537 CQID=1|PC)
+    If result of nvme admin cmd with (nst, 1, 0, (nst plus 12288), 983041, 65537) is not 1
+        Return 0
+    End if
+
+    Run mem write u64 with (nst plus 0), 1
+
+    # 7. Real NVMe Sector Write + Read-Back Verification at LBA 64 (safe beyond VaultFS sectors 0..12)
+    Set wbuf to nst plus 28672
+    Set rbuf to nst plus 29184
+    Set bi to 0
+    While bi is below 512
+        Run mem write u8 with (wbuf plus bi), (result of band with (bi multiplied by 7 plus 91, 255))
+        Run mem write u8 with (rbuf plus bi), 0
+        Increase bi by 1
+    End while
+    If result of nvme write sector with (nst, 64, wbuf) is 1
+        If result of nvme read sector with (nst, 64, rbuf) is 1
+            If result of pqc ct eq with (wbuf, rbuf, 512) is 1
+                Run com1 putln with "[FLOW-NVME] NVME_RW_VERIFIED LBA=64 BYTES=512"
+            End if
+        End if
+    End if
+    Return 1
+End definition
+
+Define ahci probe with nst as whole number returning whole number
+    # Scan PCI for AHCI SATA Controller: Class 0x01, Subclass 0x06, ProgIF 0x01
+    Set found to 0
+    Set fbus to 0
+    Set fdev to 0
+    Set ffn to 0
+    Set bus to 0
+    While bus is below 4 and found is 0
+        Set dev to 0
+        While dev is below 32 and found is 0
+            Set fn to 0
+            While fn is below 8 and found is 0
+                Set id to result of pci read32 with (bus, dev, fn, 0)
+                If id is not 4294967295 and id is not 0
+                    Set cc to result of pci read32 with (bus, dev, fn, 8)
+                    Set cls to result of band with (result of bshr with (cc, 24), 255)
+                    Set sub to result of band with (result of bshr with (cc, 16), 255)
+                    Set pif to result of band with (result of bshr with (cc, 8), 255)
+                    If cls is 1 and sub is 6 and pif is 1
+                        Set found to 1
+                        Set fbus to bus
+                        Set fdev to dev
+                        Set ffn to fn
+                    End if
+                End if
+                Increase fn by 1
+            End while
+            Increase dev by 1
+        End while
+        Increase bus by 1
+    End while
+
+    If found is 0
+        Return 0
+    End if
+
+    # Enable PCI Memory Space + Bus Master
+    Set pcmd to result of pci read32 with (fbus, fdev, ffn, 4)
+    Run pci write32 with fbus, fdev, ffn, 4, (result of bor with (pcmd, 6))
+
+    # Read ABAR (BAR5 at PCI offset 0x24 = 36)
+    Set abar to result of band with (result of pci read32 with (fbus, fdev, ffn, 36), 4294967280)
+    If abar is 0
+        Return 0
+    End if
+
+    # Enable AHCI mode (GHC bit 31 = 2147483648)
+    Set ghc to result of mem read u32 with (abar plus 4)
+    Run mem write u32 with (abar plus 4), (result of bor with (ghc, 2147483648))
+    Set pi to result of mem read u32 with (abar plus 12)
+    Set vs to result of mem read u32 with (abar plus 16)
+
+    Set act to 0
+    Set p to 0
+    While p is below 32
+        If result of band with (result of bshr with (pi, p), 1) is 1
+            # PxSSTS at abar + 0x100 + p * 0x80 + 0x28
+            Set ssts to result of mem read u32 with (abar plus 256 plus p multiplied by 128 plus 40)
+            Set det to result of band with (ssts, 15)
+            If det is 3
+                Increase act by 1
+            End if
+        End if
+        Increase p by 1
+    End while
+
+    Run mem write u64 with (nst plus 80), 1
+    Run mem write u64 with (nst plus 88), abar
+    Run mem write u64 with (nst plus 96), pi
+    Run mem write u64 with (nst plus 104), act
+    Run com1 puts with "[FLOW-AHCI] AHCI_PROBE_OK PI="
+    Run com1 put hex64 with pi
+    Run com1 puts with " ACTIVE_PORTS="
+    Run com1 put dec with act
+    Run com1 putln with ""
+    Return 1
+End definition

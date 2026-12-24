@@ -261,7 +261,6 @@ Define exec pqc tests returning whole number
         Increase fails by 1
     End if
 
-
     # --- Test 14: IETF draft-irtf-cfrg-xchacha Section A.3.1 XChaCha20-Poly1305 ---
     Set xck to base plus 82000
     Set xcn to base plus 82064
@@ -287,6 +286,15 @@ Define exec pqc tests returning whole number
         Say "PASS TEST14_XCHACHA20_POLY1305_IETF"
     Otherwise
         Say "FAIL TEST14_XCHACHA20_POLY1305_IETF tag=" followed by xct hex
+        Increase fails by 1
+    End if
+
+    # --- Test 15: ASN.1 DER X.509 v3 + SLH-DSA-SHAKE-128f Chain Verification & Tamper Rejection ---
+    Set x509 base to base plus 262144
+    If result of x509 pqc selftest with (x509 base, scr) is 1
+        Say "PASS TEST15_X509_PQC_CHAIN_AND_TAMPER"
+    Otherwise
+        Say "FAIL TEST15_X509_PQC_CHAIN_AND_TAMPER"
         Increase fails by 1
     End if
 

@@ -156,3 +156,71 @@ Define vault disk load with vfs base as whole number and dkey as whole number an
     Set ok to result of aead xchacha20 poly1305 open with (dkey, (dbuf plus 24), dbuf, 24, (dbuf plus 512), 6144, (dbuf plus 48), vfs base, scr)
     Return ok
 End definition
+
+# Unified Storage Sector Dispatch: prefers Bare-Metal NVMe when present, falls back to ATA PIO
+Define vault blk ready with nvme st as whole number returning whole number
+    If nvme st is not 0 and result of mem read u64 with (nvme st plus 0) is 1
+        Return 1
+    End if
+    Return result of ata probe
+End definition
+
+Define vault blk read with nvme st as whole number and lba as whole number and dst512 as whole number returning whole number
+    If nvme st is not 0 and result of mem read u64 with (nvme st plus 0) is 1
+        Return result of nvme read sector with (nvme st, lba, dst512)
+    End if
+    Return result of ata read sector with (lba, dst512)
+End definition
+
+Define vault blk write with nvme st as whole number and lba as whole number and src512 as whole number returning whole number
+    If nvme st is not 0 and result of mem read u64 with (nvme st plus 0) is 1
+        Return result of nvme write sector with (nvme st, lba, src512)
+    End if
+    Return result of ata write sector with (lba, src512)
+End definition
+
+Define vault disk store any with nvme st as whole number and vfs base as whole number and dkey as whole number and dbuf as whole number and scr as whole number returning whole number
+    If result of vault blk ready with (nvme st) is 0
+        Return 0
+    End if
+    Run pqc memzero with dbuf, 6656
+    Run mem write u64 with (dbuf plus 0), 3626318868538641478
+    Run mem write u64 with (dbuf plus 8), 2
+    Run mem write u64 with (dbuf plus 16), 6144
+    Set r0 to result of cpu rdrand64
+    Set r1 to result of cpu rdtsc
+    Run mem write u64 with (dbuf plus 24), r0
+    Run mem write u32 with (dbuf plus 32), (result of band with (r1, 4294967295))
+    Run aead chacha20 poly1305 seal with dkey, (dbuf plus 24), dbuf, 24, vfs base, 6144, (dbuf plus 512), (dbuf plus 36), scr
+    Set s to 0
+    While s is below 13
+        If result of vault blk write with (nvme st, s, dbuf plus s multiplied by 512) is 0
+            Return 0
+        End if
+        Increase s by 1
+    End while
+    Return 1
+End definition
+
+Define vault disk load any with nvme st as whole number and vfs base as whole number and dkey as whole number and dbuf as whole number and scr as whole number returning whole number
+    If result of vault blk ready with (nvme st) is 0
+        Return 0
+    End if
+    If result of vault blk read with (nvme st, 0, dbuf) is 0
+        Return 0
+    End if
+    Set magic to result of mem read u64 with (dbuf plus 0)
+    Set ver to result of mem read u64 with (dbuf plus 8)
+    Set plen to result of mem read u64 with (dbuf plus 16)
+    If magic is not 3626318868538641478 or ver is not 2 or plen is not 6144
+        Return 0
+    End if
+    Set s to 1
+    While s is below 13
+        If result of vault blk read with (nvme st, s, dbuf plus s multiplied by 512) is 0
+            Return 0
+        End if
+        Increase s by 1
+    End while
+    Return result of aead chacha20 poly1305 open with (dkey, (dbuf plus 24), dbuf, 24, (dbuf plus 512), 6144, (dbuf plus 36), vfs base, scr)
+End definition
