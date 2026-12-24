@@ -310,3 +310,68 @@ Define aead chacha20 poly1305 open with key as whole number and nonce as whole n
     Run chacha20 xor with key, 1, nonce, ct, pt out, ct len, scratch
     Return 1
 End definition
+
+# ==============================================================================
+# Pure-Flow IETF XChaCha20-Poly1305 AEAD (draft-irtf-cfrg-xchacha)
+# 192-bit (24-byte) nonce via HChaCha20 subkey derivation; uses scratch+448..495
+# ==============================================================================
+
+Define hchacha20 with key as whole number and nonce16 as whole number and out32 as whole number and scratch as whole number
+    Set work to scratch plus 64
+    # "expand 32-byte k"
+    Run mem write u32 with (work plus 0), 1634760805
+    Run mem write u32 with (work plus 4), 857760878
+    Run mem write u32 with (work plus 8), 2036477234
+    Run mem write u32 with (work plus 12), 1797285236
+    Set i to 0
+    While i is below 8
+        Run mem write u32 with (work plus 16 plus i multiplied by 4), (result of mem read u32 with (key plus i multiplied by 4))
+        Increase i by 1
+    End while
+    Set i to 0
+    While i is below 4
+        Run mem write u32 with (work plus 48 plus i multiplied by 4), (result of mem read u32 with (nonce16 plus i multiplied by 4))
+        Increase i by 1
+    End while
+    Set r to 0
+    While r is below 10
+        Run chacha qr with work, 0, 4, 8, 12
+        Run chacha qr with work, 1, 5, 9, 13
+        Run chacha qr with work, 2, 6, 10, 14
+        Run chacha qr with work, 3, 7, 11, 15
+        Run chacha qr with work, 0, 5, 10, 15
+        Run chacha qr with work, 1, 6, 11, 12
+        Run chacha qr with work, 2, 7, 8, 13
+        Run chacha qr with work, 3, 4, 9, 14
+        Increase r by 1
+    End while
+    # Output words 0..3 and 12..15 (32 bytes, NO initial state addition)
+    Run mem write u32 with (out32 plus 0), (result of mem read u32 with (work plus 0))
+    Run mem write u32 with (out32 plus 4), (result of mem read u32 with (work plus 4))
+    Run mem write u32 with (out32 plus 8), (result of mem read u32 with (work plus 8))
+    Run mem write u32 with (out32 plus 12), (result of mem read u32 with (work plus 12))
+    Run mem write u32 with (out32 plus 16), (result of mem read u32 with (work plus 48))
+    Run mem write u32 with (out32 plus 20), (result of mem read u32 with (work plus 52))
+    Run mem write u32 with (out32 plus 24), (result of mem read u32 with (work plus 56))
+    Run mem write u32 with (out32 plus 28), (result of mem read u32 with (work plus 60))
+End definition
+
+Define aead xchacha20 poly1305 seal with key as whole number and nonce24 as whole number and aad as whole number and aad len as whole number and pt as whole number and pt len as whole number and ct as whole number and tag out as whole number and scratch as whole number
+    Set subkey to scratch plus 448
+    Set n12 to scratch plus 480
+    Run hchacha20 with key, nonce24, subkey, scratch
+    Run mem write u32 with (n12 plus 0), 0
+    Run mem write u32 with (n12 plus 4), (result of mem read u32 with (nonce24 plus 16))
+    Run mem write u32 with (n12 plus 8), (result of mem read u32 with (nonce24 plus 20))
+    Run aead chacha20 poly1305 seal with subkey, n12, aad, aad len, pt, pt len, ct, tag out, scratch
+End definition
+
+Define aead xchacha20 poly1305 open with key as whole number and nonce24 as whole number and aad as whole number and aad len as whole number and ct as whole number and ct len as whole number and tag ptr as whole number and pt out as whole number and scratch as whole number returning whole number
+    Set subkey to scratch plus 448
+    Set n12 to scratch plus 480
+    Run hchacha20 with key, nonce24, subkey, scratch
+    Run mem write u32 with (n12 plus 0), 0
+    Run mem write u32 with (n12 plus 4), (result of mem read u32 with (nonce24 plus 16))
+    Run mem write u32 with (n12 plus 8), (result of mem read u32 with (nonce24 plus 20))
+    Return result of aead chacha20 poly1305 open with (subkey, n12, aad, aad len, ct, ct len, tag ptr, pt out, scratch)
+End definition

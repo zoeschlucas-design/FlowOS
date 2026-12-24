@@ -3,9 +3,9 @@
 # Capabilities:
 #   1. SHA-3-256 Threat Signature Database (official 68-byte EICAR test file + malware sigs)
 #   2. Heuristic & ELF Integrity Analyzer (unsigned ELF64, syscall/int80 gadgets, script tags)
-#   3. Isolated PQC-Encrypted Quarantine Vault (4 slots, separate ChaCha20-Poly1305 key)
+#   3. Isolated PQC-Encrypted Quarantine Vault (4 slots, XChaCha20-Poly1305 192-bit nonce)
 #   4. Pre-Execution PQC Signature Enforcement (blocks unsigned binaries)
-#   5. Network Threat Filter for FlowBrowser v0.2 HTTP payloads
+#   5. Network Threat Filter for FlowBrowser HTTP payloads
 #
 # FlowGuard State Struct (128 bytes at fg_state):
 #   +0  : total_scans
@@ -90,7 +90,8 @@ Define fg analyze buf with ptr as whole number and len as whole number and tmp a
     Return 0
 End definition
 
-# Move a threatened VaultFS slot into the isolated PQC-encrypted Quarantine Vault (keyed with qkey)
+# Move a threatened VaultFS slot into the isolated XChaCha20-Poly1305 Quarantine Vault (keyed with qkey)
+# Quarantine slot layout (1024 B): +0..31 name, +32..39 plain_len, +40..63 24B nonce, +64..79 16B tag, +80..1023 ct
 Define fg quarantine slot with fg state as whole number and slot as whole number and plain ptr as whole number and plain len as whole number and scr as whole number returning whole number
     Set vfs base to result of mem read u64 with (fg state plus 64)
     Set qv base to result of mem read u64 with (fg state plus 80)
@@ -116,11 +117,14 @@ Define fg quarantine slot with fg state as whole number and slot as whole number
     While nlen is below 32 and result of mem read u8 with (qslot plus nlen) is not 0
         Increase nlen by 1
     End while
-    # Unique nonce for Quarantine Vault
+    # Fresh 24-byte hardware nonce for XChaCha20-Poly1305 Quarantine Vault
     Set r0 to result of cpu rdrand64
+    Set r1 to result of cpu rdseed64
+    Set r2 to result of cpu rdtsc
     Run mem write u64 with (qslot plus 40), r0
-    Run mem write u32 with (qslot plus 48), (qs plus 99)
-    Run aead chacha20 poly1305 seal with qkey, (qslot plus 40), qslot, nlen, plain ptr, plain len, (qslot plus 68), (qslot plus 52), scr
+    Run mem write u64 with (qslot plus 48), r1
+    Run mem write u64 with (qslot plus 56), (result of bxor with (r2, qs plus 99))
+    Run aead xchacha20 poly1305 seal with qkey, (qslot plus 40), qslot, nlen, plain ptr, plain len, (qslot plus 80), (qslot plus 64), scr
 
     # Wipe threatened file from active VaultFS
     Run pqc memzero with vslot, 1024

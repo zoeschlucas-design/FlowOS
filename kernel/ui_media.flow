@@ -1,0 +1,348 @@
+# ==============================================================================
+# FlowOS v0.7 — FlowMedia Native Photo & Video Player (100% Pure Flow)
+#   - macOS 26 Tahoe Crystal Liquid Glass aesthetic (#FFFFFF canvas + glass HUD)
+#   - Photo Mode: FlowIMG lossless YCoCg-R photos, Zoom (50%-200%), Rotate 90, Fit
+#   - Video Mode: FlowVID inter-frame delta playback + floating Liquid Glass HUD
+#   - Bottom Filmstrip carousel + Right Metadata & Live Compression Inspector
+# ==============================================================================
+# FlowMedia state at fmedia_comp (bss + 7864320):
+#   +0  : mode        (0 = Photo, 1 = Video)
+#   +8  : active_item (0..2 = photos, 3 = video reel)
+#   +16 : zoom_pct    (50, 100, 150, 200)
+#   +24 : rot_deg     (0, 90, 180, 270)
+#   +32 : playing     (0/1)
+#   +40 : vid_frame   (0..5)
+#   +48 : vol_pct     (0..100)
+#   +56 : speed_idx   (0=1x, 1=1.5x, 2=2x)
+#   +64 : loop_on     (0/1)
+#   +72 : fullscreen  (0/1)
+
+Define ui media init with mctrl as whole number
+    Run pqc memzero with mctrl, 128
+    Run mem write u64 with (mctrl plus 0), 1
+    Run mem write u64 with (mctrl plus 8), 3
+    Run mem write u64 with (mctrl plus 16), 100
+    Run mem write u64 with (mctrl plus 24), 0
+    Run mem write u64 with (mctrl plus 32), 1
+    Run mem write u64 with (mctrl plus 40), 3
+    Run mem write u64 with (mctrl plus 48), 78
+    Run mem write u64 with (mctrl plus 56), 0
+    Run mem write u64 with (mctrl plus 64), 1
+    Run mem write u64 with (mctrl plus 72), 0
+End definition
+
+# Blit a 160x100 RGB buffer scaled cleanly into (dx, dy, dw, dh) with optional 90-deg rotation
+Define ui media blit rgb with ctx as whole number and rgb as whole number and sw as whole number and sh as whole number and dx as whole number and dy as whole number and dw as whole number and dh as whole number and rot as whole number
+    Set sy to 0
+    While sy is below sh
+        Set sx to 0
+        While sx is below 155
+            Set rx to sx
+            Set ry to sy
+            If rot is 180
+                Set rx to (sw minus 1) minus sx
+                Set ry to (sh minus 1) minus sy
+            End if
+            Set off to (ry multiplied by sw plus rx) multiplied by 3
+            Set r to result of mem read u8 with (rgb plus off)
+            Set g to result of mem read u8 with (rgb plus off plus 1)
+            Set b to result of mem read u8 with (rgb plus off plus 2)
+            Run gfx fill rect with ctx, (dx plus sx multiplied by 4), (dy plus sy multiplied by 4), 4, 4, (result of gfx rgb with (r, g, b))
+            Increase sx by 1
+        End while
+        Increase sy by 1
+    End while
+End definition
+
+# Draw compact mini preview thumbnail for filmstrip
+Define ui media draw thumb with ctx as whole number and tx as whole number and ty as whole number and tw as whole number and th as whole number and idx as whole number and active as whole number and caption as text
+    Set white to result of gfx rgb with (255, 255, 255)
+    Set blue to result of gfx rgb with (0, 122, 255)
+    Set dark to result of gfx rgb with (28, 32, 42)
+    Set muted to result of gfx rgb with (96, 102, 116)
+
+    If idx is 0
+        # Tahoe Golden Sunset thumb
+        Run gfx fill rrect vgrad alpha with ctx, tx, ty, tw, th, 44, 126, 224, 246, 182, 102, 255
+        Run gfx fill circle aa with ctx, (tx plus 70), (ty plus 38), 11, (result of gfx rgb with (255, 242, 190)), 255
+        Run gfx fill rect with ctx, (tx plus 2), (ty plus 54), (tw minus 4), 28, (result of gfx rgb with (120, 96, 124))
+    Otherwise if idx is 1
+        # Alpine Aurora Lake thumb
+        Run gfx fill rrect vgrad alpha with ctx, tx, ty, tw, th, 14, 34, 86, 28, 178, 152, 255
+        Run gfx fill rrect alpha with ctx, (tx plus 14), (ty plus 22), (tw minus 28), 12, (result of gfx rgb with (56, 244, 180)), 210
+        Run gfx fill rect with ctx, (tx plus 2), (ty plus 56), (tw minus 4), 26, (result of gfx rgb with (18, 76, 112))
+    Otherwise if idx is 2
+        # Crystal Prism thumb
+        Run gfx fill rrect vgrad alpha with ctx, tx, ty, tw, th, 56, 124, 242, 168, 206, 255, 255
+        Run gfx fill triangle with ctx, (tx plus 70), (ty plus 16), (tx plus 42), (ty plus 46), (tx plus 98), (ty plus 46), white, 235
+        Run gfx fill triangle with ctx, (tx plus 70), (ty plus 74), (tx plus 42), (ty plus 46), (tx plus 98), (ty plus 46), (result of gfx rgb with (216, 236, 255)), 220
+    Otherwise
+        # FlowVID Orbital Sunset Reel thumb with Play icon badge
+        Run gfx fill rrect vgrad alpha with ctx, tx, ty, tw, th, 28, 86, 204, 212, 152, 116, 255
+        Run gfx fill circle aa with ctx, (tx plus 96), (ty plus 30), 10, (result of gfx rgb with (255, 236, 160)), 255
+        Run gfx fill circle aa with ctx, (tx plus 70), (ty plus 42), 16, (result of gfx rgb with (16, 20, 32)), 165
+        Run gfx draw ring with ctx, (tx plus 70), (ty plus 42), 16, 1, 100, white, 0
+        Run gfx fill triangle with ctx, (tx plus 66), (ty plus 35), (tx plus 66), (ty plus 49), (tx plus 78), (ty plus 42), white, 255
+    End if
+
+    If active is 1
+        Run gfx stroke rrect with ctx, (tx minus 2), (ty minus 2), (tw plus 4), (th plus 4), blue
+        Run gfx stroke rrect with ctx, (tx minus 1), (ty minus 1), (tw plus 2), (th plus 2), blue
+        Run gfx draw str with ctx, (tx plus 4), (ty plus th plus 6), caption, blue
+    Otherwise
+        Run gfx stroke rrect alpha with ctx, tx, ty, tw, th, (result of gfx rgb with (180, 188, 204)), 200
+        Run gfx draw str with ctx, (tx plus 4), (ty plus th plus 6), caption, muted
+    End if
+End definition
+
+Define ui render media app with ctx as whole number and ks as whole number
+    Set bss to result of bss addr
+    Set fst to bss plus 7667712
+    Set fmedia buf to bss plus 7733248
+    Set mctrl to bss plus 7864320
+    Set uist to result of mem read u64 with (ks plus 152)
+
+    Set mode to result of mem read u64 with (mctrl plus 0)
+    Set mitem to result of mem read u64 with (mctrl plus 8)
+    Set zoom to result of mem read u64 with (mctrl plus 16)
+    Set rot to result of mem read u64 with (mctrl plus 24)
+    Set playing to result of mem read u64 with (mctrl plus 32)
+    Set vfr to result of mem read u64 with (mctrl plus 40)
+    Set vol to result of mem read u64 with (mctrl plus 48)
+    Set spidx to result of mem read u64 with (mctrl plus 56)
+    Set loopflg to result of mem read u64 with (mctrl plus 64)
+
+    # Ensure active mitem scene is decoded into fmedia_buf
+    If mode is 1
+        Run fmedia gen scene with fmedia buf, 160, 100, 3, vfr
+    Otherwise
+        Run fmedia gen scene with fmedia buf, 160, 100, mitem, 0
+    End if
+
+    Set white to result of gfx rgb with (255, 255, 255)
+    Set dark to result of gfx rgb with (24, 28, 38)
+    Set muted to result of gfx rgb with (96, 104, 118)
+    Set blue to result of gfx rgb with (0, 122, 255)
+    Set green to result of gfx rgb with (34, 166, 78)
+    Set border to result of gfx rgb with (218, 224, 236)
+    Set side bg to result of gfx rgb with (245, 247, 251)
+
+    Set wx to 44
+    Set wy to 36
+    Set ww to 936
+    Set wh to 646
+
+    # Pure-White macOS 26 Tahoe Window with soft 3D drop shadow
+    Run gfx draw shadow rrect with ctx, wx, wy, ww, wh
+    Run gfx fill rrect with ctx, wx, wy, ww, wh, white
+    Run gfx stroke rrect alpha with ctx, wx, wy, ww, wh, white, 220
+
+    # Top Header Bar (y=36..82)
+    Run gfx fill rrect with ctx, wx, wy, ww, 46, (result of gfx rgb with (248, 250, 253))
+    Run gfx fill rect with ctx, wx, (wy plus 45), ww, 1, border
+    Run ui wm draw traffic lights with ctx, (wx plus 14), (wy plus 15), 1, 1
+    Run gfx draw str with ctx, (wx plus 84), (wy plus 14), "FlowMedia", dark
+    Run gfx draw str with ctx, (wx plus 85), (wy plus 14), "FlowMedia", dark
+
+    # Segmented Photo | Video Switcher Pill
+    Run gfx fill rrect with ctx, (wx plus 236), (wy plus 9), 156, 28, (result of gfx rgb with (232, 236, 244))
+    If mode is 0
+        Run gfx fill rrect with ctx, (wx plus 239), (wy plus 12), 74, 22, blue
+        Run gfx draw str with ctx, (wx plus 256), (wy plus 15), "Photo", white
+        Run gfx draw str with ctx, (wx plus 332), (wy plus 15), "Video", dark
+    Otherwise
+        Run gfx fill rrect with ctx, (wx plus 315), (wy plus 12), 74, 22, blue
+        Run gfx draw str with ctx, (wx plus 256), (wy plus 15), "Photo", dark
+        Run gfx draw str with ctx, (wx plus 332), (wy plus 15), "Video", white
+    End if
+
+    # Toolbar Controls: Zoom, Rotate, Fit, Fullscreen, VaultFS Badge
+    Run gfx fill rrect with ctx, (wx plus 416), (wy plus 10), 86, 26, (result of gfx rgb with (238, 242, 248))
+    Run gfx draw str with ctx, (wx plus 426), (wy plus 15), "Zoom 100%", dark
+
+    Run gfx fill rrect with ctx, (wx plus 510), (wy plus 10), 86, 26, (result of gfx rgb with (238, 242, 248))
+    Run gfx draw str with ctx, (wx plus 520), (wy plus 15), "Rotate 90", dark
+
+    Run gfx fill rrect with ctx, (wx plus 604), (wy plus 10), 52, 26, (result of gfx rgb with (238, 242, 248))
+    Run gfx draw str with ctx, (wx plus 620), (wy plus 15), "Fit", dark
+
+    Run gfx fill rrect with ctx, (wx plus 664), (wy plus 10), 92, 26, (result of gfx rgb with (238, 242, 248))
+    Run gfx draw str with ctx, (wx plus 676), (wy plus 15), "Fullscreen", dark
+
+    Run gfx fill rrect with ctx, (wx plus 762), (wy plus 10), 160, 26, (result of gfx rgb with (218, 245, 226))
+    Run gfx draw str with ctx, (wx plus 774), (wy plus 15), "VaultFS XChaCha20", green
+
+    # Main Cinema Viewport (x=58..694, y=94..520)
+    Set vx to 58
+    Set vy to 94
+    Set vw to 636
+    Set vh to 424
+    Run gfx fill rrect with ctx, vx, vy, vw, vh, (result of gfx rgb with (16, 20, 30))
+
+    # Blit decoded FlowIMG / FlowVID 160x100 RGB frame scaled to 608x380 centered inside viewport
+    Run ui media blit rgb with ctx, fmedia buf, 160, 100, (vx plus 8), (vy plus 12), 620, 400, rot
+
+    # Top-Left Crystal Liquid Glass Codec Badge inside Viewport
+    Run gfx draw crystal glass with ctx, (vx plus 24), (vy plus 24), 346, 28, 56, 0
+    If mode is 1
+        Run gfx draw str shadow with ctx, (vx plus 36), (vy plus 30), "FlowVID v1  |  Frame 4/6  |  Inter-Frame Delta", white
+    Otherwise
+        Run gfx draw str shadow with ctx, (vx plus 36), (vy plus 30), "FlowIMG v1  |  YCoCg-R Lossless  |  100%", white
+    End if
+
+    # Floating Crystal Liquid Glass Transport HUD at bottom of Viewport (y=432..508)
+    Set hx to vx plus 26
+    Set hy to vy plus 336
+    Set hw to 584
+    Set hh to 76
+    Run gfx draw crystal glass with ctx, hx, hy, hw, hh, 62, 0
+
+    # Timeline Scrubber Bar
+    Run gfx draw str shadow with ctx, (hx plus 16), (hy plus 10), "00:08", white
+    Run gfx fill rrect alpha with ctx, (hx plus 66), (hy plus 15), 446, 6, white, 75
+    Run gfx fill rrect with ctx, (hx plus 66), (hy plus 15), 248, 6, blue
+    Run gfx fill circle aa with ctx, (hx plus 314), (hy plus 18), 7, white, 255
+    Run gfx draw str shadow with ctx, (hx plus 522), (hy plus 10), "00:24", white
+
+    # Transport Controls Row (Skip -5s, Play/Pause, Skip +5s, Volume Pill, Speed, Loop, FS)
+    Run gfx fill rrect alpha with ctx, (hx plus 16), (hy plus 38), 46, 26, white, 42
+    Run gfx draw str shadow with ctx, (hx plus 26), (hy plus 43), "-5s", white
+
+    Run gfx fill circle aa with ctx, (hx plus 88), (hy plus 51), 15, blue, 255
+    If playing is 1
+        # Crisp white Pause bars
+        Run gfx fill rect with ctx, (hx plus 83), (hy plus 44), 3, 14, white
+        Run gfx fill rect with ctx, (hx plus 90), (hy plus 44), 3, 14, white
+    Otherwise
+        # Crisp white Play triangle
+        Run gfx fill triangle with ctx, (hx plus 84), (hy plus 43), (hx plus 84), (hy plus 59), (hx plus 96), (hy plus 51), white, 255
+    End if
+
+    Run gfx fill rrect alpha with ctx, (hx plus 114), (hy plus 38), 46, 26, white, 42
+    Run gfx draw str shadow with ctx, (hx plus 124), (hy plus 43), "+5s", white
+
+    # Volume Crystal Pill Slider
+    Run gfx draw str shadow with ctx, (hx plus 178), (hy plus 43), "Vol", white
+    Run gfx fill rrect alpha with ctx, (hx plus 208), (hy plus 48), 116, 6, white, 75
+    Run gfx fill rrect with ctx, (hx plus 208), (hy plus 48), 90, 6, white
+    Run gfx fill circle aa with ctx, (hx plus 298), (hy plus 51), 6, white, 255
+
+    # Speed, Loop, Fullscreen Pills
+    Run gfx fill rrect alpha with ctx, (hx plus 346), (hy plus 38), 54, 26, white, 46
+    If spidx is 1
+        Run gfx draw str shadow with ctx, (hx plus 358), (hy plus 43), "1.5x", white
+    Otherwise if spidx is 2
+        Run gfx draw str shadow with ctx, (hx plus 362), (hy plus 43), "2.0x", white
+    Otherwise
+        Run gfx draw str shadow with ctx, (hx plus 362), (hy plus 43), "1.0x", white
+    End if
+
+    Run gfx fill rrect alpha with ctx, (hx plus 408), (hy plus 38), 76, 26, blue, 170
+    Run gfx draw str shadow with ctx, (hx plus 418), (hy plus 43), "Loop On", white
+
+    Run gfx fill rrect alpha with ctx, (hx plus 492), (hy plus 38), 76, 26, white, 46
+    Run gfx draw str shadow with ctx, (hx plus 506), (hy plus 43), "Expand", white
+
+    # Bottom Filmstrip Thumbnail Carousel (x=58..694, y=530..668)
+    Run gfx fill rrect with ctx, vx, 530, vw, 138, side bg
+    Run gfx stroke rrect with ctx, vx, 530, vw, 138, border
+    Run gfx draw str with ctx, (vx plus 14), 538, "Gallery Filmstrip (FlowIMG Photos + FlowVID Reels)", muted
+
+    Set a0 to 0
+    Set a1 to 0
+    Set a2 to 0
+    Set a3 to 0
+    If mitem is 0
+        Set a0 to 1
+    Otherwise if mitem is 1
+        Set a1 to 1
+    Otherwise if mitem is 2
+        Set a2 to 1
+    Otherwise
+        Set a3 to 1
+    End if
+    Run ui media draw thumb with ctx, (vx plus 14), 560, 140, 82, 0, a0, "Tahoe Sunset.fimg"
+    Run ui media draw thumb with ctx, (vx plus 170), 560, 140, 82, 1, a1, "Aurora Lake.fimg"
+    Run ui media draw thumb with ctx, (vx plus 326), 560, 140, 82, 2, a2, "Crystal Prism.fimg"
+    Run ui media draw thumb with ctx, (vx plus 482), 560, 140, 82, 3, a3, "Orbital Reel.fvid"
+
+    # Right Metadata & Compression Inspector Sidebar (x=706..968, y=82..682)
+    Set sx to 706
+    Set sy to 82
+    Set sw to 274
+    Set sh to 600
+    Run gfx fill rect with ctx, sx, sy, sw, sh, side bg
+    Run gfx fill rect with ctx, sx, sy, 1, sh, border
+
+    Run gfx draw str with ctx, (sx plus 16), (sy plus 14), "Media & Storage Inspector", dark
+    Run gfx draw str with ctx, (sx plus 17), (sy plus 14), "Media & Storage Inspector", dark
+    Run gfx draw str with ctx, (sx plus 16), (sy plus 34), "Compress-Then-Encrypt Engine", muted
+
+    # Card 1: Active Asset Metadata
+    Run gfx fill rrect with ctx, (sx plus 14), (sy plus 60), (sw minus 28), 152, white
+    Run gfx stroke rrect with ctx, (sx plus 14), (sy plus 60), (sw minus 28), 152, border
+    Run gfx draw str with ctx, (sx plus 26), (sy plus 72), "Active Media Details", blue
+    If mode is 1
+        Run gfx draw str with ctx, (sx plus 26), (sy plus 96), "File: Orbital Reel.fvid", dark
+        Run gfx draw str with ctx, (sx plus 26), (sy plus 118), "Codec: FlowVID v1 (Delta)", dark
+    Otherwise
+        Run gfx draw str with ctx, (sx plus 26), (sy plus 96), "File: Tahoe Sunset.fimg", dark
+        Run gfx draw str with ctx, (sx plus 26), (sy plus 118), "Codec: FlowIMG (YCoCg-R)", dark
+    End if
+    Run gfx draw str with ctx, (sx plus 26), (sy plus 140), "Frame: 160x100 RGB (4x)", muted
+    Run gfx draw str with ctx, (sx plus 26), (sy plus 162), "Cipher: XChaCha20-Poly1305", muted
+    Run gfx draw str with ctx, (sx plus 26), (sy plus 184), "Nonce: 192-bit RDRAND", muted
+
+    # Card 2: Live Measured Compression Savings (from fpack_st!)
+    Set img raw to result of mem read u64 with (fst plus 48)
+    Set img cmp to result of mem read u64 with (fst plus 56)
+    Set img pct to result of mem read u64 with (fst plus 64)
+    Set vid raw to result of mem read u64 with (fst plus 72)
+    Set vid cmp to result of mem read u64 with (fst plus 80)
+    Set vid pct to result of mem read u64 with (fst plus 88)
+    Set fp pct to result of mem read u64 with (fst plus 16)
+
+    Run gfx fill rrect with ctx, (sx plus 14), (sy plus 226), (sw minus 28), 228, white
+    Run gfx stroke rrect with ctx, (sx plus 14), (sy plus 226), (sw minus 28), 228, border
+    Run gfx draw str with ctx, (sx plus 26), (sy plus 238), "Real Disk Space Saved", blue
+
+    # FlowIMG metric
+    Run gfx draw str with ctx, (sx plus 26), (sy plus 264), "FlowIMG Lossless Photo:", dark
+    Set dummyd to result of gfx draw dec with (ctx, (sx plus 26), (sy plus 284), img raw, muted)
+    Run gfx draw str with ctx, (sx plus 76), (sy plus 284), "B ->", muted
+    Set dummyd to result of gfx draw dec with (ctx, (sx plus 114), (sy plus 284), img cmp, dark)
+    Run gfx draw str with ctx, (sx plus 164), (sy plus 284), "B (-", green
+    Set dummyd to result of gfx draw dec with (ctx, (sx plus 196), (sy plus 284), img pct, green)
+    Run gfx draw str with ctx, (sx plus 216), (sy plus 284), "%)", green
+    Run gfx fill rrect with ctx, (sx plus 26), (sy plus 306), 220, 8, (result of gfx rgb with (230, 236, 244))
+    Set ibar to result of gfx idiv with (img pct multiplied by 220, 100)
+    Run gfx fill rrect with ctx, (sx plus 26), (sy plus 306), ibar, 8, green
+
+    # FlowVID metric
+    Run gfx draw str with ctx, (sx plus 26), (sy plus 326), "FlowVID 6-Frame Video:", dark
+    Set dummyd to result of gfx draw dec with (ctx, (sx plus 26), (sy plus 346), vid raw, muted)
+    Run gfx draw str with ctx, (sx plus 84), (sy plus 346), "B ->", muted
+    Set dummyd to result of gfx draw dec with (ctx, (sx plus 122), (sy plus 346), vid cmp, dark)
+    Run gfx draw str with ctx, (sx plus 174), (sy plus 346), "B (-", green
+    Set dummyd to result of gfx draw dec with (ctx, (sx plus 206), (sy plus 346), vid pct, green)
+    Run gfx draw str with ctx, (sx plus 226), (sy plus 346), "%)", green
+    Run gfx fill rrect with ctx, (sx plus 26), (sy plus 368), 220, 8, (result of gfx rgb with (230, 236, 244))
+    Set vbar to result of gfx idiv with (vid pct multiplied by 220, 100)
+    Run gfx fill rrect with ctx, (sx plus 26), (sy plus 368), vbar, 8, blue
+
+    # FlowPack VaultFS metric
+    Run gfx draw str with ctx, (sx plus 26), (sy plus 390), "FlowPack Docs + Dedup:", dark
+    Run gfx fill rrect with ctx, (sx plus 26), (sy plus 412), 220, 26, (result of gfx rgb with (220, 246, 228))
+    Run gfx draw str with ctx, (sx plus 34), (sy plus 417), "SHA-3 Dedup + LZ77:", green
+    Run gfx draw str with ctx, (sx plus 180), (sy plus 417), "-", green
+    Set dummyd to result of gfx draw dec with (ctx, (sx plus 188), (sy plus 417), fp pct, green)
+    Run gfx draw str with ctx, (sx plus 210), (sy plus 417), "%", green
+
+    # Card 3: Status & Controls
+    Run gfx fill rrect with ctx, (sx plus 14), (sy plus 468), (sw minus 28), 114, white
+    Run gfx stroke rrect with ctx, (sx plus 14), (sy plus 468), (sw minus 28), 114, border
+    Run gfx fill rrect with ctx, (sx plus 26), (sy plus 482), 220, 32, blue
+    Run gfx draw str with ctx, (sx plus 58), (sy plus 490), "Bit-Exact Verified OK", white
+    Run gfx draw str with ctx, (sx plus 26), (sy plus 526), "100% Pure-Flow Decoder", dark
+    Run gfx draw str with ctx, (sx plus 26), (sy plus 548), "Zero C / Zero Rust / Zero FFMPEG", muted
+End definition

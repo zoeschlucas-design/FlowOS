@@ -1,0 +1,389 @@
+# ==============================================================================
+# FlowOS v0.7 — FlowWord Microsoft Word-Class Rich Document Editor
+#   - Quick Access Top Bar (Save to VaultFS, Undo, Redo, Export, Title)
+#   - Full Ribbon Tabs (Home, Insert, Layout, Review, View)
+#   - Rich Formatting Toolbar (Font, Size, B/I/U/S, Color, Highlight, Align, Lists, Styles)
+#   - Horizontal Ruler with inch ticks & blue margin markers
+#   - Centered Paginated Pure-White Paper Sheet with 3D drop shadow, Headings,
+#     inline highlights, Bulleted List, Multi-Column Bordered Table, Callout & Cursor
+#   - Bottom Status Bar (Page 1 of 1, Words/Chars, FlowPack saved badge, Zoom)
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# ==============================================================================
+# FlowWord state at fword_st (bss + 7995392):
+#   +0  : active_tab   (0=Home, 1=Insert, 2=Layout, 3=Review, 4=View)
+#   +8  : bold_on      (1)
+#   +16 : italic_on    (0)
+#   +24 : under_on     (0)
+#   +32 : strike_on    (0)
+#   +40 : align_mode   (0=Left, 1=Center, 2=Right, 3=Justify)
+#   +48 : style_id     (0=Normal, 1=Title, 2=H1, 3=H2, 4=Quote)
+#   +56 : ruler_on     (1)
+#   +64 : focus_mode   (0)
+#   +72 : zoom_pct     (100)
+#   +80 : saved_ok     (1)
+#   +88 : draft_len    (length of interactive draft note at +256)
+#   +256..511 : interactive draft note text
+
+Define ui word init with wst as whole number
+    Run pqc memzero with wst, 1024
+    Run mem write u64 with (wst plus 0), 0
+    Run mem write u64 with (wst plus 8), 1
+    Run mem write u64 with (wst plus 40), 0
+    Run mem write u64 with (wst plus 48), 2
+    Run mem write u64 with (wst plus 56), 1
+    Run mem write u64 with (wst plus 64), 0
+    Run mem write u64 with (wst plus 72), 100
+    Run mem write u64 with (wst plus 80), 1
+    Set dlen to result of ui write str with ((wst plus 256), 240, "Ready for Milestone 5 bare-metal drivers & FlowCode IDE.")
+    Run mem write u64 with (wst plus 88), dlen
+End definition
+
+Define ui render word app with ctx as whole number and ks as whole number
+    Set bss to result of bss addr
+    Set fst to bss plus 7667712
+    Set wst to bss plus 7995392
+
+    Set tab to result of mem read u64 with (wst plus 0)
+    Set fp pct to result of mem read u64 with (fst plus 16)
+    Set img pct to result of mem read u64 with (fst plus 64)
+    Set vid pct to result of mem read u64 with (fst plus 88)
+    Set dlen to result of mem read u64 with (wst plus 88)
+
+    Set white to result of gfx rgb with (255, 255, 255)
+    Set dark to result of gfx rgb with (24, 28, 38)
+    Set muted to result of gfx rgb with (96, 104, 118)
+    Set blue to result of gfx rgb with (0, 122, 255)
+    Set deepblue to result of gfx rgb with (22, 72, 168)
+    Set green to result of gfx rgb with (30, 156, 74)
+    Set border to result of gfx rgb with (216, 222, 234)
+    Set ribbon bg to result of gfx rgb with (246, 248, 252)
+    Set canvas bg to result of gfx rgb with (230, 235, 243)
+    Set pill bg to result of gfx rgb with (236, 240, 248)
+
+    Set wx to 36
+    Set wy to 34
+    Set ww to 952
+    Set wh to 650
+
+    # Window Frame + Soft 3D Drop Shadow
+    Run gfx draw shadow rrect with ctx, wx, wy, ww, wh
+    Run gfx fill rrect with ctx, wx, wy, ww, wh, white
+    Run gfx stroke rrect alpha with ctx, wx, wy, ww, wh, white, 220
+
+    # 1. Quick Access Top Bar (y=34..66)
+    Run gfx fill rrect with ctx, wx, wy, ww, 32, (result of gfx rgb with (243, 246, 252))
+    Run gfx fill rect with ctx, wx, (wy plus 31), ww, 1, border
+    Run ui wm draw traffic lights with ctx, (wx plus 14), (wy plus 10), 1, 1
+
+    # Quick Access Buttons: Save, Undo, Redo, Export
+    Run gfx fill rrect with ctx, (wx plus 78), (wy plus 5), 54, 22, blue
+    Run gfx draw str with ctx, (wx plus 89), (wy plus 8), "Save", white
+    Run gfx fill rrect with ctx, (wx plus 138), (wy plus 5), 48, 22, pill bg
+    Run gfx draw str with ctx, (wx plus 146), (wy plus 8), "Undo", dark
+    Run gfx fill rrect with ctx, (wx plus 192), (wy plus 5), 48, 22, pill bg
+    Run gfx draw str with ctx, (wx plus 200), (wy plus 8), "Redo", dark
+    Run gfx fill rrect with ctx, (wx plus 246), (wy plus 5), 58, 22, pill bg
+    Run gfx draw str with ctx, (wx plus 254), (wy plus 8), "Export", dark
+
+    # Centered Document Title
+    Run gfx draw str with ctx, (wx plus 336), (wy plus 8), "FlowOS Architecture Proposal.fdoc", dark
+    Run gfx draw str with ctx, (wx plus 337), (wy plus 8), "FlowOS Architecture Proposal.fdoc", dark
+
+    # Right Encrypted + Find pills
+    Run gfx fill rrect with ctx, (wx plus 666), (wy plus 5), 168, 22, (result of gfx rgb with (218, 245, 226))
+    Run gfx draw str with ctx, (wx plus 680), (wy plus 8), "VaultFS XChaCha20", green
+    Run gfx fill rrect with ctx, (wx plus 842), (wy plus 5), 98, 22, pill bg
+    Run gfx draw str with ctx, (wx plus 852), (wy plus 8), "Find/Replace", dark
+
+    # 2. Ribbon Tab Bar (y=66..92)
+    Set ty to wy plus 32
+    Run gfx fill rect with ctx, wx, ty, ww, 26, white
+    Run gfx fill rect with ctx, wx, (ty plus 25), ww, 1, border
+
+    # 5 Ribbon Tabs: Home, Insert, Layout, Review, View
+    Run gfx draw str with ctx, (wx plus 22), (ty plus 5), "Home", blue
+    Run gfx draw str with ctx, (wx plus 23), (ty plus 5), "Home", blue
+    Run gfx fill rect with ctx, (wx plus 18), (ty plus 23), 46, 3, blue
+
+    Run gfx draw str with ctx, (wx plus 86), (ty plus 5), "Insert", dark
+    Run gfx draw str with ctx, (wx plus 148), (ty plus 5), "Layout", dark
+    Run gfx draw str with ctx, (wx plus 214), (ty plus 5), "Review", dark
+    Run gfx draw str with ctx, (wx plus 282), (ty plus 5), "View", dark
+
+    # Right-side inline Find & Replace bar inside Tab strip
+    Run gfx fill rrect with ctx, (wx plus 564), (ty plus 3), 374, 20, (result of gfx rgb with (242, 245, 250))
+    Run gfx stroke rrect with ctx, (wx plus 564), (ty plus 3), 374, 20, border
+    Run gfx draw str with ctx, (wx plus 576), (ty plus 5), "Find: FlowPack  |  Replace: FlowPack v1  |  2 matches", muted
+
+    # 3. Ribbon Command Strip (y=92..152, height 60px)
+    Set ry to ty plus 26
+    Run gfx fill rect with ctx, wx, ry, ww, 60, ribbon bg
+    Run gfx fill rect with ctx, wx, (ry plus 59), ww, 1, border
+
+    # Group 1: Font (x=48..336)
+    Run gfx fill rrect with ctx, (wx plus 14), (ry plus 6), 102, 24, white
+    Run gfx stroke rrect with ctx, (wx plus 14), (ry plus 6), 102, 24, border
+    Run gfx draw str with ctx, (wx plus 22), (ry plus 10), "Pretendard", dark
+
+    Run gfx fill rrect with ctx, (wx plus 122), (ry plus 6), 46, 24, white
+    Run gfx stroke rrect with ctx, (wx plus 122), (ry plus 6), 46, 24, border
+    Run gfx draw str with ctx, (wx plus 132), (ry plus 10), "12pt", dark
+
+    # B I U S toggles
+    Run gfx fill rrect with ctx, (wx plus 174), (ry plus 6), 24, 24, blue
+    Run gfx draw str with ctx, (wx plus 182), (ry plus 10), "B", white
+    Run gfx fill rrect with ctx, (wx plus 202), (ry plus 6), 24, 24, white
+    Run gfx stroke rrect with ctx, (wx plus 202), (ry plus 6), 24, 24, border
+    Run gfx draw str with ctx, (wx plus 212), (ry plus 10), "I", dark
+    Run gfx fill rrect with ctx, (wx plus 230), (ry plus 6), 24, 24, white
+    Run gfx stroke rrect with ctx, (wx plus 230), (ry plus 6), 24, 24, border
+    Run gfx draw str with ctx, (wx plus 238), (ry plus 10), "U", dark
+    Run gfx fill rrect with ctx, (wx plus 258), (ry plus 6), 24, 24, white
+    Run gfx stroke rrect with ctx, (wx plus 258), (ry plus 6), 24, 24, border
+    Run gfx draw str with ctx, (wx plus 266), (ry plus 10), "S", dark
+
+    # Color & Highlight swatches + Font group label
+    Run gfx fill rrect with ctx, (wx plus 14), (ry plus 34), 56, 20, white
+    Run gfx draw str with ctx, (wx plus 22), (ry plus 36), "A", deepblue
+    Run gfx fill rect with ctx, (wx plus 36), (ry plus 40), 26, 8, blue
+
+    Run gfx fill rrect with ctx, (wx plus 76), (ry plus 34), 68, 20, white
+    Run gfx draw str with ctx, (wx plus 84), (ry plus 36), "HL", dark
+    Run gfx fill rect with ctx, (wx plus 108), (ry plus 40), 28, 8, (result of gfx rgb with (255, 232, 92))
+    Run gfx draw str with ctx, (wx plus 194), (ry plus 38), "Font", muted
+
+    # Divider 1
+    Run gfx fill rect with ctx, (wx plus 292), (ry plus 6), 1, 48, border
+
+    # Group 2: Paragraph (x=302..502)
+    # Alignment pills (Left active, Center, Right, Justify)
+    Run gfx fill rrect with ctx, (wx plus 302), (ry plus 6), 28, 24, blue
+    Run gfx fill rect with ctx, (wx plus 308), (ry plus 12), 16, 2, white
+    Run gfx fill rect with ctx, (wx plus 308), (ry plus 17), 12, 2, white
+    Run gfx fill rect with ctx, (wx plus 308), (ry plus 22), 15, 2, white
+
+    Run gfx fill rrect with ctx, (wx plus 334), (ry plus 6), 28, 24, white
+    Run gfx stroke rrect with ctx, (wx plus 334), (ry plus 6), 28, 24, border
+    Run gfx fill rect with ctx, (wx plus 340), (ry plus 12), 16, 2, dark
+    Run gfx fill rect with ctx, (wx plus 342), (ry plus 17), 12, 2, dark
+    Run gfx fill rect with ctx, (wx plus 340), (ry plus 22), 16, 2, dark
+
+    Run gfx fill rrect with ctx, (wx plus 366), (ry plus 6), 28, 24, white
+    Run gfx stroke rrect with ctx, (wx plus 366), (ry plus 6), 28, 24, border
+    Run gfx fill rect with ctx, (wx plus 372), (ry plus 12), 16, 2, dark
+    Run gfx fill rect with ctx, (wx plus 376), (ry plus 17), 12, 2, dark
+    Run gfx fill rect with ctx, (wx plus 372), (ry plus 22), 16, 2, dark
+
+    # Lists & Line Spacing
+    Run gfx fill rrect with ctx, (wx plus 402), (ry plus 6), 44, 24, white
+    Run gfx stroke rrect with ctx, (wx plus 402), (ry plus 6), 44, 24, border
+    Run gfx draw str with ctx, (wx plus 410), (ry plus 10), "List", dark
+
+    Run gfx fill rrect with ctx, (wx plus 452), (ry plus 6), 48, 24, white
+    Run gfx stroke rrect with ctx, (wx plus 452), (ry plus 6), 48, 24, border
+    Run gfx draw str with ctx, (wx plus 460), (ry plus 10), "1.15x", dark
+
+    Run gfx draw str with ctx, (wx plus 368), (ry plus 38), "Paragraph", muted
+
+    # Divider 2
+    Run gfx fill rect with ctx, (wx plus 510), (ry plus 6), 1, 48, border
+
+    # Group 3: Styles Gallery (x=520..816)
+    Run gfx fill rrect with ctx, (wx plus 518), (ry plus 6), 56, 26, white
+    Run gfx stroke rrect with ctx, (wx plus 518), (ry plus 6), 56, 26, border
+    Run gfx draw str with ctx, (wx plus 524), (ry plus 11), "Normal", dark
+
+    Run gfx fill rrect with ctx, (wx plus 578), (ry plus 6), 44, 26, white
+    Run gfx stroke rrect with ctx, (wx plus 578), (ry plus 6), 44, 26, border
+    Run gfx draw str with ctx, (wx plus 586), (ry plus 11), "Title", dark
+
+    Run gfx fill rrect with ctx, (wx plus 626), (ry plus 6), 60, 26, (result of gfx rgb with (232, 242, 255))
+    Run gfx stroke rrect with ctx, (wx plus 626), (ry plus 6), 60, 26, blue
+    Run gfx draw str with ctx, (wx plus 634), (ry plus 11), "Head 1", blue
+
+    Run gfx fill rrect with ctx, (wx plus 690), (ry plus 6), 60, 26, white
+    Run gfx stroke rrect with ctx, (wx plus 690), (ry plus 6), 60, 26, border
+    Run gfx draw str with ctx, (wx plus 698), (ry plus 11), "Head 2", deepblue
+
+    Run gfx fill rrect with ctx, (wx plus 754), (ry plus 6), 54, 26, white
+    Run gfx stroke rrect with ctx, (wx plus 754), (ry plus 6), 54, 26, border
+    Run gfx draw str with ctx, (wx plus 762), (ry plus 11), "Quote", muted
+
+    Run gfx draw str with ctx, (wx plus 636), (ry plus 38), "Styles Gallery", muted
+
+    # Divider 3
+    Run gfx fill rect with ctx, (wx plus 814), (ry plus 6), 1, 48, border
+
+    # Group 4: Insert Quick Actions (Table, Callout, Rule)
+    Run gfx fill rrect with ctx, (wx plus 824), (ry plus 6), 54, 24, white
+    Run gfx stroke rrect with ctx, (wx plus 824), (ry plus 6), 54, 24, border
+    Run gfx draw str with ctx, (wx plus 834), (ry plus 10), "Table", dark
+
+    Run gfx fill rrect with ctx, (wx plus 884), (ry plus 6), 56, 24, white
+    Run gfx stroke rrect with ctx, (wx plus 884), (ry plus 6), 56, 24, border
+    Run gfx draw str with ctx, (wx plus 890), (ry plus 10), "Callout", dark
+
+    Run gfx draw str with ctx, (wx plus 858), (ry plus 38), "Insert", muted
+
+    # 4. Horizontal Ruler (y=152..172)
+    Set ruy to ry plus 60
+    Run gfx fill rect with ctx, wx, ruy, ww, 20, (result of gfx rgb with (238, 241, 248))
+    Run gfx fill rect with ctx, 186, (ruy plus 2), 652, 16, white
+    Run gfx fill rect with ctx, wx, (ruy plus 19), ww, 1, border
+    # Ruler inch ticks & numbers
+    Set tk to 0
+    While tk is at most 40
+        Set tx to 186 plus tk multiplied by 16
+        Set th to 4
+        If result of band with (tk, 3) is 0
+            Set th to 8
+        End if
+        Run gfx fill rect with ctx, tx, (ruy plus 18 minus th), 1, th, (result of gfx rgb with (140, 148, 166))
+        Increase tk by 1
+    End while
+    Run gfx draw str with ctx, 246, (ruy plus 2), "1", muted
+    Run gfx draw str with ctx, 342, (ruy plus 2), "2", muted
+    Run gfx draw str with ctx, 438, (ruy plus 2), "3", muted
+    Run gfx draw str with ctx, 534, (ruy plus 2), "4", muted
+    Run gfx draw str with ctx, 630, (ruy plus 2), "5", muted
+    Run gfx draw str with ctx, 726, (ruy plus 2), "6", muted
+    # Left & Right blue margin markers
+    Run gfx fill triangle with ctx, 186, (ruy plus 14), 181, (ruy plus 4), 191, (ruy plus 4), blue, 255
+    Run gfx fill triangle with ctx, 838, (ruy plus 14), 833, (ruy plus 4), 843, (ruy plus 4), blue, 255
+
+    # 5. Paginated Pure-White Paper Sheet on Soft Gray Canvas (y=172..652)
+    Set cy to ruy plus 20
+    Run gfx fill rect with ctx, wx, cy, ww, 480, canvas bg
+
+    Set px to 146
+    Set py to cy plus 12
+    Set pw to 732
+    Set ph to 456
+    Run gfx draw shadow rrect with ctx, px, py, pw, ph
+    Run gfx fill rrect with ctx, px, py, pw, ph, white
+    Run gfx stroke rrect with ctx, px, py, pw, ph, (result of gfx rgb with (206, 214, 226))
+
+    # Rich Multi-Style Document Content inside Paper Sheet (margins x=186..838)
+    Set lx to 186
+    Run gfx draw heading with ctx, lx, (py plus 18), "FlowOS v0.7 Architecture Proposal", (result of gfx rgb with (18, 24, 38))
+    Run gfx draw str with ctx, lx, (py plus 46), "Prepared by Lucas Zoesch  |  Pure-Flow Encrypted Document (.fdoc)", muted
+    Run gfx fill rect with ctx, lx, (py plus 66), 652, 1, (result of gfx rgb with (228, 232, 242))
+
+    # Heading 1 (Apple Blue)
+    Run gfx draw str with ctx, lx, (py plus 76), "1. Compress-Then-Encrypt Storage Pipeline", blue
+    Run gfx draw str with ctx, (lx plus 1), (py plus 76), "1. Compress-Then-Encrypt Storage Pipeline", blue
+
+    # Rich Paragraph with Yellow Highlight & Bold Blue Span (dynamically measured!)
+    Run gfx draw str with ctx, lx, (py plus 100), "FlowOS v0.7 pairs a native ", dark
+    Set w1a to result of gfx measure str with (ctx, "FlowOS v0.7 pairs a native ", 0)
+    Set w1b to result of gfx measure str with (ctx, "compress-then-encrypt pipeline", 0)
+    Run gfx fill rrect with ctx, (lx plus w1a minus 2), (py plus 98), (w1b plus 8), 18, (result of gfx rgb with (255, 242, 136))
+    Run gfx draw str with ctx, (lx plus w1a plus 2), (py plus 100), "compress-then-encrypt pipeline", dark
+    Run gfx draw str with ctx, (lx plus w1a plus w1b plus 10), (py plus 100), "with 192-bit hardware nonces", dark
+
+    Run gfx draw str with ctx, lx, (py plus 120), "to maximize VaultFS capacity while preserving full ", dark
+    Set w2a to result of gfx measure str with (ctx, "to maximize VaultFS capacity while preserving full ", 0)
+    Set w2b to result of gfx measure str with (ctx, "XChaCha20-Poly1305", 0)
+    Run gfx draw str with ctx, (lx plus w2a), (py plus 120), "XChaCha20-Poly1305", deepblue
+    Run gfx draw str with ctx, (lx plus w2a plus 1), (py plus 120), "XChaCha20-Poly1305", deepblue
+    Run gfx draw str with ctx, (lx plus w2a plus w2b plus 6), (py plus 120), "AEAD integrity.", dark
+
+    # Bulleted List (3 items)
+    Run gfx fill circle aa with ctx, (lx plus 10), (py plus 152), 3, blue, 255
+    Run gfx draw str with ctx, (lx plus 22), (py plus 145), "FlowPack: SHA-3-256 chunk deduplication + LZ77/RLE compression before encryption", dark
+    Run gfx fill circle aa with ctx, (lx plus 10), (py plus 172), 3, blue, 255
+    Run gfx draw str with ctx, (lx plus 22), (py plus 165), "FlowIMG: Lossless reversible YCoCg-R color transform + spatial pixel delta codec", dark
+    Run gfx fill circle aa with ctx, (lx plus 10), (py plus 192), 3, blue, 255
+    Run gfx draw str with ctx, (lx plus 22), (py plus 185), "FlowVID: Keyframe + inter-frame XOR delta codec for smooth FlowMedia playback", dark
+
+    # Rendered Multi-Column Bordered Table (x=186, w=652, 4 rows x 26px = 104px)
+    Set tby to py plus 214
+    Run gfx fill rect with ctx, lx, tby, 652, 26, (result of gfx rgb with (234, 242, 255))
+    Run gfx fill rect with ctx, lx, (tby plus 26), 652, 26, white
+    Run gfx fill rect with ctx, lx, (tby plus 52), 652, 26, (result of gfx rgb with (248, 250, 253))
+    Run gfx fill rect with ctx, lx, (tby plus 78), 652, 26, white
+    # Table Outer Border + Horizontal & Vertical Gridlines
+    Run gfx stroke rrect with ctx, lx, tby, 652, 104, (result of gfx rgb with (188, 200, 220))
+    Run gfx fill rect with ctx, lx, (tby plus 26), 652, 1, (result of gfx rgb with (188, 200, 220))
+    Run gfx fill rect with ctx, lx, (tby plus 52), 652, 1, (result of gfx rgb with (216, 224, 236))
+    Run gfx fill rect with ctx, lx, (tby plus 78), 652, 1, (result of gfx rgb with (216, 224, 236))
+    Run gfx fill rect with ctx, (lx plus 190), tby, 1, 104, (result of gfx rgb with (206, 214, 228))
+    Run gfx fill rect with ctx, (lx plus 498), tby, 1, 104, (result of gfx rgb with (206, 214, 228))
+
+    # Table Header Row
+    Run gfx draw str with ctx, (lx plus 12), (tby plus 6), "Subsystem", deepblue
+    Run gfx draw str with ctx, (lx plus 204), (tby plus 6), "Pure-Flow Algorithm", deepblue
+    Run gfx draw str with ctx, (lx plus 512), (tby plus 6), "Measured Saved", deepblue
+
+    # Table Row 1: FlowPack
+    Run gfx draw str with ctx, (lx plus 12), (tby plus 32), "FlowPack (Docs)", dark
+    Run gfx draw str with ctx, (lx plus 204), (tby plus 32), "SHA-3-256 Dedup + LZ77/RLE", muted
+    Run gfx draw str with ctx, (lx plus 512), (tby plus 32), "-", green
+    Set dummyd to result of gfx draw dec with (ctx, (lx plus 520), (tby plus 32), fp pct, green)
+    Run gfx draw str with ctx, (lx plus 542), (tby plus 32), "% smaller", green
+
+    # Table Row 2: FlowIMG
+    Run gfx draw str with ctx, (lx plus 12), (tby plus 58), "FlowIMG (Photo)", dark
+    Run gfx draw str with ctx, (lx plus 204), (tby plus 58), "YCoCg-R + Spatial Delta + RLE", muted
+    Run gfx draw str with ctx, (lx plus 512), (tby plus 58), "-", green
+    Set dummyd to result of gfx draw dec with (ctx, (lx plus 520), (tby plus 58), img pct, green)
+    Run gfx draw str with ctx, (lx plus 542), (tby plus 58), "% smaller", green
+
+    # Table Row 3: FlowVID
+    Run gfx draw str with ctx, (lx plus 12), (tby plus 84), "FlowVID (Video)", dark
+    Run gfx draw str with ctx, (lx plus 204), (tby plus 84), "Keyframe + Inter-Frame Delta", muted
+    Run gfx draw str with ctx, (lx plus 512), (tby plus 84), "-", green
+    Set dummyd to result of gfx draw dec with (ctx, (lx plus 520), (tby plus 84), vid pct, green)
+    Run gfx draw str with ctx, (lx plus 542), (tby plus 84), "% smaller", green
+
+    # Callout Box (y=332..382 inside paper)
+    Set cby to py plus 332
+    Run gfx fill rrect with ctx, lx, cby, 652, 48, (result of gfx rgb with (240, 246, 255))
+    Run gfx fill rect with ctx, lx, cby, 4, 48, blue
+    Run gfx draw str with ctx, (lx plus 16), (cby plus 7), "Security Guarantee: Every VaultFS slot and FlowGuard Quarantine entry seals", deepblue
+    Run gfx draw str with ctx, (lx plus 16), (cby plus 26), "compressed payloads with fresh 24-byte RDRAND nonces (XChaCha20-Poly1305).", muted
+
+    # Interactive Live Cursor Line
+    Set edy to py plus 394
+    Run gfx draw str with ctx, lx, edy, "Next Note: ", blue
+    Run gfx draw mem str with ctx, (lx plus 74), edy, (wst plus 256), dlen, dark
+    Set curx to lx plus 74 plus (result of gfx measure mem str with (ctx, wst plus 256, dlen, 0))
+    Run gfx fill rect with ctx, (curx plus 2), (edy minus 1), 2, 16, blue
+
+    # Subtle Paper Footer
+    Run gfx draw str with ctx, lx, (py plus 430), "FlowOS v0.7  —  100% Pure Flow", (result of gfx rgb with (152, 160, 176))
+    Run gfx draw str with ctx, 796, (py plus 430), "Page 1", (result of gfx rgb with (152, 160, 176))
+
+    # 6. Bottom Status Bar (y=652..684)
+    Set sty to wy plus wh minus 32
+    Run gfx fill rrect with ctx, wx, sty, ww, 32, (result of gfx rgb with (245, 247, 251))
+    Run gfx fill rect with ctx, wx, sty, ww, 1, border
+
+    Run gfx draw str with ctx, (wx plus 16), (sty plus 8), "Page 1 of 1", dark
+    Run gfx fill rect with ctx, (wx plus 100), (sty plus 8), 1, 16, border
+    Run gfx draw str with ctx, (wx plus 112), (sty plus 8), "Words: 124", dark
+    Run gfx draw str with ctx, (wx plus 198), (sty plus 8), "Chars: 816", muted
+
+    # FlowPack saved badge + Spellcheck badge
+    Run gfx fill rrect with ctx, (wx plus 286), (sty plus 5), 134, 22, (result of gfx rgb with (218, 245, 226))
+    Run gfx draw str with ctx, (wx plus 296), (sty plus 8), "FlowPack: -", green
+    Set dummyd to result of gfx draw dec with (ctx, (wx plus 374), (sty plus 8), fp pct, green)
+    Run gfx draw str with ctx, (wx plus 396), (sty plus 8), "%", green
+
+    Run gfx fill rrect with ctx, (wx plus 426), (sty plus 5), 114, 22, (result of gfx rgb with (234, 242, 255))
+    Run gfx draw str with ctx, (wx plus 438), (sty plus 8), "Spellcheck: OK", blue
+
+    # Layout toggles + Zoom slider on right
+    Run gfx fill rrect with ctx, (wx plus 630), (sty plus 5), 102, 22, white
+    Run gfx stroke rrect with ctx, (wx plus 630), (sty plus 5), 102, 22, border
+    Run gfx draw str with ctx, (wx plus 640), (sty plus 8), "Print Layout", blue
+
+    Run gfx fill rrect with ctx, (wx plus 738), (sty plus 5), 54, 22, pill bg
+    Run gfx draw str with ctx, (wx plus 748), (sty plus 8), "Focus", dark
+
+    Run gfx draw str with ctx, (wx plus 804), (sty plus 8), "-", muted
+    Run gfx fill rrect with ctx, (wx plus 818), (sty plus 14), 70, 4, (result of gfx rgb with (208, 214, 226))
+    Run gfx fill rrect with ctx, (wx plus 818), (sty plus 14), 35, 4, blue
+    Run gfx fill circle aa with ctx, (wx plus 853), (sty plus 16), 5, blue, 255
+    Run gfx draw str with ctx, (wx plus 896), (sty plus 8), "+ 100%", dark
+End definition

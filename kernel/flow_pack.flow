@@ -1,0 +1,767 @@
+# ==============================================================================
+# FlowOS v0.7 — Pure-Flow Storage Compression Engine
+#   1. FlowPack : SHA-3-256 Chunk Deduplication + Fast LZ77/RLE Compressor
+#   2. FlowIMG  : Lossless Reversible YCoCg-R + Spatial Delta + RLE Photo Codec
+#   3. FlowVID  : Multi-Frame Keyframe + Inter-Frame XOR Delta Video Codec
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# ==============================================================================
+# fpack_st layout at bss + 7667712 (0x750000, 64 KiB):
+#   +0   : fp_raw          (FlowPack benchmark raw bytes)
+#   +8   : fp_packed       (FlowPack benchmark compressed bytes)
+#   +16  : fp_pct          (FlowPack % saved)
+#   +24  : dedup_total     (total 64B chunks)
+#   +32  : dedup_unique    (unique 64B chunks after SHA-3-256 dedup)
+#   +40  : dedup_pct       (% saved by chunk dedup)
+#   +48  : img_raw         (FlowIMG raw RGB bytes)
+#   +56  : img_packed      (FlowIMG compressed bytes)
+#   +64  : img_pct         (FlowIMG % saved)
+#   +72  : vid_raw         (FlowVID raw RGB bytes across all frames)
+#   +80  : vid_packed      (FlowVID compressed bytes across all frames)
+#   +88  : vid_pct         (FlowVID % saved)
+#   +96  : vault_raw       (live VaultFS raw bytes)
+#   +104 : vault_packed    (live VaultFS compressed bytes)
+#   +112 : img_comp_len    (stored gallery photo 0 compressed len)
+#   +120 : vid_frames      (number of FlowVID frames, 6)
+#   +256..2303  : dedup SHA-3-256 hash table (64 x 32 B)
+#   +2304..2559 : dedup chunk index table (64 x 4 B)
+#   +4096..65535: scratch / temp buffers (60 KiB)
+
+Define fp sar1 with v as whole number returning whole number
+    If v is at least 0
+        Return result of bshr with (v, 1)
+    End if
+    Set pos to (0 minus v) plus 1
+    Return 0 minus (result of bshr with (pos, 1))
+End definition
+
+Define fp pct saved with raw as whole number and packed as whole number returning whole number
+    If raw is at most 0 or packed is at least raw
+        Return 0
+    End if
+    Return result of gfx idiv with ((raw minus packed) multiplied by 100, raw)
+End definition
+
+# ------------------------------------------------------------------------------
+# FlowPack LZ77 + RLE Compressor & Decompressor (Format "FPK1")
+#   Header: 4B magic (0x314B5046 = 827019334), 4B raw_len (u32)
+#   Tokens:
+#     0x00..0x7F (n): Literal run of (n + 1) bytes (1..128)
+#     0x80..0xBF (n): RLE run of ((n & 63) + 3) copies of next 1 byte (3..66)
+#     0xC0..0xFF (n): LZ77 match of ((n & 63) + 3) bytes at u16 distance (1..512)
+# ------------------------------------------------------------------------------
+Define fpack compress with src as whole number and slen as whole number and dst as whole number and max dst as whole number returning whole number
+    If max dst is below 12
+        Return 0 minus 1
+    End if
+    # Header: "FPK1" + slen
+    Run mem write u32 with (dst plus 0), 827019334
+    Run mem write u32 with (dst plus 4), slen
+    Set out to 8
+    Set i to 0
+    Set lit start to 0
+    Set lit len to 0
+
+    While i is below slen
+        Set b0 to result of mem read u8 with (src plus i)
+
+        # 1. Check RLE run (at least 3 identical bytes, max 66)
+        Set rlen to 1
+        While i plus rlen is below slen and rlen is below 66
+            If result of mem read u8 with (src plus i plus rlen) is not b0
+                Break
+            End if
+            Increase rlen by 1
+        End while
+
+        # 2. If not a long RLE run, search LZ77 window (up to 384 B back) for match >= 4
+        Set best len to 0
+        Set best dist to 0
+        If rlen is below 4 and i plus 4 is at most slen
+            Set wstart to 0
+            If i is greater than 384
+                Set wstart to i minus 384
+            End if
+            Set b1 to result of mem read u8 with (src plus i plus 1)
+            Set p to i minus 1
+            While p is at least wstart
+                If result of mem read u8 with (src plus p) is b0 and result of mem read u8 with (src plus p plus 1) is b1
+                    Set mlen to 2
+                    While i plus mlen is below slen and mlen is below 66
+                        If result of mem read u8 with (src plus p plus mlen) is not result of mem read u8 with (src plus i plus mlen)
+                            Break
+                        End if
+                        Increase mlen by 1
+                    End while
+                    If mlen is greater than best len
+                        Set best len to mlen
+                        Set best dist to i minus p
+                        If best len is at least 32
+                            Break
+                        End if
+                    End if
+                End if
+                Decrease p by 1
+            End while
+        End if
+
+        If rlen is at least 3 or best len is at least 4
+            # Flush pending literals first
+            If lit len is greater than 0
+                If out plus 1 plus lit len is greater than max dst
+                    Return 0 minus 1
+                End if
+                Run mem write u8 with (dst plus out), (lit len minus 1)
+                Increase out by 1
+                Set k to 0
+                While k is below lit len
+                    Run mem write u8 with (dst plus out plus k), (result of mem read u8 with (src plus lit start plus k))
+                    Increase k by 1
+                End while
+                Increase out by lit len
+                Set lit len to 0
+            End if
+
+            If rlen is at least 3 and rlen is at least best len
+                If out plus 2 is greater than max dst
+                    Return 0 minus 1
+                End if
+                Run mem write u8 with (dst plus out), (128 plus (rlen minus 3))
+                Run mem write u8 with (dst plus out plus 1), b0
+                Increase out by 2
+                Increase i by rlen
+            Otherwise
+                If out plus 3 is greater than max dst
+                    Return 0 minus 1
+                End if
+                Run mem write u8 with (dst plus out), (192 plus (best len minus 3))
+                Run mem write u16 with (dst plus out plus 1), best dist
+                Increase out by 3
+                Increase i by best len
+            End if
+            Set lit start to i
+        Otherwise
+            If lit len is 0
+                Set lit start to i
+            End if
+            Increase lit len by 1
+            Increase i by 1
+            If lit len is 128
+                If out plus 1 plus lit len is greater than max dst
+                    Return 0 minus 1
+                End if
+                Run mem write u8 with (dst plus out), 127
+                Increase out by 1
+                Set k to 0
+                While k is below 128
+                    Run mem write u8 with (dst plus out plus k), (result of mem read u8 with (src plus lit start plus k))
+                    Increase k by 1
+                End while
+                Increase out by 128
+                Set lit len to 0
+                Set lit start to i
+            End if
+        End if
+    End while
+
+    # Flush trailing literals
+    If lit len is greater than 0
+        If out plus 1 plus lit len is greater than max dst
+            Return 0 minus 1
+        End if
+        Run mem write u8 with (dst plus out), (lit len minus 1)
+        Increase out by 1
+        Set k to 0
+        While k is below lit len
+            Run mem write u8 with (dst plus out plus k), (result of mem read u8 with (src plus lit start plus k))
+            Increase k by 1
+        End while
+        Increase out by lit len
+    End if
+    Return out
+End definition
+
+Define fpack decompress with src as whole number and clen as whole number and dst as whole number and max dst as whole number returning whole number
+    If clen is below 8
+        Return 0 minus 1
+    End if
+    If result of mem read u32 with (src plus 0) is not 827019334
+        Return 0 minus 1
+    End if
+    Set raw len to result of mem read u32 with (src plus 4)
+    If raw len is greater than max dst
+        Return 0 minus 1
+    End if
+    Set pos to 8
+    Set out to 0
+    While pos is below clen and out is below raw len
+        Set tok to result of mem read u8 with (src plus pos)
+        Increase pos by 1
+        If tok is below 128
+            Set n to tok plus 1
+            If pos plus n is greater than clen or out plus n is greater than raw len
+                Return 0 minus 1
+            End if
+            Set k to 0
+            While k is below n
+                Run mem write u8 with (dst plus out plus k), (result of mem read u8 with (src plus pos plus k))
+                Increase k by 1
+            End while
+            Increase pos by n
+            Increase out by n
+        Otherwise if tok is below 192
+            Set n to (tok minus 128) plus 3
+            If pos is at least clen or out plus n is greater than raw len
+                Return 0 minus 1
+            End if
+            Set val to result of mem read u8 with (src plus pos)
+            Increase pos by 1
+            Set k to 0
+            While k is below n
+                Run mem write u8 with (dst plus out plus k), val
+                Increase k by 1
+            End while
+            Increase out by n
+        Otherwise
+            Set n to (tok minus 192) plus 3
+            If pos plus 2 is greater than clen or out plus n is greater than raw len
+                Return 0 minus 1
+            End if
+            Set dist to result of mem read u16 with (src plus pos)
+            Increase pos by 2
+            If dist is 0 or dist is greater than out
+                Return 0 minus 1
+            End if
+            Set k to 0
+            While k is below n
+                Set b to result of mem read u8 with (dst plus out plus k minus dist)
+                Run mem write u8 with (dst plus out plus k), b
+                Increase k by 1
+            End while
+            Increase out by n
+        End if
+    End while
+    If out is not raw len
+        Return 0 minus 1
+    End if
+    Return out
+End definition
+
+# ------------------------------------------------------------------------------
+# FlowPack SHA-3-256 Chunk Deduplication (64-byte content-addressed chunks)
+# ------------------------------------------------------------------------------
+Define fpack dedup test with fst as whole number and scr as whole number returning whole number
+    # Build 2048-byte test payload (32 x 64B chunks) with realistic repeated document blocks
+    Set raw buf to fst plus 4096
+    Set rec buf to fst plus 6144
+    Set store buf to fst plus 8192
+    Set htab to fst plus 256
+    Set itab to fst plus 2304
+    Set htmp to fst plus 12288
+
+    Set c to 0
+    While c is below 32
+        Set pat to result of band with (c, 7)
+        If c is at least 16
+            Set pat to result of band with (c, 3)
+        End if
+        Set off to raw buf plus c multiplied by 64
+        Set j to 0
+        While j is below 64
+            Set v to result of band with (pat multiplied by 29 plus j multiplied by 3 plus 17, 255)
+            Run mem write u8 with (off plus j), v
+            Increase j by 1
+        End while
+        Increase c by 1
+    End while
+
+    # Deduplicate all 32 chunks using SHA-3-256
+    Set uniq to 0
+    Set c to 0
+    While c is below 32
+        Set cptr to raw buf plus c multiplied by 64
+        Run sha3256 with cptr, 64, htmp, scr
+        Set found to 0 minus 1
+        Set u to 0
+        While u is below uniq
+            If result of pqc ct eq with (htmp, htab plus u multiplied by 32, 32) is 1
+                Set found to u
+                Break
+            End if
+            Increase u by 1
+        End while
+        If found is below 0
+            Run pqc memcpy with (htab plus uniq multiplied by 32), htmp, 32
+            Run pqc memcpy with (store buf plus uniq multiplied by 64), cptr, 64
+            Set found to uniq
+            Increase uniq by 1
+        End if
+        Run mem write u32 with (itab plus c multiplied by 4), found
+        Increase c by 1
+    End while
+
+    # Reconstruct 2048 bytes from unique store + index table and verify bit-exact match
+    Set c to 0
+    While c is below 32
+        Set uid to result of mem read u32 with (itab plus c multiplied by 4)
+        Run pqc memcpy with (rec buf plus c multiplied by 64), (store buf plus uid multiplied by 64), 64
+        Increase c by 1
+    End while
+    Set eq to result of pqc ct eq with (raw buf, rec buf, 2048)
+    Run mem write u64 with (fst plus 24), 32
+    Run mem write u64 with (fst plus 32), uniq
+    Set dpct to result of fp pct saved with (32, uniq)
+    Run mem write u64 with (fst plus 40), dpct
+    Return eq
+End definition
+
+# ------------------------------------------------------------------------------
+# FlowIMG Lossless Photo Codec: Reversible YCoCg-R + Horizontal Delta + FlowPack
+#   RGB input: w * h * 3 bytes (R, G, B per pixel)
+#   Header: "FIM1" (0x314D4946 = 827148614), w (u16), h (u16), packed delta stream
+# ------------------------------------------------------------------------------
+Define fimg write delta with dst as whole number and pos as whole number and d as whole number returning whole number
+    If d is at least (0 minus 126) and d is at most 126
+        Run mem write u8 with (dst plus pos), (d plus 128)
+        Return pos plus 1
+    End if
+    Run mem write u8 with (dst plus pos), 0
+    Run mem write u16 with (dst plus pos plus 1), (d plus 512)
+    Return pos plus 3
+End definition
+
+Define fimg encode with rgb as whole number and w as whole number and h as whole number and tmp as whole number and dst as whole number and max dst as whole number returning whole number
+    # Encode Y, Co, Cg delta planes into tmp (each pixel takes ~1 byte)
+    Set pos to 0
+    Set ch to 0
+    While ch is below 3
+        Set y to 0
+        While y is below h
+            Set prev to 0
+            Set x to 0
+            While x is below w
+                Set p to (y multiplied by w plus x) multiplied by 3
+                Set r to result of mem read u8 with (rgb plus p)
+                Set g to result of mem read u8 with (rgb plus p plus 1)
+                Set b to result of mem read u8 with (rgb plus p plus 2)
+                Set co to r minus b
+                Set t to b plus (result of fp sar1 with (co))
+                Set cg to g minus t
+                Set yv to t plus (result of fp sar1 with (cg))
+                Set cur to yv
+                If ch is 1
+                    Set cur to co
+                Otherwise if ch is 2
+                    Set cur to cg
+                End if
+                Set d to cur minus prev
+                Set pos to result of fimg write delta with (tmp, pos, d)
+                Set prev to cur
+                Increase x by 1
+            End while
+            Increase y by 1
+        End while
+        Increase ch by 1
+    End while
+
+    If max dst is below 16
+        Return 0 minus 1
+    End if
+    Run mem write u32 with (dst plus 0), 827148614
+    Run mem write u16 with (dst plus 4), w
+    Run mem write u16 with (dst plus 6), h
+    Set clen to result of fpack compress with (tmp, pos, dst plus 8, max dst minus 8)
+    If clen is below 0
+        Return 0 minus 1
+    End if
+    Return 8 plus clen
+End definition
+
+Define fimg decode with src as whole number and clen as whole number and tmp as whole number and max tmp as whole number and rgb out as whole number returning whole number
+    If clen is below 12
+        Return 0 minus 1
+    End if
+    If result of mem read u32 with (src plus 0) is not 827148614
+        Return 0 minus 1
+    End if
+    Set w to result of mem read u16 with (src plus 4)
+    Set h to result of mem read u16 with (src plus 6)
+    Set dlen to result of fpack decompress with (src plus 8, clen minus 8, tmp, max tmp)
+    If dlen is below 0
+        Return 0 minus 1
+    End if
+
+    # Reconstruct Y, Co, Cg into rgb out temporarily (use 16-bit signed? No, decode plane 0 -> Y in tmp+..., or simpler:
+    # Store Y in rgb[p+0], and decode planes sequentially using 3 x 16-bit? Wait: rgb_out has 3*w*h bytes, we can decode
+    # directly by reading 3 cursors? Better: find plane offsets or store plane lengths in header!
+    # Wait: let's decode plane 0 (Y) into rgb_out[p+0], and for Co/Cg store in tmp+dlen (or simply scan 3 passes!))
+    # Even cleaner: tmp has 60 KiB, dlen for 160x120 is ~57600, so scan plane 0,1,2 in 1 pass by recording Y/Co/Cg!
+    # Let's check: w=160, h=100 -> 16000 pixels; Y(16000) + Co(16000) + Cg(16000) = 48000 bytes!
+    # To avoid extra buffers, we can decode all 3 planes by first finding plane starts (3 quick scans) then 1 fused RGB loop!
+    Set npix to w multiplied by h
+    Set p0 to 0
+    Set pos to 0
+    Set k to 0
+    While k is below npix
+        Set b to result of mem read u8 with (tmp plus pos)
+        If b is 0
+            Increase pos by 3
+        Otherwise
+            Increase pos by 1
+        End if
+        Increase k by 1
+    End while
+    Set p1 to pos
+    Set k to 0
+    While k is below npix
+        Set b to result of mem read u8 with (tmp plus pos)
+        If b is 0
+            Increase pos by 3
+        Otherwise
+            Increase pos by 1
+        End if
+        Increase k by 1
+    End while
+    Set p2 to pos
+
+    # Fused inverse YCoCg-R loop -> exact lossless RGB!
+    Set y to 0
+    While y is below h
+        Set py to 0
+        Set pco to 0
+        Set pcg to 0
+        Set x to 0
+        While x is below w
+            # Read Y delta
+            Set byv to result of mem read u8 with (tmp plus p0)
+            If byv is 0
+                Set dy to (result of mem read u16 with (tmp plus p0 plus 1)) minus 512
+                Increase p0 by 3
+            Otherwise
+                Set dy to byv minus 128
+                Increase p0 by 1
+            End if
+            Set yv to py plus dy
+            Set py to yv
+
+            # Read Co delta
+            Set bco to result of mem read u8 with (tmp plus p1)
+            If bco is 0
+                Set dco to (result of mem read u16 with (tmp plus p1 plus 1)) minus 512
+                Increase p1 by 3
+            Otherwise
+                Set dco to bco minus 128
+                Increase p1 by 1
+            End if
+            Set co to pco plus dco
+            Set pco to co
+
+            # Read Cg delta
+            Set bcg to result of mem read u8 with (tmp plus p2)
+            If bcg is 0
+                Set dcg to (result of mem read u16 with (tmp plus p2 plus 1)) minus 512
+                Increase p2 by 3
+            Otherwise
+                Set dcg to bcg minus 128
+                Increase p2 by 1
+            End if
+            Set cg to pcg plus dcg
+            Set pcg to cg
+
+            # Inverse YCoCg-R (bit-exact!)
+            Set t to yv minus (result of fp sar1 with (cg))
+            Set g to cg plus t
+            Set b to t minus (result of fp sar1 with (co))
+            Set r to b plus co
+
+            Set off to (y multiplied by w plus x) multiplied by 3
+            Run mem write u8 with (rgb out plus off), r
+            Run mem write u8 with (rgb out plus off plus 1), g
+            Run mem write u8 with (rgb out plus off plus 2), b
+            Increase x by 1
+        End while
+        Increase y by 1
+    End while
+    Return npix multiplied by 3
+End definition
+
+# ------------------------------------------------------------------------------
+# Procedural High-Res Gallery Photo & Multi-Frame Video Generators (160x100 RGB)
+#   kind 0: Tahoe Golden-Hour Coastal Sunset (photo 1)
+#   kind 1: Alpine Aurora Lake (photo 2)
+#   kind 2: Crystal Prism Horizon (photo 3)
+#   kind 3 + frame 0..5: Animated Orbital Sunset Video (FlowVID!)
+# ------------------------------------------------------------------------------
+Define fmedia gen scene with rgb as whole number and w as whole number and h as whole number and kind as whole number and frame as whole number
+    Set y to 0
+    While y is below h
+        Set x to 0
+        While x is below w
+            Set r to 20
+            Set g to 60
+            Set b to 130
+            If kind is 0
+                # Tahoe Golden-Hour Coastal Sunset
+                If y is below 58
+                    Set r to 38 plus result of gfx idiv with (y multiplied by 210, 58)
+                    Set g to 112 plus result of gfx idiv with (y multiplied by 92, 58)
+                    Set b to 218 minus result of gfx idiv with (y multiplied by 112, 58)
+                Otherwise if y is below 66
+                    # Coastal mountain silhouette
+                    Set ridge to 58 plus result of band with (result of gfx idiv with (x, 6), 7)
+                    If y is at least ridge
+                        Set r to 42
+                        Set g to 46
+                        Set b to 68
+                    Otherwise
+                        Set r to 245
+                        Set g to 188
+                        Set b to 108
+                    End if
+                Otherwise
+                    # Golden water reflection
+                    Set dy to y minus 66
+                    Set r to 168 minus result of gfx idiv with (dy multiplied by 92, 34)
+                    Set g to 122 minus result of gfx idiv with (dy multiplied by 60, 34)
+                    Set b to 138 minus result of gfx idiv with (dy multiplied by 40, 34)
+                    If x is at least 66 and x is at most 94
+                        Set r to 248
+                        Set g to 204
+                        Set b to 118
+                    End if
+                End if
+                # Glowing sun disc at (80, 44)
+                Set dx to x minus 80
+                Set sy to y minus 44
+                If dx multiplied by dx plus sy multiplied by sy is at most 144
+                    Set r to 255
+                    Set g to 240
+                    Set b to 185
+                End if
+            Otherwise if kind is 1
+                # Alpine Aurora Lake
+                If y is below 64
+                    Set r to 14 plus result of gfx idiv with (y multiplied by 18, 64)
+                    Set g to 32 plus result of gfx idiv with (y multiplied by 165, 64)
+                    Set b to 84 plus result of gfx idiv with (y multiplied by 120, 64)
+                    # Aurora ribbon
+                    Set band to 24 plus result of gfx idiv with (x, 8)
+                    If y is at least band and y is at most band plus 12
+                        Set r to 44
+                        Set g to 238
+                        Set b to 176
+                    End if
+                Otherwise
+                    Set dy to y minus 64
+                    Set r to 18
+                    Set g to 96 minus dy
+                    Set b to 132 minus dy
+                End if
+            Otherwise if kind is 2
+                # Crystal Prism Horizon
+                Set r to 48 plus result of gfx idiv with (x multiplied by 140, w)
+                Set g to 118 plus result of gfx idiv with (y multiplied by 95, h)
+                Set b to 238 minus result of gfx idiv with (x multiplied by 65, w)
+                # Geometric crystal diamond in center
+                Set ax to x minus 80
+                If ax is below 0
+                    Set ax to 0 minus ax
+                End if
+                Set ay to y minus 50
+                If ay is below 0
+                    Set ay to 0 minus ay
+                End if
+                If ax plus ay is at most 28
+                    Set r to 235
+                    Set g to 246
+                    Set b to 255
+                End if
+            Otherwise
+                # Kind 3: FlowVID Animated Orbital Sunset (frame 0..5 moves luminous orb + shimmer)
+                If y is below 62
+                    Set r to 26 plus result of gfx idiv with (y multiplied by 195, 62)
+                    Set g to 82 plus result of gfx idiv with (y multiplied by 105, 62)
+                    Set b to 204 minus result of gfx idiv with (y multiplied by 95, 62)
+                Otherwise
+                    Set dy to y minus 62
+                    Set r to 92 minus dy
+                    Set g to 88 minus dy
+                    Set b to 138 minus dy
+                End if
+                # Moving glowing orb across sky (changes only a localized region per frame -> huge inter-frame delta compression!)
+                Set ox to 36 plus frame multiplied by 18
+                Set oy to 34
+                Set dx to x minus ox
+                Set sy to y minus oy
+                If dx multiplied by dx plus sy multiplied by sy is at most 169
+                    Set r to 255
+                    Set g to 238
+                    Set b to 164
+                End if
+                # Moving water reflection directly under orb
+                If y is at least 66 and y is at most 92 and x is at least ox minus 10 and x is at most ox plus 10
+                    Set r to 248
+                    Set g to 206
+                    Set b to 132
+                End if
+            End if
+            Set off to (y multiplied by w plus x) multiplied by 3
+            Run mem write u8 with (rgb plus off), r
+            Run mem write u8 with (rgb plus off plus 1), g
+            Run mem write u8 with (rgb plus off plus 2), b
+            Increase x by 1
+        End while
+        Increase y by 1
+    End while
+End definition
+
+# ------------------------------------------------------------------------------
+# Boot-Time Full Storage Engine Self-Test & Benchmark (FlowPack + FlowIMG + FlowVID)
+# Emits:
+#   [FLOW-PACK] DEDUP_OK
+#   [FLOW-PACK] COMPRESS_RATIO_OK
+#   [FLOW-IMG] LOSSLESS_ROUNDTRIP_OK
+#   [FLOW-VID] PLAYBACK_DECODE_OK
+# ------------------------------------------------------------------------------
+Define fpack boot selftest with fst as whole number and fmedia buf as whole number and fmedia comp as whole number and scr as whole number returning whole number
+    Run pqc memzero with fst, 256
+
+    # 1. FlowPack SHA-3-256 Chunk Deduplication test
+    Set dedup ok to result of fpack dedup test with (fst, scr)
+    If dedup ok is 1
+        Run com1 puts with "[FLOW-PACK] DEDUP_OK chunks="
+        Run com1 put dec with (result of mem read u64 with (fst plus 24))
+        Run com1 puts with " unique="
+        Run com1 put dec with (result of mem read u64 with (fst plus 32))
+        Run com1 puts with " saved="
+        Run com1 put dec with (result of mem read u64 with (fst plus 40))
+        Run com1 putln with "%"
+    End if
+
+    # 2. FlowPack LZ77+RLE compression test on a realistic 2048-byte FlowWord document payload
+    Set doc raw to fst plus 4096
+    Set doc cmp to fst plus 8192
+    Set doc dec to fst plus 12288
+    Set pos to 0
+    Set rep to 0
+    While rep is below 16
+        Set s to "FlowOS v0.7 Architecture Proposal: Compress-then-encrypt with FlowPack LZ77/RLE + XChaCha20-Poly1305 AEAD.  "
+        Set n to length of s
+        Set j to 1
+        While j is at most n and pos is below 2048
+            Run mem write u8 with (doc raw plus pos), (byte j of s)
+            Increase pos by 1
+            Increase j by 1
+        End while
+        Increase rep by 1
+    End while
+    Set cdoc to result of fpack compress with (doc raw, pos, doc cmp, 4096)
+    Set ddoc to result of fpack decompress with (doc cmp, cdoc, doc dec, 4096)
+    Set fpok to 0
+    If ddoc is pos and result of pqc ct eq with (doc raw, doc dec, pos) is 1
+        Set fpok to 1
+        Set fpct to result of fp pct saved with (pos, cdoc)
+        Run mem write u64 with (fst plus 0), pos
+        Run mem write u64 with (fst plus 8), cdoc
+        Run mem write u64 with (fst plus 16), fpct
+        Run com1 puts with "[FLOW-PACK] COMPRESS_RATIO_OK raw="
+        Run com1 put dec with pos
+        Run com1 puts with " packed="
+        Run com1 put dec with cdoc
+        Run com1 puts with " saved="
+        Run com1 put dec with fpct
+        Run com1 putln with "%"
+    End if
+
+    # 3. FlowIMG Lossless YCoCg-R + Delta + RLE Photo Codec test (160x100 RGB = 48,000 B raw)
+    Set raw0 to fmedia buf
+    Set dec0 to fmedia buf plus 57600
+    Set cmp0 to fmedia comp plus 1024
+    Set tmp0 to fst plus 4096
+    Run fmedia gen scene with raw0, 160, 100, 0, 0
+    Set img clen to result of fimg encode with (raw0, 160, 100, tmp0, cmp0, 48000)
+    Set img dlen to result of fimg decode with (cmp0, img clen, tmp0, 56000, dec0)
+    Set img ok to 0
+    If img dlen is 48000 and result of pqc ct eq with (raw0, dec0, 48000) is 1
+        Set img ok to 1
+        Set ipct to result of fp pct saved with (48000, img clen)
+        Run mem write u64 with (fst plus 48), 48000
+        Run mem write u64 with (fst plus 56), img clen
+        Run mem write u64 with (fst plus 64), ipct
+        Run mem write u64 with (fst plus 112), img clen
+        Run com1 puts with "[FLOW-IMG] LOSSLESS_ROUNDTRIP_OK raw=48000 packed="
+        Run com1 put dec with img clen
+        Run com1 puts with " saved="
+        Run com1 put dec with ipct
+        Run com1 putln with "%"
+    End if
+
+    # 4. FlowVID Inter-Frame XOR Delta Video Codec test (6 frames x 160x100 RGB = 288,000 B raw)
+    Set vid base to fmedia comp plus 49152
+    Set vid off to 0
+    Set prev f to fmedia buf
+    Set cur f to fmedia buf plus 57600
+    Set xor tmp to fst plus 4096
+    Set vid ok to 1
+    Set fr to 0
+    While fr is below 6
+        If fr is 0
+            Run fmedia gen scene with prev f, 160, 100, 3, 0
+            Set klen to result of fimg encode with (prev f, 160, 100, xor tmp, vid base plus vid off, 40000)
+            If klen is below 0
+                Set vid ok to 0
+                Break
+            End if
+            Increase vid off by klen
+        Otherwise
+            Run fmedia gen scene with cur f, 160, 100, 3, fr
+            # Compute inter-frame XOR delta into xor_tmp (48,000 B)
+            Set bi to 0
+            While bi is below 48000
+                Set xv to result of bxor with (result of mem read u8 with (cur f plus bi), result of mem read u8 with (prev f plus bi))
+                Run mem write u8 with (xor tmp plus bi), xv
+                Increase bi by 1
+            End while
+            Set dclen to result of fpack compress with (xor tmp, 48000, vid base plus vid off, 24000)
+            If dclen is below 0
+                Set vid ok to 0
+                Break
+            End if
+            # Verify bit-exact inter-frame decode on last frame
+            If fr is 5
+                Set ddlen to result of fpack decompress with (vid base plus vid off, dclen, xor tmp, 56000)
+                If ddlen is not 48000
+                    Set vid ok to 0
+                Otherwise
+                    Set bi to 0
+                    While bi is below 48000
+                        Set rec to result of bxor with (result of mem read u8 with (prev f plus bi), result of mem read u8 with (xor tmp plus bi))
+                        If rec is not result of mem read u8 with (cur f plus bi)
+                            Set vid ok to 0
+                            Break
+                        End if
+                        Increase bi by 1
+                    End while
+                End if
+            End if
+            Increase vid off by dclen
+            Run pqc memcpy with prev f, cur f, 48000
+        End if
+        Increase fr by 1
+    End while
+    If vid ok is 1
+        Set vpct to result of fp pct saved with (288000, vid off)
+        Run mem write u64 with (fst plus 72), 288000
+        Run mem write u64 with (fst plus 80), vid off
+        Run mem write u64 with (fst plus 88), vpct
+        Run mem write u64 with (fst plus 120), 6
+        Run com1 puts with "[FLOW-VID] PLAYBACK_DECODE_OK raw=288000 packed="
+        Run com1 put dec with vid off
+        Run com1 puts with " saved="
+        Run com1 put dec with vpct
+        Run com1 putln with "%"
+    End if
+
+    # Leave photo 0 freshly decoded in fmedia_buf for instant FlowMedia display
+    Run fmedia gen scene with fmedia buf, 160, 100, 0, 0
+    Return dedup ok multiplied by fpok multiplied by img ok multiplied by vid ok
+End definition

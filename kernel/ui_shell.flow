@@ -183,6 +183,33 @@ Define ui draw app glyph with ctx as whole number and ix as whole number and iy 
         Run gfx fill rect with ctx, (cx minus 6), (iy plus 16), 2, (sz minus 26), rib
         Run gfx fill rect with ctx, (cx minus 1), (iy plus 16), 2, (sz minus 26), rib
         Run gfx fill rect with ctx, (cx plus 4), (iy plus 16), 2, (sz minus 26), rib
+    Otherwise if kind is 8
+        # FlowMedia: Glossy White Squircle with Multi-Petal Colorful macOS Photos/Media Flower
+        Run gfx draw squircle3d with ctx, ix, iy, sz, 255, 255, 255, 232, 238, 248
+        Set pr to 6
+        Set pd to 8
+        Run gfx fill circle aa with ctx, cx, (cy minus pd), pr, (result of gfx rgb with (255, 149, 0)), 220
+        Run gfx fill circle aa with ctx, (cx plus 6), (cy minus 6), pr, (result of gfx rgb with (255, 204, 0)), 215
+        Run gfx fill circle aa with ctx, (cx plus pd), cy, pr, (result of gfx rgb with (52, 199, 89)), 220
+        Run gfx fill circle aa with ctx, (cx plus 6), (cy plus 6), pr, (result of gfx rgb with (50, 173, 230)), 215
+        Run gfx fill circle aa with ctx, cx, (cy plus pd), pr, (result of gfx rgb with (0, 122, 255)), 225
+        Run gfx fill circle aa with ctx, (cx minus 6), (cy plus 6), pr, (result of gfx rgb with (88, 86, 214)), 215
+        Run gfx fill circle aa with ctx, (cx minus pd), cy, pr, (result of gfx rgb with (175, 82, 222)), 220
+        Run gfx fill circle aa with ctx, (cx minus 6), (cy minus 6), pr, (result of gfx rgb with (255, 59, 48)), 220
+        Run gfx fill circle aa with ctx, cx, cy, 4, white, 245
+    Otherwise if kind is 9
+        # FlowWord: Glossy Royal-to-Cobalt Apple Blue 3D Squircle with Crisp White 'W' & Document Lines
+        Run gfx draw squircle3d with ctx, ix, iy, sz, 36, 136, 255, 14, 72, 188
+        # Subtle layered document sheet lines on right half
+        Run gfx fill rrect alpha with ctx, (cx plus 2), (iy plus 11), (result of bshr with (sz, 1) minus 8), 3, white, 180
+        Run gfx fill rrect alpha with ctx, (cx plus 2), (iy plus 18), (result of bshr with (sz, 1) minus 8), 3, white, 180
+        Run gfx fill rrect alpha with ctx, (cx plus 2), (iy plus 25), (result of bshr with (sz, 1) minus 10), 3, white, 180
+        Run gfx fill rrect alpha with ctx, (cx plus 2), (iy plus 32), (result of bshr with (sz, 1) minus 12), 3, white, 160
+        # Crisp white 'W' badge on left-center
+        Run gfx draw thick line with ctx, (ix plus 8), (iy plus 13), (ix plus 12), (iy plus sz minus 12), white
+        Run gfx draw thick line with ctx, (ix plus 12), (iy plus sz minus 12), (ix plus 16), (iy plus 19), white
+        Run gfx draw thick line with ctx, (ix plus 16), (iy plus 19), (ix plus 20), (iy plus sz minus 12), white
+        Run gfx draw thick line with ctx, (ix plus 20), (iy plus sz minus 12), (ix plus 24), (iy plus 13), white
     Otherwise
         # Launchpad: Clean Frosted White Squircle with 3x3 Colorful macOS App Tiles
         Run gfx draw squircle3d with ctx, ix, iy, sz, 248, 250, 255, 218, 226, 240
@@ -210,17 +237,17 @@ Define ui draw macos dock with ctx as whole number and view id as whole number
     Set my to result of mem read u64 with (bss plus 287496)
     Set hov idx to result of mem read u64 with (uist plus 80)
 
-    # 7 Dock icons (Launchpad, Files, Browser, FlowGuard, Notes, Settings | Trash)
-    Set dx to 218
+    # 9 Dock icons (Launchpad, Files, Browser, FlowGuard, Notes, FlowMedia, FlowWord, Settings | Trash)
+    Set dx to 164
     Set dy to 694
-    Set dw to 588
+    Set dw to 696
     Set dh to 64
     Run gfx draw crystal glass with ctx, dx, dy, dw, dh, 52, do blur
 
     Set i to 0
-    While i is below 7
-        Set ix to dx plus 24 plus i multiplied by 74
-        If i is 6
+    While i is below 9
+        Set ix to dx plus 22 plus i multiplied by 72
+        If i is 8
             # Vertical divider before Trash Bin (#16)
             Run gfx fill rect alpha with ctx, (ix minus 10), (dy plus 12), 1, 40, (result of gfx rgb with (255, 255, 255)), 145
             Increase ix by 8
@@ -253,8 +280,12 @@ Define ui draw macos dock with ctx as whole number and view id as whole number
         Otherwise if i is 4
             Set gk to 3
         Otherwise if i is 5
-            Set gk to 4
+            Set gk to 8
         Otherwise if i is 6
+            Set gk to 9
+        Otherwise if i is 7
+            Set gk to 4
+        Otherwise if i is 8
             Set gk to 6
         End if
         Run ui draw app glyph with ctx, ix, iy, sz, gk
@@ -263,15 +294,17 @@ Define ui draw macos dock with ctx as whole number and view id as whole number
         Set active to 0
         If i is 1 and (view id is 2 or view id is 5)
             Set active to 1
-        Otherwise if i is 2 and view id is 0
+        Otherwise if i is 2 and (view id is 0 or view id is 6)
             Set active to 1
         Otherwise if i is 3 and view id is 1
             Set active to 1
         Otherwise if i is 4 and view id is 4
             Set active to 1
-        Otherwise if i is 5 and view id is 3
+        Otherwise if i is 5 and view id is 7
             Set active to 1
-        Otherwise if i is 2 and view id is 6
+        Otherwise if i is 6 and view id is 8
+            Set active to 1
+        Otherwise if i is 7 and view id is 3
             Set active to 1
         End if
         If active is 1
@@ -292,6 +325,10 @@ Define ui draw macos dock with ctx as whole number and view id as whole number
             Otherwise if i is 4
                 Run ui w tooltip with ctx, tcx, (dy minus 32), "Notes"
             Otherwise if i is 5
+                Run ui w tooltip with ctx, tcx, (dy minus 32), "FlowMedia"
+            Otherwise if i is 6
+                Run ui w tooltip with ctx, tcx, (dy minus 32), "FlowWord"
+            Otherwise if i is 7
                 Run ui w tooltip with ctx, tcx, (dy minus 32), "Settings"
             Otherwise
                 Run ui w tooltip with ctx, tcx, (dy minus 32), "Trash (1 item)"
@@ -387,6 +424,8 @@ Define ui render homescreen with ctx as whole number and ks as whole number and 
     Run ui draw desktop icon with ctx, (result of mem read u64 with (ip4 plus 0)), (result of mem read u64 with (ip4 plus 8)), 4, "Settings"
     Set ip5 to uist plus 2048 plus 320
     Run ui draw desktop icon with ctx, (result of mem read u64 with (ip5 plus 0)), (result of mem read u64 with (ip5 plus 8)), 5, "Calculator"
+    Run ui draw desktop icon with ctx, 842, 144, 8, "FlowMedia"
+    Run ui draw desktop icon with ctx, 842, 240, 9, "FlowWord"
 
     # Right-Side Glass Desktop Widgets (#26-#30)
     Run ui draw desktop widgets with ctx, uist

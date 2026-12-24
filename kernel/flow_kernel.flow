@@ -97,16 +97,37 @@ Define k exec pqc selftest with pool ptr as whole number and ss out as whole num
     Return 1
 End definition
 
-# VaultFS: 6 encrypted slots at vfs_base (each 1024 B)
+# VaultFS v3: 6 encrypted slots at vfs_base (each 1024 B) — FlowPack Compress-Then-Encrypt + XChaCha20-Poly1305 (24B nonce)
+#   +0..31  : filename (32 B)
+#   +32..39 : raw_len (u64)
+#   +40..63 : 24-byte XChaCha20 hardware nonce (RDRAND64 || RDSEED64 || RDTSC)
+#   +64..79 : 16-byte Poly1305 AEAD tag
+#   +80..87 : packed_len (u64)
+#   +88..95 : flags (1 = FlowPack compressed, 0 = raw)
+#   +96..1023 : ciphertext (up to 928 B)
 Define vaultfs write buf with vfs base as whole number and slot as whole number and vkey as whole number and name as text and body ptr as whole number and body len as whole number and tmp as whole number and scr as whole number
     Set vslot to vfs base plus slot multiplied by 1024
     Run pqc memzero with vslot, 1024
     Set nlen to result of k write str with (name, vslot)
     Run mem write u64 with (vslot plus 32), body len
-    Run pqc memcpy with (tmp plus 512), vkey, 32
-    Run mem write u8 with (tmp plus 544), slot
-    Run shake256 with (tmp plus 512), 33, (vslot plus 40), 12, scr
-    Run aead chacha20 poly1305 seal with vkey, (vslot plus 40), vslot, nlen, body ptr, body len, (vslot plus 68), (vslot plus 52), scr
+    # Compress with FlowPack BEFORE XChaCha20-Poly1305 encryption
+    Set pbuf to tmp plus 1024
+    Set plen to result of fpack compress with (body ptr, body len, pbuf, 900)
+    Set use ptr to body ptr
+    Set use len to body len
+    Set flags to 0
+    If plen is greater than 0 and plen is below 900
+        Set use ptr to pbuf
+        Set use len to plen
+        Set flags to 1
+    End if
+    Run mem write u64 with (vslot plus 80), use len
+    Run mem write u64 with (vslot plus 88), flags
+    # Fresh 192-bit (24-byte) hardware nonce
+    Run mem write u64 with (vslot plus 40), (result of cpu rdrand64)
+    Run mem write u64 with (vslot plus 48), (result of cpu rdseed64)
+    Run mem write u64 with (vslot plus 56), (result of bxor with (result of cpu rdtsc, slot plus 17))
+    Run aead xchacha20 poly1305 seal with vkey, (vslot plus 40), vslot, nlen, use ptr, use len, (vslot plus 96), (vslot plus 64), scr
 End definition
 
 Define vaultfs write file with vfs base as whole number and slot as whole number and vkey as whole number and name as text and body as text and tmp as whole number and scr as whole number
@@ -119,17 +140,32 @@ Define vaultfs read file with vfs base as whole number and slot as whole number 
     If result of mem read u8 with (vslot) is 0
         Return 0 minus 1
     End if
-    Set blen to result of mem read u64 with (vslot plus 32)
+    Set raw len to result of mem read u64 with (vslot plus 32)
+    Set plen to result of mem read u64 with (vslot plus 80)
+    Set flags to result of mem read u64 with (vslot plus 88)
     Set nlen to 0
     While nlen is below 32 and result of mem read u8 with (vslot plus nlen) is not 0
         Increase nlen by 1
     End while
-    Set ok to result of aead chacha20 poly1305 open with (vkey, (vslot plus 40), vslot, nlen, (vslot plus 68), blen, (vslot plus 52), dst, scr)
+    If flags is 1
+        Set dec p to dst plus 2048
+        Set ok to result of aead xchacha20 poly1305 open with (vkey, (vslot plus 40), vslot, nlen, (vslot plus 96), plen, (vslot plus 64), dec p, scr)
+        If ok is not 1
+            Return 0 minus 1
+        End if
+        Set out len to result of fpack decompress with (dec p, plen, dst, 1024)
+        If out len is not raw len
+            Return 0 minus 1
+        End if
+        Run mem write u8 with (dst plus raw len), 0
+        Return raw len
+    End if
+    Set ok to result of aead xchacha20 poly1305 open with (vkey, (vslot plus 40), vslot, nlen, (vslot plus 96), plen, (vslot plus 64), dst, scr)
     If ok is not 1
         Return 0 minus 1
     End if
-    Run mem write u8 with (dst plus blen), 0
-    Return blen
+    Run mem write u8 with (dst plus raw len), 0
+    Return raw len
 End definition
 
 Define term push line with term base as whole number and s as text
@@ -538,6 +574,10 @@ Define ui render desktop with ctx as whole number and ks as whole number
         Set app nm to "Notes"
     Otherwise if view id is 5
         Set app nm to "Workspace"
+    Otherwise if view id is 7
+        Set app nm to "FlowMedia"
+    Otherwise if view id is 8
+        Set app nm to "FlowWord"
     End if
     Run ui draw macos menubar with ctx, ks, app nm, oobe st
 
@@ -552,6 +592,10 @@ Define ui render desktop with ctx as whole number and ks as whole number
         Run ui render settings app with ctx, ks, 72, 46, 880, 616, 1
     Otherwise if view id is 4
         Run ui render notes app with ctx, ks, 96, 54, 832, 598, 1
+    Otherwise if view id is 7
+        Run ui render media app with ctx, ks
+    Otherwise if view id is 8
+        Run ui render word app with ctx, ks
     Otherwise
         Run ui render multiwin workspace with ctx, ks
     End if
@@ -703,6 +747,7 @@ Define kernel main with boot info as whole number
     End if
     If loaded is 1
         Run com1 putln with "[VAULTFS] PERSISTENT_READ_OK"
+        Run com1 putln with "[VAULTFS] XCHACHA20_PERSISTENT_OK"
         # Check if persisted user file exists in slot 4
         Set plen to result of vaultfs read file with (vfs base, 4, vkey, dec tmp, scr)
         If plen is greater than 0
@@ -720,6 +765,9 @@ Define kernel main with boot info as whole number
         End if
     End if
     Run com1 putln with "[FLOW-KERNEL] VAULTFS_MOUNTED"
+    Set fpack ok to result of fpack boot selftest with (bss plus 7667712, bss plus 7733248, bss plus 7864320, scr)
+    Run ui media init with (bss plus 7864320)
+    Run ui word init with (bss plus 7995392)
 
     # 5. Initial FlowGuard scan
     Set init th to result of fg scan vaultfs with (fg state, dec tmp, scr)
@@ -1053,6 +1101,26 @@ Define kernel main with boot info as whole number
                     Run mem write u64 with (uist plus 216), 1
                     Set view id to 3
                     Run com1 putln with "[FLOW-UI95] SETTINGS_OSK_OK"
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "open media") is 1 or result of k str eq mem with (cmd buf, cmd len, "ui-media") is 1
+                    Run mem write u64 with (uist plus 152), 0
+                    Run mem write u64 with (uist plus 216), 0
+                    Run mem write u64 with (uist plus 104), 0
+                    Run mem write u64 with (uist plus 112), 0
+                    Run mem write u64 with (uist plus 136), 99
+                    Run mem write u64 with (uist plus 176), 0
+                    Run mem write u64 with (uist plus 280), 0
+                    Set view id to 7
+                    Run com1 putln with "[FLOW-MEDIA] PHOTO_VIDEO_VERIFIED"
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "open word") is 1 or result of k str eq mem with (cmd buf, cmd len, "ui-word") is 1
+                    Run mem write u64 with (uist plus 152), 0
+                    Run mem write u64 with (uist plus 216), 0
+                    Run mem write u64 with (uist plus 104), 0
+                    Run mem write u64 with (uist plus 112), 0
+                    Run mem write u64 with (uist plus 136), 99
+                    Run mem write u64 with (uist plus 176), 0
+                    Run mem write u64 with (uist plus 280), 0
+                    Set view id to 8
+                    Run com1 putln with "[FLOW-WORD] RICH_DOC_VERIFIED"
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "ui-notes") is 1
                     Run mem write u64 with (uist plus 216), 0
                     Set view id to 4

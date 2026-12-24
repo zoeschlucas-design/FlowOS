@@ -261,6 +261,35 @@ Define exec pqc tests returning whole number
         Increase fails by 1
     End if
 
+
+    # --- Test 14: IETF draft-irtf-cfrg-xchacha Section A.3.1 XChaCha20-Poly1305 ---
+    Set xck to base plus 82000
+    Set xcn to base plus 82064
+    Set xca to base plus 82128
+    Set xcp to base plus 82192
+    Set xcc to base plus 82368
+    Set xct to base plus 82560
+    Set xcd to base plus 82624
+    Set dummy1 to result of parse hex mem with ("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f", xck)
+    Set dummy2 to result of parse hex mem with ("404142434445464748494a4b4c4d4e4f5051525354555657", xcn)
+    Set dummy3 to result of parse hex mem with ("50515253c0c1c2c3c4c5c6c7", xca)
+    Set xplen to result of write str mem with ("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.", xcp)
+    Run aead xchacha20 poly1305 seal with xck, xcn, xca, 12, xcp, xplen, xcc, xct, scr
+    Set xct hex to result of mem hex str with (xct, 16)
+    Set xcc hex to result of mem hex str with (xcc, xplen)
+    Set xexp ct to "bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb731c7f1b0b4aa6440bf3a82f4eda7e39ae64c6708c54c216cb96b72e1213b4522f8c9ba40db5d945b11b69b982c1bb9e3f3fac2bc369488f76b2383565d3fff921f9664c97637da9768812f615c68b13b52e"
+    Set xok to result of aead xchacha20 poly1305 open with (xck, xcn, xca, 12, xcc, xplen, xct, xcd, scr)
+    Set xeq to result of pqc ct eq with (xcp, xcd, xplen)
+    # Tamper test: flip 1 bit in ciphertext and verify open rejects
+    Run mem write u8 with (xcc plus 7), (result of bxor with (result of mem read u8 with (xcc plus 7), 1))
+    Set xbad to result of aead xchacha20 poly1305 open with (xck, xcn, xca, 12, xcc, xplen, xct, xcd, scr)
+    If xct hex is "c0875924c1c7987947deafd8780acf49" and xcc hex is xexp ct and xok is 1 and xeq is 1 and xbad is 0
+        Say "PASS TEST14_XCHACHA20_POLY1305_IETF"
+    Otherwise
+        Say "FAIL TEST14_XCHACHA20_POLY1305_IETF tag=" followed by xct hex
+        Increase fails by 1
+    End if
+
     If fails is 0
         Say "ALL_PQC_TESTS_PASSED"
     Otherwise

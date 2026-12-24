@@ -329,8 +329,9 @@ wait_marker("[FLOWGUARD] FLOWGUARD_THREAT_QUARANTINED", 15.0)
 type_cmd("ps")
 wait_marker("[FLOW-KERNEL] PS_5_TASKS_ACTIVE", 15.0)
 type_cmd("open guard")
-time.sleep(0.4)
+time.sleep(1.0)
 send_mon("screendump build/verify/flow-guard-view.ppm")
+time.sleep(0.3)
 
 # 6. FlowOS v0.6 95-Element UI Verification & Showcases!
 type_cmd("ui-overlays")
@@ -352,11 +353,22 @@ type_cmd("ui-verify-95")
 wait_marker("[FLOW-UI95] ALL_95_ELEMENTS_VERIFIED", 25.0)
 time.sleep(0.4)
 
+# 7. FlowOS v0.7 FlowMedia & FlowWord Verification & Screenshots!
+type_cmd("open media")
+wait_marker("[FLOW-MEDIA] PHOTO_VIDEO_VERIFIED", 15.0)
+time.sleep(0.5)
+send_mon("screendump build/verify/flow-media-player.ppm")
+
+type_cmd("open word")
+wait_marker("[FLOW-WORD] RICH_DOC_VERIFIED", 15.0)
+time.sleep(0.5)
+send_mon("screendump build/verify/flow-word-editor.ppm")
+
 
 send_mon("quit")
 s.close()
 
-for name in ("flow-bios-boot", "flow-boot-splash", "flow-oobe-setup", "flow-home-screen", "flow-overlays", "flow-mission-control", "flow-browser-live", "flow-browser-lab", "flow-desktop-boot", "flow-guard-view", "flow-settings-guard"):
+for name in ("flow-bios-boot", "flow-boot-splash", "flow-oobe-setup", "flow-home-screen", "flow-overlays", "flow-mission-control", "flow-browser-live", "flow-browser-lab", "flow-desktop-boot", "flow-guard-view", "flow-settings-guard", "flow-media-player", "flow-word-editor"):
     ppm = f"build/verify/{name}.ppm"
     png = f"docs/verification/{name}.png"
     if os.path.exists(ppm):
@@ -367,7 +379,7 @@ PYEOF
 wait "$QEMU_PID" 2>/dev/null || true
 QEMU_PID=""
 
-for m in     "[FLOW-BIOS] PQC_SIG_VERIFIED"     "[FLOW-KERNEL] GDT_LOADED_OK"     "[FLOW-KERNEL] IDT_LOADED_OK"     "[FLOW-KERNEL] PAGING_CR3_VERIFIED"     "[FLOW-KERNEL] SCHEDULER_TASKS_READY"     "[FLOW-NET] NIC_E1000_READY"     "[FLOW-NET] DNS_RESOLVED"     "[FLOW-TLS] PQC_HANDSHAKE_OK"     "[FLOW-BROWSER] HTTPS_PQC_200_RENDERED"     "[FLOW-OOBE] FIRST_BOOT_SETUP_STARTED"     "[FLOW-OOBE] SETUP_COMPLETE_SAVED"     "[FLOW-UI] HOME_SCREEN_RENDERED"     "[VAULTFS] DISK_SAVED_OK"     "[FLOWGUARD] EXEC_BLOCKED_UNSIGNED"     "[FLOWGUARD] FLOWGUARD_THREAT_QUARANTINED"     "[FLOW-KERNEL] PS_5_TASKS_ACTIVE" "[FLOW-TLS] TLS13_HANDSHAKE_OK" "[FLOW-TLS] TLS13_LIVE_INTERNET_OK" "[FLOW-BROWSER] LIVE_PAGE_RENDERED" "[FLOW-CSS] STYLES_APPLIED_OK" "[FLOW-JS] SCRIPT_EXECUTED_OK" "[FLOW-UI] ANIM_TRANSITION_OK" "[FLOW-BIOS] BOOT_SPLASH_RENDERED" "[FLOW-UI95] THEME_ENGINE_READY" "[FLOW-UI95] ALL_95_ELEMENTS_VERIFIED"; do
+for m in     "[FLOW-BIOS] PQC_SIG_VERIFIED"     "[FLOW-KERNEL] GDT_LOADED_OK"     "[FLOW-KERNEL] IDT_LOADED_OK"     "[FLOW-KERNEL] PAGING_CR3_VERIFIED"     "[FLOW-KERNEL] SCHEDULER_TASKS_READY"     "[FLOW-NET] NIC_E1000_READY"     "[FLOW-NET] DNS_RESOLVED"     "[FLOW-TLS] PQC_HANDSHAKE_OK"     "[FLOW-BROWSER] HTTPS_PQC_200_RENDERED"     "[FLOW-OOBE] FIRST_BOOT_SETUP_STARTED"     "[FLOW-OOBE] SETUP_COMPLETE_SAVED"     "[FLOW-UI] HOME_SCREEN_RENDERED"     "[VAULTFS] DISK_SAVED_OK"     "[FLOWGUARD] EXEC_BLOCKED_UNSIGNED"     "[FLOWGUARD] FLOWGUARD_THREAT_QUARANTINED"     "[FLOW-KERNEL] PS_5_TASKS_ACTIVE" "[FLOW-TLS] TLS13_HANDSHAKE_OK" "[FLOW-TLS] TLS13_LIVE_INTERNET_OK" "[FLOW-BROWSER] LIVE_PAGE_RENDERED" "[FLOW-CSS] STYLES_APPLIED_OK" "[FLOW-JS] SCRIPT_EXECUTED_OK" "[FLOW-UI] ANIM_TRANSITION_OK" "[FLOW-BIOS] BOOT_SPLASH_RENDERED" "[FLOW-UI95] THEME_ENGINE_READY" "[FLOW-UI95] ALL_95_ELEMENTS_VERIFIED" "[FLOW-PACK] DEDUP_OK" "[FLOW-PACK] COMPRESS_RATIO_OK" "[FLOW-IMG] LOSSLESS_ROUNDTRIP_OK" "[FLOW-VID] PLAYBACK_DECODE_OK" "[FLOW-MEDIA] PHOTO_VIDEO_VERIFIED" "[FLOW-WORD] RICH_DOC_VERIFIED"; do
     grep -Fq "$m" "$SERIAL1" || { echo "FAIL: Boot #1 missing $m"; cat "$SERIAL1"; exit 1; }
 done
 echo "PASS: Boot #1 verified ALL Milestone 1–4 proofs!"
@@ -432,6 +444,7 @@ wait "$QEMU_PID" 2>/dev/null || true
 QEMU_PID=""
 
 grep -Fq '[VAULTFS] PERSISTENT_READ_OK' "$SERIAL2" || { echo "FAIL: Boot #2 missing PERSISTENT_READ_OK"; cat "$SERIAL2"; exit 1; }
+grep -Fq '[VAULTFS] XCHACHA20_PERSISTENT_OK' "$SERIAL2" || { echo "FAIL: Boot #2 missing XCHACHA20_PERSISTENT_OK"; cat "$SERIAL2"; exit 1; }
 grep -Fq '[VAULTFS] PERSISTED_USER_FILE_VERIFIED' "$SERIAL2" || { echo "FAIL: Boot #2 missing PERSISTED_USER_FILE_VERIFIED"; cat "$SERIAL2"; exit 1; }
 grep -Fq '[FLOW-OOBE] LOCK_SCREEN_SHOWN' "$SERIAL2" || { echo "FAIL: Boot #2 missing LOCK_SCREEN_SHOWN"; cat "$SERIAL2"; exit 1; }
 grep -Fq '[FLOW-OOBE] LOCK_SCREEN_UNLOCKED' "$SERIAL2" || { echo "FAIL: Boot #2 missing LOCK_SCREEN_UNLOCKED"; cat "$SERIAL2"; exit 1; }
