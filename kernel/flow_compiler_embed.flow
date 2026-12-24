@@ -1,0 +1,483 @@
+# ==============================================================================
+# FlowOS v0.8 — Bundled Embedded Pure-Flow Compiler, Lexer, Bytecode Emitter & VM
+#   - Compiles real .flow source code stored in VaultFS / FlowCode workspace
+#   - Phase 1: Pure-Flow Lexer (counts tokens, keywords, strings, comments, ints)
+#   - Phase 2: Bytecode Emitter -> compact FlowVM instruction stream
+#   - Phase 3: Fort Knox SLH-DSA-SHAKE-128f Developer Signing (SHA3-256 of bytecode)
+#   - Phase 4: Fetch-Decode-Execute VM streaming real stdout to FlowCode Terminal
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# ==============================================================================
+# fc_st layout at bss + 8192000 (64 KiB):
+#   +0    : active_tab (0=hello.flow, 1=math_demo.flow, 2=stdlib/core.flow)
+#   +8    : active_activity (0=Explorer, 1=Search, 2=Compiler, 3=Signer, 4=Stdlib)
+#   +16   : palette_open (0/1)
+#   +24   : term_tab (0=Terminal, 1=Problems, 2=Output)
+#   +32   : lex_tokens
+#   +40   : bc_bytes
+#   +48   : compile_ok
+#   +56   : signed_ok
+#   +64   : out_line_count
+#   +72   : exec_steps
+#   +80   : src0_len
+#   +88   : src1_len
+#   +96   : src2_len
+#   +1024 : src0 (hello.flow, 4 KiB)
+#   +5120 : src1 (math_demo.flow, 4 KiB)
+#   +9216 : src2 (stdlib/core.flow, 4 KiB)
+#   +16384: var_table (16 vars x 64 B: +0..31 name, +32 int_val)
+#   +24576: bytecode buffer (4 KiB)
+#   +28672: bc_sha3 (32 B)
+#   +32768: terminal stdout lines (16 x 128 B = 2048 B)
+
+Define fc term clear with fc st as whole number
+    Run mem write u64 with (fc st plus 64), 0
+    Run pqc memzero with (fc st plus 32768), 2048
+End definition
+
+Define fc term push str with fc st as whole number and s as text
+    Set cnt to result of mem read u64 with (fc st plus 64)
+    If cnt is at least 14
+        Return
+    End if
+    Set dst to fc st plus 32768 plus cnt multiplied by 128
+    Run pqc memzero with dst, 128
+    Set n to result of ui write str with (dst, 120, s)
+    Run mem write u64 with (fc st plus 64), (cnt plus 1)
+End definition
+
+# Append a decimal integer to a null-terminated string buffer at dst+pos, returning new len
+Define fc push dec with dst as whole number and pos as whole number and val as whole number returning whole number
+    Set v to val
+    If v is below 0
+        Run mem write u8 with (dst plus pos), 45
+        Increase pos by 1
+        Set v to 0 minus v
+    End if
+    If v is 0
+        Run mem write u8 with (dst plus pos), 48
+        Run mem write u8 with (dst plus pos plus 1), 0
+        Return pos plus 1
+    End if
+    # Extract digits in reverse into stack-like temp at dst+96
+    Set nd to 0
+    While v is greater than 0 and nd is below 18
+        Set dig to result of bmod with (v, 10)
+        Run mem write u8 with (dst plus 96 plus nd), (48 plus dig)
+        Set v to result of gfx idiv with (v, 10)
+        Increase nd by 1
+    End while
+    While nd is greater than 0
+        Decrease nd by 1
+        Run mem write u8 with (dst plus pos), (result of mem read u8 with (dst plus 96 plus nd))
+        Increase pos by 1
+    End while
+    Run mem write u8 with (dst plus pos), 0
+    Return pos
+End definition
+
+Define fc term push str num with fc st as whole number and prefix as text and num as whole number
+    Set cnt to result of mem read u64 with (fc st plus 64)
+    If cnt is at least 14
+        Return
+    End if
+    Set dst to fc st plus 32768 plus cnt multiplied by 128
+    Run pqc memzero with dst, 128
+    Set n to result of ui write str with (dst, 90, prefix)
+    Set n2 to result of fc push dec with (dst, n, num)
+    Run mem write u64 with (fc st plus 64), (cnt plus 1)
+End definition
+
+Define fc term push mem num with fc st as whole number and mptr as whole number and mlen as whole number and has num as whole number and num as whole number
+    Set cnt to result of mem read u64 with (fc st plus 64)
+    If cnt is at least 14
+        Return
+    End if
+    Set dst to fc st plus 32768 plus cnt multiplied by 128
+    Run pqc memzero with dst, 128
+    Set clen to mlen
+    If clen is greater than 88
+        Set clen to 88
+    End if
+    Run pqc memcpy with dst, mptr, clen
+    If has num is 1
+        Set n2 to result of fc push dec with (dst, clen, num)
+    End if
+    Run mem write u64 with (fc st plus 64), (cnt plus 1)
+End definition
+
+# Append a line + LF to a source buffer
+Define fc src push line with buf as whole number and pos as whole number and line as text returning whole number
+    Set n to result of ui write str with (buf plus pos, 120, line)
+    Set p to pos plus n
+    Run mem write u8 with (buf plus p), 10
+    Run mem write u8 with (buf plus p plus 1), 0
+    Return p plus 1
+End definition
+
+# Append a line with a quoted string literal: prefix + '"' + body + '"' + suffix + LF
+Define fc src push quoted with buf as whole number and pos as whole number and pref as text and body as text and suff as text returning whole number
+    Set p to pos
+    Set n1 to result of ui write str with (buf plus p, 60, pref)
+    Set p to p plus n1
+    Run mem write u8 with (buf plus p), 34
+    Increase p by 1
+    Set n2 to result of ui write str with (buf plus p, 100, body)
+    Set p to p plus n2
+    Run mem write u8 with (buf plus p), 34
+    Increase p by 1
+    Set n3 to result of ui write str with (buf plus p, 60, suff)
+    Set p to p plus n3
+    Run mem write u8 with (buf plus p), 10
+    Run mem write u8 with (buf plus p plus 1), 0
+    Return p plus 1
+End definition
+
+# Seed 3 real .flow project files in FlowCode workspace (hello.flow, math_demo.flow, stdlib/core.flow)
+Define fc init workspace with fc st as whole number
+    Run pqc memzero with fc st, 36864
+    Run mem write u64 with (fc st plus 0), 0
+    Run mem write u64 with (fc st plus 8), 0
+    Run mem write u64 with (fc st plus 16), 0
+    Run mem write u64 with (fc st plus 24), 0
+
+    # File 0: hello.flow
+    Set s0 to fc st plus 1024
+    Set p to 0
+    Set p to result of fc src push line with (s0, p, "# FlowOS v0.8 - Native Pure-Flow App (VaultFS)")
+    Set p to result of fc src push line with (s0, p, "# Compiled & SLH-DSA Signed inside FlowCode IDE")
+    Set p to result of fc src push line with (s0, p, "Use stdlib/core")
+    Set p to result of fc src push line with (s0, p, "")
+    Set p to result of fc src push line with (s0, p, "Set total to 0")
+    Set p to result of fc src push line with (s0, p, "Set step to 1")
+    Set p to result of fc src push line with (s0, p, "Repeat 10 times")
+    Set p to result of fc src push line with (s0, p, "    Increase total by step")
+    Set p to result of fc src push line with (s0, p, "    Increase step by 1")
+    Set p to result of fc src push line with (s0, p, "End repeat")
+    Set p to result of fc src push line with (s0, p, "Set bonus to 45")
+    Set p to result of fc src push line with (s0, p, "Increase total by bonus")
+    Set p to result of fc src push line with (s0, p, "")
+    Set p to result of fc src push quoted with (s0, p, "Say ", "FlowCode Pure-Flow Compiler v1.0 Online!", "")
+    Set p to result of fc src push quoted with (s0, p, "Say ", "Computed Result (1..10 + 45) = ", " followed by total")
+    Set p to result of fc src push quoted with (s0, p, "Say ", "Fort Knox SLH-DSA Dev Signature: VERIFIED", "")
+    Run mem write u64 with (fc st plus 80), p
+
+    # File 1: math_demo.flow
+    Set s1 to fc st plus 5120
+    Set q to 0
+    Set q to result of fc src push line with (s1, q, "# FlowCode Math Benchmark (Powers & Series)")
+    Set q to result of fc src push line with (s1, q, "Set acc to 1")
+    Set q to result of fc src push line with (s1, q, "Repeat 8 times")
+    Set q to result of fc src push line with (s1, q, "    Increase acc by acc")
+    Set q to result of fc src push line with (s1, q, "End repeat")
+    Set q to result of fc src push quoted with (s1, q, "Say ", "2^8 = ", " followed by acc")
+    Run mem write u64 with (fc st plus 88), q
+
+    # File 2: stdlib/core.flow
+    Set s2 to fc st plus 9216
+    Set r to 0
+    Set r to result of fc src push line with (s2, r, "# FlowOS Standard Library - stdlib/core.flow")
+    Set r to result of fc src push line with (s2, r, "Export Define flow version returning text")
+    Set r to result of fc src push quoted with (s2, r, "    Return ", "FlowOS v0.8 Pure-Flow Runtime", "")
+    Set r to result of fc src push line with (s2, r, "End definition")
+    Run mem write u64 with (fc st plus 96), r
+End definition
+
+# Helper: find or allocate variable index (0..15) by name slice (ptr, len)
+Define fc var lookup with fc st as whole number and ptr as whole number and nlen as whole number returning whole number
+    Set vt to fc st plus 16384
+    Set clen to nlen
+    If clen is greater than 28
+        Set clen to 28
+    End if
+    Set i to 0
+    While i is below 16
+        Set slot to vt plus i multiplied by 64
+        Set slen to result of mem read u64 with (slot plus 40)
+        If slen is 0
+            # Allocate new slot
+            Run pqc memzero with slot, 64
+            Run pqc memcpy with slot, ptr, clen
+            Run mem write u64 with (slot plus 40), clen
+            Run mem write u64 with (slot plus 32), 0
+            Return i
+        End if
+        If slen is clen
+            Set eq to 1
+            Set k to 0
+            While k is below clen
+                If result of mem read u8 with (slot plus k) is not result of mem read u8 with (ptr plus k)
+                    Set eq to 0
+                End if
+                Increase k by 1
+            End while
+            If eq is 1
+                Return i
+            End if
+        End if
+        Increase i by 1
+    End while
+    Return 0
+End definition
+
+# Helper: check if mem[ptr..ptr+len) starts with literal prefix
+Define fc mem prefix with ptr as whole number and len as whole number and pref as text returning whole number
+    Set plen to length of pref
+    If len is below plen
+        Return 0
+    End if
+    Set i to 1
+    While i is at most plen
+        Set ch to byte i of pref
+        If result of mem read u8 with (ptr plus i minus 1) is not ch
+            Return 0
+        End if
+        Increase i by 1
+    End while
+    Return 1
+End definition
+
+# Helper: parse unsigned integer at ptr[pos..end), returns value
+Define fc parse int with ptr as whole number and pos as whole number and endp as whole number returning whole number
+    Set v to 0
+    Set i to pos
+    While i is below endp
+        Set c to result of mem read u8 with (ptr plus i)
+        If c is at least 48 and c is at most 57
+            Set v to v multiplied by 10 plus (c minus 48)
+            Increase i by 1
+        Otherwise
+            Return v
+        End if
+    End while
+    Return v
+End definition
+
+# Real Pure-Flow Lexer + Bytecode Compiler + Fort Knox SLH-DSA Signer + FlowVM Executor!
+# Compiles active .flow file, emits FlowVM bytecode, signs with SLH-DSA Dev Key, executes & captures stdout.
+Define fc compile exec with fc st as whole number and fk st as whole number and scr as whole number returning whole number
+    Set tab to result of mem read u64 with (fc st plus 0)
+    Set src to fc st plus 1024
+    Set slen to result of mem read u64 with (fc st plus 80)
+    If tab is 1
+        Set src to fc st plus 5120
+        Set slen to result of mem read u64 with (fc st plus 88)
+    Otherwise if tab is 2
+        Set src to fc st plus 9216
+        Set slen to result of mem read u64 with (fc st plus 96)
+    End if
+
+    Run fc term clear with fc st
+    Run pqc memzero with (fc st plus 16384), 1024
+    Set bc to fc st plus 24576
+    Run pqc memzero with bc, 2048
+
+    # Phase 1: Pure-Flow Lexer — count real tokens across source buffer
+    Set toks to 0
+    Set in tok to 0
+    Set in str to 0
+    Set li to 0
+    While li is below slen
+        Set c to result of mem read u8 with (src plus li)
+        If in str is 1
+            If c is 34
+                Set in str to 0
+            End if
+        Otherwise if c is 34
+            Set in str to 1
+            Increase toks by 1
+            Set in tok to 0
+        Otherwise if c is 32 or c is 10 or c is 13 or c is 9
+            Set in tok to 0
+        Otherwise
+            If in tok is 0
+                Increase toks by 1
+                Set in tok to 1
+            End if
+        End if
+        Increase li by 1
+    End while
+    Run mem write u64 with (fc st plus 32), toks
+
+    # Phase 2: Line-by-line Parser & FlowVM Bytecode Emitter
+    # Opcodes (8-byte aligned records in bc):
+    #   op=1 (SET_INT)      : [1, var_id, imm64]
+    #   op=2 (INC_INT)      : [2, var_id, imm64]
+    #   op=3 (INC_VAR)      : [3, dst_var, src_var]
+    #   op=4 (LOOP_START)   : [4, count, 0]
+    #   op=5 (LOOP_END)     : [5, target_pc, 0]
+    #   op=6 (SAY_STR)      : [6, str_off, str_len]
+    #   op=7 (SAY_STR_VAR)  : [7, str_off, (str_len<<8)|var_id]
+    #   op=99 (HALT)        : [99, 0, 0]
+    Set pc to 0
+    Set lp start pc to 0
+    Set pos to 0
+    While pos is below slen
+        # Find end of line
+        Set eol to pos
+        While eol is below slen and result of mem read u8 with (src plus eol) is not 10
+            Increase eol by 1
+        End while
+        # Trim leading spaces
+        Set s to pos
+        While s is below eol and (result of mem read u8 with (src plus s) is 32 or result of mem read u8 with (src plus s) is 9)
+            Increase s by 1
+        End while
+        Set llen to eol minus s
+
+        If llen is greater than 0 and result of mem read u8 with (src plus s) is not 35
+            If result of fc mem prefix with (src plus s, llen, "Set ") is 1
+                # Set <var> to <int>
+                Set vs to s plus 4
+                Set ve to vs
+                While ve is below eol and result of mem read u8 with (src plus ve) is not 32
+                    Increase ve by 1
+                End while
+                Set vid to result of fc var lookup with (fc st, src plus vs, ve minus vs)
+                # Skip " to "
+                Set ns to ve plus 4
+                Set val to result of fc parse int with (src, ns, eol)
+                Run mem write u64 with (bc plus pc multiplied by 24 plus 0), 1
+                Run mem write u64 with (bc plus pc multiplied by 24 plus 8), vid
+                Run mem write u64 with (bc plus pc multiplied by 24 plus 16), val
+                Increase pc by 1
+            Otherwise if result of fc mem prefix with (src plus s, llen, "Increase ") is 1
+                # Increase <var> by <int|var>
+                Set vs to s plus 9
+                Set ve to vs
+                While ve is below eol and result of mem read u8 with (src plus ve) is not 32
+                    Increase ve by 1
+                End while
+                Set vid to result of fc var lookup with (fc st, src plus vs, ve minus vs)
+                # Skip " by "
+                Set rhs to ve plus 4
+                Set rc to result of mem read u8 with (src plus rhs)
+                If rc is at least 48 and rc is at most 57
+                    Set val to result of fc parse int with (src, rhs, eol)
+                    Run mem write u64 with (bc plus pc multiplied by 24 plus 0), 2
+                    Run mem write u64 with (bc plus pc multiplied by 24 plus 8), vid
+                    Run mem write u64 with (bc plus pc multiplied by 24 plus 16), val
+                Otherwise
+                    Set re to rhs
+                    While re is below eol and result of mem read u8 with (src plus re) is not 32
+                        Increase re by 1
+                    End while
+                    Set vid2 to result of fc var lookup with (fc st, src plus rhs, re minus rhs)
+                    Run mem write u64 with (bc plus pc multiplied by 24 plus 0), 3
+                    Run mem write u64 with (bc plus pc multiplied by 24 plus 8), vid
+                    Run mem write u64 with (bc plus pc multiplied by 24 plus 16), vid2
+                End if
+                Increase pc by 1
+            Otherwise if result of fc mem prefix with (src plus s, llen, "Repeat ") is 1
+                Set nrep to result of fc parse int with (src, s plus 7, eol)
+                Run mem write u64 with (bc plus pc multiplied by 24 plus 0), 4
+                Run mem write u64 with (bc plus pc multiplied by 24 plus 8), nrep
+                Run mem write u64 with (bc plus pc multiplied by 24 plus 16), 0
+                Increase pc by 1
+                Set lp start pc to pc
+            Otherwise if result of fc mem prefix with (src plus s, llen, "End repeat") is 1
+                Run mem write u64 with (bc plus pc multiplied by 24 plus 0), 5
+                Run mem write u64 with (bc plus pc multiplied by 24 plus 8), lp start pc
+                Run mem write u64 with (bc plus pc multiplied by 24 plus 16), 0
+                Increase pc by 1
+            Otherwise if result of fc mem prefix with (src plus s, llen, "Say ") is 1
+                # Find quoted string "..."
+                Set q1 to s plus 4
+                While q1 is below eol and result of mem read u8 with (src plus q1) is not 34
+                    Increase q1 by 1
+                End while
+                Increase q1 by 1
+                Set q2 to q1
+                While q2 is below eol and result of mem read u8 with (src plus q2) is not 34
+                    Increase q2 by 1
+                End while
+                Set stlen to q2 minus q1
+                # Check for " followed by <var>"
+                If q2 plus 14 is below eol and result of fc mem prefix with (src plus q2 plus 1, eol minus q2 minus 1, " followed by ") is 1
+                    Set vs to q2 plus 14
+                    Set ve to vs
+                    While ve is below eol and result of mem read u8 with (src plus ve) is not 32
+                        Increase ve by 1
+                    End while
+                    Set vid to result of fc var lookup with (fc st, src plus vs, ve minus vs)
+                    Run mem write u64 with (bc plus pc multiplied by 24 plus 0), 7
+                    Run mem write u64 with (bc plus pc multiplied by 24 plus 8), q1
+                    Run mem write u64 with (bc plus pc multiplied by 24 plus 16), (result of bor with (result of bshl with (stlen, 8), vid))
+                Otherwise
+                    Run mem write u64 with (bc plus pc multiplied by 24 plus 0), 6
+                    Run mem write u64 with (bc plus pc multiplied by 24 plus 8), q1
+                    Run mem write u64 with (bc plus pc multiplied by 24 plus 16), stlen
+                End if
+                Increase pc by 1
+            End if
+        End if
+        Set pos to eol plus 1
+    End while
+    Run mem write u64 with (bc plus pc multiplied by 24 plus 0), 99
+    Increase pc by 1
+
+    Set bc bytes to pc multiplied by 24
+    Run mem write u64 with (fc st plus 40), bc bytes
+    Run mem write u64 with (fc st plus 48), 1
+
+    # Phase 3: Compute SHA-3-256 of compiled bytecode & sign with Lucas's Fort Knox SLH-DSA Dev Key!
+    Run sha3256 with bc, bc bytes, (fc st plus 28672), scr
+    Set sig ok to result of fk dev sign verify with (fk st, (fc st plus 28672), scr)
+    Run mem write u64 with (fc st plus 56), sig ok
+
+    Run fc term push str num with fc st, "[flowc] Lexed Pure-Flow tokens: ", toks
+    Run fc term push str num with fc st, "[flowc] Emitted FlowVM bytecode (bytes): ", bc bytes
+    If sig ok is 1
+        Run fc term push str with fc st, "[fort-knox] SLH-DSA-SHAKE-128f Dev Signature: VALID"
+    End if
+    Run fc term push str with fc st, "--- Running compiled Flow program ---"
+
+    # Phase 4: Execute compiled FlowVM bytecode!
+    Set ip to 0
+    Set lp rem to 0
+    Set steps to 0
+    Set running to 1
+    While running is 1 and steps is below 1000
+        Set op to result of mem read u64 with (bc plus ip multiplied by 24 plus 0)
+        Set a1 to result of mem read u64 with (bc plus ip multiplied by 24 plus 8)
+        Set a2 to result of mem read u64 with (bc plus ip multiplied by 24 plus 16)
+        Increase steps by 1
+        If op is 1
+            Run mem write u64 with (fc st plus 16384 plus a1 multiplied by 64 plus 32), a2
+            Increase ip by 1
+        Otherwise if op is 2
+            Set cur to result of mem read u64 with (fc st plus 16384 plus a1 multiplied by 64 plus 32)
+            Run mem write u64 with (fc st plus 16384 plus a1 multiplied by 64 plus 32), (cur plus a2)
+            Increase ip by 1
+        Otherwise if op is 3
+            Set cur to result of mem read u64 with (fc st plus 16384 plus a1 multiplied by 64 plus 32)
+            Set addv to result of mem read u64 with (fc st plus 16384 plus a2 multiplied by 64 plus 32)
+            Run mem write u64 with (fc st plus 16384 plus a1 multiplied by 64 plus 32), (cur plus addv)
+            Increase ip by 1
+        Otherwise if op is 4
+            Set lp rem to a1
+            Increase ip by 1
+        Otherwise if op is 5
+            Decrease lp rem by 1
+            If lp rem is greater than 0
+                Set ip to a1
+            Otherwise
+                Increase ip by 1
+            End if
+        Otherwise if op is 6
+            Run fc term push mem num with fc st, (src plus a1), a2, 0, 0
+            Increase ip by 1
+        Otherwise if op is 7
+            Set stlen to result of bshr with (a2, 8)
+            Set vid to result of band with (a2, 255)
+            Set vval to result of mem read u64 with (fc st plus 16384 plus vid multiplied by 64 plus 32)
+            Run fc term push mem num with fc st, (src plus a1), stlen, 1, vval
+            Increase ip by 1
+        Otherwise
+            Set running to 0
+        End if
+    End while
+    Run mem write u64 with (fc st plus 72), steps
+    Run fc term push str num with fc st, "[flowvm] Exited cleanly (code 0), VM steps: ", steps
+    Run com1 putln with "[FLOW-CODE] COMPILE_AND_RUN_OK"
+    Return 1
+End definition

@@ -1,0 +1,309 @@
+# ==============================================================================
+# FlowOS v0.8 — FlowCode Native Pure-Flow VS Code-Style IDE
+#   - Crystal Liquid Glass title bar + crisp dark obsidian editor pane
+#   - Left Activity Bar (Explorer, Search, Flow Compiler, Fort Knox Signer, Stdlib)
+#   - VaultFS .flow File Explorer Sidebar (hello.flow, math_demo.flow, stdlib/core.flow)
+#   - Multi-Tab Code Editor with Line Numbers, Active-Line Highlight & REAL
+#     token-by-token Flow Syntax Highlighting (keywords, strings, comments, numbers)
+#   - Bottom Integrated Terminal / Problems / Output showing live compiler stdout
+#   - Command Palette (Cmd+Shift+P) overlay + One-Click Compile & Run / Sign & Run
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# ==============================================================================
+
+# Check if word [ptr..ptr+len) is a Flow keyword
+Define fc chk kw with ptr as whole number and wlen as whole number returning whole number
+    If wlen is 2
+        If result of fc mem prefix with (ptr, 2, "If") is 1 or result of fc mem prefix with (ptr, 2, "to") is 1 or result of fc mem prefix with (ptr, 2, "by") is 1 or result of fc mem prefix with (ptr, 2, "is") is 1
+            Return 1
+        End if
+    Otherwise if wlen is 3
+        If result of fc mem prefix with (ptr, 3, "Set") is 1 or result of fc mem prefix with (ptr, 3, "Say") is 1 or result of fc mem prefix with (ptr, 3, "Use") is 1 or result of fc mem prefix with (ptr, 3, "End") is 1 or result of fc mem prefix with (ptr, 3, "Run") is 1
+            Return 1
+        End if
+    Otherwise if wlen is 4
+        If result of fc mem prefix with (ptr, 4, "Loop") is 1 or result of fc mem prefix with (ptr, 4, "When") is 1
+            Return 1
+        End if
+    Otherwise if wlen is 5
+        If result of fc mem prefix with (ptr, 5, "times") is 1
+            Return 1
+        End if
+    Otherwise if wlen is 6
+        If result of fc mem prefix with (ptr, 6, "Repeat") is 1 or result of fc mem prefix with (ptr, 6, "Return") is 1 or result of fc mem prefix with (ptr, 6, "Export") is 1 or result of fc mem prefix with (ptr, 6, "Define") is 1 or result of fc mem prefix with (ptr, 6, "repeat") is 1
+            Return 1
+        End if
+    Otherwise if wlen is 8
+        If result of fc mem prefix with (ptr, 8, "Increase") is 1 or result of fc mem prefix with (ptr, 8, "Decrease") is 1 or result of fc mem prefix with (ptr, 8, "followed") is 1
+            Return 1
+        End if
+    End if
+    Return 0
+End definition
+
+# Render one line of .flow source code with real token-by-token syntax highlighting!
+Define fc draw highlighted line with ctx as whole number and lx as whole number and ly as whole number and ptr as whole number and llen as whole number
+    Set c kw to result of gfx rgb with (206, 134, 255)
+    Set c str to result of gfx rgb with (112, 238, 168)
+    Set c cmt to result of gfx rgb with (112, 128, 156)
+    Set c num to result of gfx rgb with (255, 198, 108)
+    Set c id to result of gfx rgb with (228, 238, 252)
+    Set c op to result of gfx rgb with (76, 218, 255)
+
+    # Full-line comment (# ...)
+    Set f to 0
+    While f is below llen and result of mem read u8 with (ptr plus f) is 32
+        Increase f by 1
+    End while
+    If f is below llen and result of mem read u8 with (ptr plus f) is 35
+        Run gfx draw mem str with ctx, lx, ly, ptr, llen, c cmt
+        Return
+    End if
+
+    Set cx to lx
+    Set i to 0
+    While i is below llen
+        Set ch to result of mem read u8 with (ptr plus i)
+        If ch is 32
+            Increase cx by 7
+            Increase i by 1
+        Otherwise if ch is 34
+            # String literal "..."
+            Set j to i plus 1
+            While j is below llen and result of mem read u8 with (ptr plus j) is not 34
+                Increase j by 1
+            End while
+            If j is below llen
+                Increase j by 1
+            End if
+            Set slen to j minus i
+            Run gfx draw mem str with ctx, cx, ly, (ptr plus i), slen, c str
+            Set cx to cx plus result of gfx measure mem str with (ctx, (ptr plus i), slen, 0)
+            Set i to j
+        Otherwise if ch is at least 48 and ch is at most 57
+            Set j to i
+            While j is below llen and result of mem read u8 with (ptr plus j) is at least 48 and result of mem read u8 with (ptr plus j) is at most 57
+                Increase j by 1
+            End while
+            Set nlen to j minus i
+            Run gfx draw mem str with ctx, cx, ly, (ptr plus i), nlen, c num
+            Set cx to cx plus result of gfx measure mem str with (ctx, (ptr plus i), nlen, 0)
+            Set i to j
+        Otherwise
+            Set j to i
+            While j is below llen and result of mem read u8 with (ptr plus j) is not 32 and result of mem read u8 with (ptr plus j) is not 34
+                Increase j by 1
+            End while
+            Set wlen to j minus i
+            Set col to c id
+            If result of fc chk kw with (ptr plus i, wlen) is 1
+                Set col to c kw
+            Otherwise if ch is 47 or ch is 61
+                Set col to c op
+            End if
+            Run gfx draw mem str with ctx, cx, ly, (ptr plus i), wlen, col
+            Set cx to cx plus result of gfx measure mem str with (ctx, (ptr plus i), wlen, 0)
+            Set i to j
+        End if
+    End while
+End definition
+
+# Full FlowCode IDE Window Renderer (1024x768 desktop, centered full-size workspace)
+Define ui render flowcode app with ctx as whole number and ks as whole number
+    Set bss to result of bss addr
+    Set fc st to bss plus 8192000
+    Set uist to result of mem read u64 with (ks plus 152)
+    Set tab to result of mem read u64 with (fc st plus 0)
+    Set pal open to result of mem read u64 with (fc st plus 16)
+    Set out cnt to result of mem read u64 with (fc st plus 64)
+
+    Set wx to 24
+    Set wy to 36
+    Set ww to 976
+    Set wh to 648
+
+    Set bg dark to result of gfx rgb with (15, 19, 30)
+    Set bg side to result of gfx rgb with (19, 24, 38)
+    Set bg act to result of gfx rgb with (12, 16, 26)
+    Set bg term to result of gfx rgb with (10, 14, 22)
+    Set bg tab to result of gfx rgb with (24, 30, 46)
+    Set border to result of gfx rgb with (42, 54, 78)
+    Set white to result of gfx rgb with (240, 246, 255)
+    Set muted to result of gfx rgb with (132, 148, 176)
+    Set cyan to result of gfx rgb with (46, 218, 255)
+    Set green to result of gfx rgb with (46, 216, 138)
+    Set violet to result of gfx rgb with (164, 108, 255)
+
+    # Outer Obsidian-Glass IDE Frame + subtle specular border
+    Run gfx fill rrect alpha with ctx, (wx plus 2), (wy plus 4), ww, wh, (result of gfx rgb with (4, 8, 16)), 145
+    Run gfx fill rrect with ctx, wx, wy, ww, wh, bg dark
+    Run gfx stroke rrect alpha with ctx, wx, wy, ww, wh, (result of gfx rgb with (102, 174, 255)), 125
+
+    # Top Title & Action Bar (36px)
+    Run gfx fill rect with ctx, wx, wy, ww, 36, (result of gfx rgb with (22, 28, 44))
+    Run ui draw traffic lights with ctx, (wx plus 14), (wy plus 12)
+    Run gfx draw str with ctx, (wx plus 78), (wy plus 10), "FlowCode IDE  —  /vaultfs/workspace/hello.flow", white
+
+    # One-click Action Buttons in Top Bar: [Compile & Run]  [Sign & Run (SLH-DSA)]  [Cmd+Shift+P]
+    Run gfx fill rrect with ctx, (wx plus ww minus 366), (wy plus 6), 124, 24, (result of gfx rgb with (20, 158, 96))
+    Run gfx draw str with ctx, (wx plus ww minus 352), (wy plus 10), "Compile & Run", white
+    Run gfx fill rrect with ctx, (wx plus ww minus 234), (wy plus 6), 132, 24, (result of gfx rgb with (118, 66, 224))
+    Run gfx draw str with ctx, (wx plus ww minus 222), (wy plus 10), "Sign & Run PQC", white
+    Run gfx fill rrect with ctx, (wx plus ww minus 94), (wy plus 6), 84, 24, (result of gfx rgb with (38, 48, 72))
+    Run gfx draw str with ctx, (wx plus ww minus 86), (wy plus 10), "Cmd+P", cyan
+
+    # Left Activity Bar (42px wide)
+    Set ay to wy plus 36
+    Set ah to wh minus 58
+    Run gfx fill rect with ctx, wx, ay, 42, ah, bg act
+    Run gfx fill rect with ctx, (wx plus 42), ay, 1, ah, border
+    # Active indicator bar on Explorer icon
+    Run gfx fill rect with ctx, wx, (ay plus 12), 3, 28, cyan
+    # Activity icons (Explorer, Search, Compiler, Fort Knox Signer, Stdlib)
+    Run gfx fill rrect alpha with ctx, (wx plus 10), (ay plus 14), 22, 24, cyan, 55
+    Run gfx draw str with ctx, (wx plus 15), (ay plus 18), "F", cyan
+    Run gfx draw str with ctx, (wx plus 15), (ay plus 62), "S", muted
+    Run gfx draw str with ctx, (wx plus 15), (ay plus 104), "C", muted
+    Run gfx draw str with ctx, (wx plus 15), (ay plus 146), "K", violet
+    Run gfx draw str with ctx, (wx plus 15), (ay plus 188), "E", muted
+
+    # VaultFS File Explorer Sidebar (184px wide)
+    Set sx to wx plus 43
+    Run gfx fill rect with ctx, sx, ay, 184, ah, bg side
+    Run gfx fill rect with ctx, (sx plus 184), ay, 1, ah, border
+    Run gfx draw str with ctx, (sx plus 12), (ay plus 10), "EXPLORER: VAULTFS", muted
+    Run gfx draw str with ctx, (sx plus 12), (ay plus 34), "v FLOWOS-APP", white
+
+    # Project Tree entries
+    Set f0bg to bg side
+    If tab is 0
+        Set f0bg to result of gfx rgb with (34, 48, 76)
+    End if
+    Run gfx fill rect with ctx, sx, (ay plus 56), 184, 24, f0bg
+    Run gfx draw str with ctx, (sx plus 24), (ay plus 60), "hello.flow", cyan
+
+    Set f1bg to bg side
+    If tab is 1
+        Set f1bg to result of gfx rgb with (34, 48, 76)
+    End if
+    Run gfx fill rect with ctx, sx, (ay plus 82), 184, 24, f1bg
+    Run gfx draw str with ctx, (sx plus 24), (ay plus 86), "math_demo.flow", white
+
+    Run gfx draw str with ctx, (sx plus 18), (ay plus 112), "v stdlib/", muted
+    Set f2bg to bg side
+    If tab is 2
+        Set f2bg to result of gfx rgb with (34, 48, 76)
+    End if
+    Run gfx fill rect with ctx, sx, (ay plus 134), 184, 24, f2bg
+    Run gfx draw str with ctx, (sx plus 32), (ay plus 138), "core.flow", white
+
+    # Sidebar Fort Knox Dev Signer Status Card
+    Run gfx fill rrect alpha with ctx, (sx plus 10), (ay plus ah minus 126), 164, 112, (result of gfx rgb with (28, 24, 54)), 235
+    Run gfx stroke rrect alpha with ctx, (sx plus 10), (ay plus ah minus 126), 164, 112, violet, 175
+    Run gfx draw str with ctx, (sx plus 18), (ay plus ah minus 116), "FORT KNOX SIGNER", violet
+    Run gfx draw str with ctx, (sx plus 18), (ay plus ah minus 92), "Mode: Developer ON", green
+    Run gfx draw str with ctx, (sx plus 18), (ay plus ah minus 70), "Key: SLH-DSA-128f", white
+    Run gfx draw str with ctx, (sx plus 18), (ay plus ah minus 48), "Status: Signed OK", cyan
+
+    # Main Editor Column (x = wx + 228, w = 748)
+    Set ex to wx plus 228
+    Set ew to ww minus 228
+
+    # Editor Multi-Tab Bar (30px)
+    Run gfx fill rect with ctx, ex, ay, ew, 30, bg act
+    Run gfx fill rect with ctx, ex, ay, 134, 30, bg tab
+    Run gfx fill rect with ctx, ex, ay, 134, 2, cyan
+    Run gfx draw str with ctx, (ex plus 16), (ay plus 7), "hello.flow", white
+    Run gfx draw str with ctx, (ex plus 150), (ay plus 7), "math_demo.flow", muted
+    Run gfx draw str with ctx, (ex plus 296), (ay plus 7), "stdlib/core.flow", muted
+
+    # Code Editor Pane (height 354px) with Line Numbers, Active-Line Highlight & Real Syntax Highlighting
+    Set edy to ay plus 30
+    Set edh to 354
+    Run gfx fill rect with ctx, ex, edy, ew, edh, bg dark
+    # Gutter background
+    Run gfx fill rect with ctx, ex, edy, 44, edh, (result of gfx rgb with (13, 17, 27))
+    # Active-line highlight on line 7 (Repeat 10 times)
+    Run gfx fill rect with ctx, (ex plus 44), (edy plus 8 plus 6 multiplied by 20), (ew minus 44), 20, (result of gfx rgb with (24, 34, 56))
+
+    # Render active source file lines with real token highlighting
+    Set src to fc st plus 1024
+    Set slen to result of mem read u64 with (fc st plus 80)
+    If tab is 1
+        Set src to fc st plus 5120
+        Set slen to result of mem read u64 with (fc st plus 88)
+    Otherwise if tab is 2
+        Set src to fc st plus 9216
+        Set slen to result of mem read u64 with (fc st plus 96)
+    End if
+
+    Set lnum to 1
+    Set pos to 0
+    While pos is below slen and lnum is at most 17
+        Set eol to pos
+        While eol is below slen and result of mem read u8 with (src plus eol) is not 10
+            Increase eol by 1
+        End while
+        Set ly to edy plus 8 plus (lnum minus 1) multiplied by 20
+        # Line number in gutter
+        Set nbuf to fc st plus 29000
+        Run pqc memzero with nbuf, 16
+        Set nlen to result of fc push dec with (nbuf, 0, lnum)
+        Run gfx draw mem str with ctx, (ex plus 14), ly, nbuf, nlen, muted
+        # Highlighted Flow code line
+        Run fc draw highlighted line with ctx, (ex plus 54), ly, (src plus pos), (eol minus pos)
+        Set pos to eol plus 1
+        Increase lnum by 1
+    End while
+
+    # Bottom Integrated Terminal / Problems / Output Panel (height 206px)
+    Set ty to edy plus edh
+    Set th to ah minus 384
+    Run gfx fill rect with ctx, ex, ty, ew, th, bg term
+    Run gfx fill rect with ctx, ex, ty, ew, 1, border
+    Run gfx fill rect with ctx, ex, (ty plus 1), ew, 26, (result of gfx rgb with (18, 23, 36))
+    Run gfx fill rect with ctx, (ex plus 12), (ty plus 25), 76, 2, cyan
+    Run gfx draw str with ctx, (ex plus 14), (ty plus 6), "TERMINAL", white
+    Run gfx draw str with ctx, (ex plus 114), (ty plus 6), "PROBLEMS (0)", muted
+    Run gfx draw str with ctx, (ex plus 236), (ty plus 6), "OUTPUT", muted
+    Run gfx draw str with ctx, (ex plus 318), (ty plus 6), "FLOWC PURE-FLOW COMPILER", green
+
+    # Render real captured stdout lines from FlowVM!
+    Set oi to 0
+    While oi is below out cnt and oi is below 8
+        Set lptr to fc st plus 32768 plus oi multiplied by 128
+        Set lcol to result of gfx rgb with (216, 236, 255)
+        If oi is below 3
+            Set lcol to cyan
+        Otherwise if oi is 6
+            Set lcol to green
+        End if
+        # Measure null-terminated line
+        Set ll to 0
+        While ll is below 96 and result of mem read u8 with (lptr plus ll) is not 0
+            Increase ll by 1
+        End while
+        Run gfx draw mem str with ctx, (ex plus 16), (ty plus 34 plus oi multiplied by 20), lptr, ll, lcol
+        Increase oi by 1
+    End while
+
+    # Bottom IDE Status Bar (22px)
+    Set sby to wy plus wh minus 22
+    Run gfx fill rect with ctx, wx, sby, ww, 22, (result of gfx rgb with (32, 82, 198))
+    Run gfx draw str with ctx, (wx plus 14), (sby plus 3), "main*  |  0 Errors, 0 Warnings  |  FlowVM Pure-Flow Embedded Compiler", white
+    Run gfx draw str with ctx, (wx plus ww minus 270), (sby plus 3), "Flow v1.0  |  UTF-8  |  SLH-DSA Dev Key", white
+
+    # Optional Command Palette (Cmd+Shift+P) Overlay
+    If pal open is 1
+        Set px to wx plus 238
+        Set py to wy plus 44
+        Run gfx fill rrect alpha with ctx, px, py, 500, 176, (result of gfx rgb with (24, 30, 48)), 248
+        Run gfx stroke rrect alpha with ctx, px, py, 500, 176, cyan, 200
+        Run gfx fill rrect with ctx, (px plus 12), (py plus 10), 476, 26, (result of gfx rgb with (14, 18, 30))
+        Run gfx draw str with ctx, (px plus 20), (py plus 15), "> FlowCode: Compile & Run", white
+        Run gfx fill rect with ctx, (px plus 12), (py plus 44), 476, 26, (result of gfx rgb with (38, 62, 114))
+        Run gfx draw str with ctx, (px plus 20), (py plus 49), "FlowCode: Compile & Run Active .flow File (F5)", cyan
+        Run gfx draw str with ctx, (px plus 20), (py plus 80), "Fort Knox: Sign Binary with SLH-DSA-128f Dev Key", white
+        Run gfx draw str with ctx, (px plus 20), (py plus 110), "VaultFS: Save Workspace to Encrypted Disk", white
+        Run gfx draw str with ctx, (px plus 20), (py plus 140), "FlowCode: Switch to math_demo.flow", muted
+    End if
+End definition

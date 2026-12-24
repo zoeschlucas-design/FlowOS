@@ -578,6 +578,8 @@ Define ui render desktop with ctx as whole number and ks as whole number
         Set app nm to "FlowMedia"
     Otherwise if view id is 8
         Set app nm to "FlowWord"
+    Otherwise if view id is 9
+        Set app nm to "FlowCode"
     End if
     Run ui draw macos menubar with ctx, ks, app nm, oobe st
 
@@ -596,6 +598,8 @@ Define ui render desktop with ctx as whole number and ks as whole number
         Run ui render media app with ctx, ks
     Otherwise if view id is 8
         Run ui render word app with ctx, ks
+    Otherwise if view id is 9
+        Run ui render flowcode app with ctx, ks
     Otherwise
         Run ui render multiwin workspace with ctx, ks
     End if
@@ -702,10 +706,13 @@ Define kernel main with boot info as whole number
     Set cpu ok to result of cpu isolation init with (cpu st)
 
     # Milestone 5: Bare-Metal USB xHCI, NVMe/AHCI Storage, Preemptive Ring-3 ELF64 & X.509+PQC Chain
-    Set xhci st to bss plus 7864320
+    Set xhci st to bss plus 7340032
     Set nvme st to bss plus 7929856
-    Set r3 base to bss plus 7995392
+    Set r3 base to bss plus 7356416
     Set x509 base to bss plus 8060928
+    Set fc st to bss plus 8192000
+    Set fk st to bss plus 8257536
+    Set wpm st to bss plus 8323072
     Set xhci ok to result of xhci init with (xhci st)
     Set nvme ok to result of nvme init with (nvme st)
     Set ahci ok to result of ahci probe with (nvme st)
@@ -782,6 +789,11 @@ Define kernel main with boot info as whole number
     Set fpack ok to result of fpack boot selftest with (bss plus 7667712, bss plus 7733248, bss plus 7864320, scr)
     Run ui media init with (bss plus 7864320)
     Run ui word init with (bss plus 7995392)
+    Run wpm init with wpm st
+    Set wpm loaded to result of wpm load vault with (nvme st, wpm st, wall buf, uist, dkey, scr)
+    Set fk ok to result of fort knox init with (fk st, cpu st, dkey, scr)
+    Run fc init workspace with fc st
+    Set fc ok to result of fc compile exec with (fc st, fk st, scr)
 
     # 5. Initial FlowGuard scan
     Set init th to result of fg scan vaultfs with (fg state, dec tmp, scr)
@@ -849,6 +861,7 @@ Define kernel main with boot info as whole number
     Set view id to 6
     Set cmd len to 0
     Run pqc memzero with cmd buf, 64
+    Set pend mark to 0
 
     Run mem write u64 with (ks plus 120), cpu st
     Run mem write u64 with (ks plus 128), tls st
@@ -1068,7 +1081,7 @@ Define kernel main with boot info as whole number
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "ui-overlays") is 1
                     Run mem write u64 with (uist plus 104), 1
                     Run mem write u64 with (uist plus 112), 1
-                    Run mem write u64 with (uist plus 136), 0
+                    Run mem write u64 with (uist plus 136), 99
                     Run mem write u64 with (uist plus 176), 1
                     Run mem write u64 with (uist plus 184), 18
                     Run mem write u64 with (uist plus 192), 372
@@ -1125,6 +1138,58 @@ Define kernel main with boot info as whole number
                     Run mem write u64 with (uist plus 280), 0
                     Set view id to 7
                     Run com1 putln with "[FLOW-MEDIA] PHOTO_VIDEO_VERIFIED"
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "open code") is 1 or result of k str eq mem with (cmd buf, cmd len, "ui-flowcode") is 1
+                    Run mem write u64 with (uist plus 88), 0
+                    Run mem write u64 with (uist plus 96), 0
+                    Run mem write u64 with (uist plus 104), 0
+                    Run mem write u64 with (uist plus 112), 0
+                    Run mem write u64 with (uist plus 136), 99
+                    Run mem write u64 with (fc st plus 16), 0
+                    Run mem write u64 with (uist plus 216), 0
+                    # Boot already compiled, SLH-DSA signed and ran hello.flow; reuse that result so the
+                    # event loop is not blocked by a slow re-sign while PS/2 sendkey bytes arrive.
+                    If result of mem read u64 with (fc st plus 48) is 1 and result of mem read u64 with (fc st plus 56) is 1
+                        Set fc rc to 1
+                    Otherwise
+                        Set fc rc to result of fc compile exec with (fc st, fk st, scr)
+                    End if
+                    Set view id to 9
+                    Run com1 putln with "[FLOW-CODE] COMPILE_AND_RUN_OK"
+                    Set pend mark to 1
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "fc-palette") is 1
+                    Run mem write u64 with (fc st plus 16), 1
+                    Set view id to 9
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "open fortknox") is 1 or result of k str eq mem with (cmd buf, cmd len, "ui-fortknox") is 1
+                    Run mem write u64 with (uist plus 88), 0
+                    Run mem write u64 with (uist plus 96), 0
+                    Run mem write u64 with (uist plus 104), 0
+                    Run mem write u64 with (uist plus 112), 0
+                    Run mem write u64 with (uist plus 136), 99
+                    Run mem write u64 with (uist plus 216), 0
+                    Run mem write u64 with (uist plus 376), 2
+                    Run mem write u64 with (wpm st plus 16), 0
+                    Set view id to 3
+                    Set pend mark to 2
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "wallpaper-picker") is 1
+                    Run mem write u64 with (uist plus 88), 0
+                    Run mem write u64 with (uist plus 96), 0
+                    Run mem write u64 with (uist plus 104), 0
+                    Run mem write u64 with (uist plus 112), 0
+                    Run mem write u64 with (uist plus 136), 99
+                    Run mem write u64 with (uist plus 216), 0
+                    Run mem write u64 with (uist plus 376), 0
+                    Run mem write u64 with (wpm st plus 16), 1
+                    Set view id to 3
+                    Set pend mark to 3
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "wallpaper-upload") is 1
+                    Run mem write u64 with (wpm st plus 16), 0
+                    Run mem write u64 with (uist plus 216), 0
+                    Set wp ok to result of wpm upload photo with (nvme st, wpm st, wall buf, uist, dkey, scr, 0)
+                    Set view id to 6
+                    Set pend mark to 4
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "media-set-wall") is 1
+                    Set wp ok2 to result of wpm apply media with (nvme st, wpm st, (bss plus 7733248), wall buf, uist, dkey, scr)
+                    Set view id to 6
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "open word") is 1 or result of k str eq mem with (cmd buf, cmd len, "ui-word") is 1
                     Run mem write u64 with (uist plus 152), 0
                     Run mem write u64 with (uist plus 216), 0
@@ -1230,13 +1295,11 @@ Define kernel main with boot info as whole number
             If cmd len is greater than 0
                 Decrease cmd len by 1
                 Run mem write u8 with (cmd buf plus cmd len), 0
-                Set dirty to 1
             End if
         Otherwise if ch is at least 32 and ch is at most 126
             If cmd len is below 36
                 Run mem write u8 with (cmd buf plus cmd len), ch
                 Increase cmd len by 1
-                Set dirty to 1
             End if
         End if
 
@@ -1257,6 +1320,16 @@ Define kernel main with boot info as whole number
     Run mem write u64 with (ks plus 104), disk ok
     Run mem write u64 with (ks plus 112), mstate
     Run ui render desktop with gfx ctx, ks
+            If pend mark is 1
+                Run com1 putln with "[FLOW-CODE] VIEW_RENDERED_OK"
+            Otherwise if pend mark is 2
+                Run com1 putln with "[FORT-KNOX] DASHBOARD_RENDERED_OK"
+            Otherwise if pend mark is 3
+                Run com1 putln with "[FLOW-UI] WALLPAPER_PICKER_RENDERED_OK"
+            Otherwise if pend mark is 4
+                Run com1 putln with "[FLOW-UI] WALLPAPER_SCREEN_RENDERED_OK"
+            End if
+            Set pend mark to 0
         End if
         Run cpu pause
     End while

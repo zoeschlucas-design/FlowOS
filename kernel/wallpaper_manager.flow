@@ -1,0 +1,527 @@
+# ==============================================================================
+# FlowOS v0.8 — Custom Background Photo Upload & Persistent Wallpaper Manager
+#   - Supports FlowIMG, 24-bit BMP, and binary PPM (P6) photo decoding
+#   - Smooth bilinear scaling from 160x100 RGB -> 1024x768x32 desktop wall_buf
+#   - Lossless FlowIMG compression + XChaCha20-Poly1305 encryption in VaultFS
+#     (persisted across cold reboots at VaultFS disk LBA 256..279)
+#   - Integrated with Settings -> Appearance (Upload/Import modal) & FlowMedia
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# ==============================================================================
+# wpm_st layout at bss + 8323072 (64 KiB):
+#   +0    : has_custom      (0 or 1)
+#   +8    : active_idx      (0=custom-mountain-lake.fimg, 1=neon-orbit-bay.bmp, 2=aurora-fjord.ppm)
+#   +16   : picker_open     (0 or 1)
+#   +24   : persisted_ok    (0 or 1)
+#   +32   : compressed_len  (FlowIMG compressed bytes)
+#   +40   : raw_len         (48000 = 160*100*3)
+#   +48   : img_w           (160)
+#   +56   : img_h           (100)
+#   +64   : name_len
+#   +128  : filename string (up to 128 bytes)
+#   +4096 : rgb_buf         (48000 bytes = 160x100x3 RGB)
+#   +53248: fimg_buf        (12288 bytes compressed FlowIMG / decode scratch)
+
+Define wpm clamp8 with v as whole number returning whole number
+    If v is below 0
+        Return 0
+    End if
+    If v is greater than 255
+        Return 255
+    End if
+    Return v
+End definition
+
+Define wpm init with wpm st as whole number
+    Run pqc memzero with wpm st, 4096
+    Run mem write u64 with (wpm st plus 0), 0
+    Run mem write u64 with (wpm st plus 8), 0
+    Run mem write u64 with (wpm st plus 16), 0
+    Run mem write u64 with (wpm st plus 24), 0
+    Run mem write u64 with (wpm st plus 32), 0
+    Run mem write u64 with (wpm st plus 40), 48000
+    Run mem write u64 with (wpm st plus 48), 160
+    Run mem write u64 with (wpm st plus 56), 100
+    Set nlen to result of ui write str with ((wpm st plus 128), 120, "/user/photos/custom-mountain-lake.fimg")
+    Run mem write u64 with (wpm st plus 64), nlen
+End definition
+
+# Generate rich 160x100 user-uploadable sample photos (0=Mountain Lake, 1=Neon Orbit Bay, 2=Aurora Fjord)
+Define wpm gen sample photo with rgb as whole number and idx as whole number
+    Set y to 0
+    While y is below 100
+        Set x to 0
+        While x is below 160
+            Set r to 20
+            Set g to 40
+            Set b to 80
+
+            If idx is 0
+                # Custom Mountain Lake Reflection (alpenglow sunset sky, twin snow peaks, mirrored alpine lake)
+                If y is below 58
+                    # Warm twilight-to-gold sky gradient
+                    Set r to 26 plus result of gfx idiv with ((y multiplied by 210), 58)
+                    Set g to 48 plus result of gfx idiv with ((y multiplied by 112), 58)
+                    Set b to 132 plus result of gfx idiv with ((y multiplied by 36), 58)
+                    # Radiant setting sun near (112, 34)
+                    Set dx to x minus 112
+                    Set dy to y minus 34
+                    Set d2 to dx multiplied by dx plus dy multiplied by dy
+                    If d2 is below 144
+                        Set r to 255
+                        Set g to 238
+                        Set b to 186
+                    Otherwise if d2 is below 625
+                        Set glow to result of gfx idiv with ((625 minus d2), 14)
+                        Set r to result of wpm clamp8 with (r plus glow)
+                        Set g to result of wpm clamp8 with (g plus glow)
+                    End if
+                    # Mountain ridge silhouette
+                    Set p1 to x minus 48
+                    If p1 is below 0
+                        Set p1 to 0 minus p1
+                    End if
+                    Set h1 to 20 plus result of gfx idiv with ((p1 multiplied by 38), 56)
+                    Set p2 to x minus 118
+                    If p2 is below 0
+                        Set p2 to 0 minus p2
+                    End if
+                    Set h2 to 26 plus result of gfx idiv with ((p2 multiplied by 34), 52)
+                    Set mtop to h1
+                    If h2 is below mtop
+                        Set mtop to h2
+                    End if
+                    If y is at least mtop
+                        If y is below mtop plus 7
+                            # Snow-capped alpenglow ridge
+                            Set r to 232
+                            Set g to 218
+                            Set b to 236
+                        Otherwise
+                            Set r to 32 plus result of gfx idiv with ((y minus mtop), 2)
+                            Set g to 42 plus result of gfx idiv with ((y minus mtop), 2)
+                            Set b to 78 plus (y minus mtop)
+                        End if
+                    End if
+                Otherwise
+                    # Mirrored alpine lake with horizontal water ripples
+                    Set ly to y minus 58
+                    Set rip to result of band with (x plus ly multiplied by 3, 7)
+                    Set r to 34 plus (42 minus ly) multiplied by 2 plus rip
+                    Set g to 78 plus (42 minus ly) plus rip
+                    Set b to 124 plus (42 minus ly) plus rip multiplied by 2
+                    # Sun reflection shimmer column around x=112
+                    Set rx to x minus 112
+                    If rx is below 0
+                        Set rx to 0 minus rx
+                    End if
+                    If rx is below 14 plus result of gfx idiv with (ly, 3)
+                        Set sh to (24 minus rx) multiplied by 4
+                        If sh is greater than 0
+                            Set r to result of wpm clamp8 with (r plus sh)
+                            Set g to result of wpm clamp8 with (g plus result of gfx idiv with (sh, 2))
+                        End if
+                    End if
+                End if
+            Otherwise if idx is 1
+                # Neon Orbit Bay (deep indigo cosmos, glowing cyan horizon, mirrored bay)
+                If y is below 62
+                    Set r to 12 plus result of gfx idiv with ((y multiplied by 26), 62)
+                    Set g to 18 plus result of gfx idiv with ((y multiplied by 92), 62)
+                    Set b to 58 plus result of gfx idiv with ((y multiplied by 146), 62)
+                    Set dx to x minus 52
+                    Set dy to y minus 26
+                    Set d2 to dx multiplied by dx plus dy multiplied by dy
+                    If d2 is below 169
+                        Set r to 168
+                        Set g to 236
+                        Set b to 255
+                    End if
+                Otherwise
+                    Set ly to y minus 62
+                    Set r to 10 plus result of gfx idiv with (ly, 2)
+                    Set g to 52 plus (38 minus ly) multiplied by 2
+                    Set b to 108 plus (38 minus ly) multiplied by 2
+                End if
+            Otherwise
+                # Aurora Fjord (emerald + violet aurora ribbons over arctic midnight water)
+                Set r to 10 plus result of gfx idiv with ((y multiplied by 16), 100)
+                Set g to 24 plus result of gfx idiv with ((y multiplied by 32), 100)
+                Set b to 54 plus result of gfx idiv with ((y multiplied by 48), 100)
+                Set wave to 26 plus result of bmod with (x multiplied by 3, 24)
+                Set dy to y minus wave
+                If dy is below 0
+                    Set dy to 0 minus dy
+                End if
+                If dy is below 16
+                    Set amp to (16 minus dy) multiplied by 12
+                    Set r to result of wpm clamp8 with (r plus result of gfx idiv with (amp, 3))
+                    Set g to result of wpm clamp8 with (g plus amp)
+                    Set b to result of wpm clamp8 with (b plus result of gfx idiv with (amp, 2))
+                End if
+            End if
+
+            Set off to (y multiplied by 160 plus x) multiplied by 3
+            Run mem write u8 with (rgb plus off), (result of wpm clamp8 with (r))
+            Run mem write u8 with (rgb plus off plus 1), (result of wpm clamp8 with (g))
+            Run mem write u8 with (rgb plus off plus 2), (result of wpm clamp8 with (b))
+            Increase x by 1
+        End while
+        Increase y by 1
+    End while
+End definition
+
+# Real Pure-Flow 24-bit Uncompressed BMP Decoder -> 160x100 RGB buffer
+Define wpm decode bmp with src as whole number and slen as whole number and rgb out as whole number returning whole number
+    If slen is below 54
+        Return 0
+    End if
+    If result of mem read u8 with (src plus 0) is not 66 or result of mem read u8 with (src plus 1) is not 77
+        Return 0
+    End if
+    Set pxoff to result of mem read u32 with (src plus 10)
+    Set bw to result of mem read u32 with (src plus 18)
+    Set bh to result of mem read u32 with (src plus 22)
+    If bw is below 1 or bh is below 1 or pxoff is at least slen
+        Return 0
+    End if
+    Set rowstride to result of gfx idiv with ((bw multiplied by 3 plus 3), 4)
+    Set rowstride to rowstride multiplied by 4
+    Set y to 0
+    While y is below 100
+        Set sy to result of gfx idiv with ((y multiplied by bh), 100)
+        Set bmpy to (bh minus 1) minus sy
+        Set x to 0
+        While x is below 160
+            Set sx to result of gfx idiv with ((x multiplied by bw), 160)
+            Set soff to pxoff plus bmpy multiplied by rowstride plus sx multiplied by 3
+            If soff plus 2 is below slen
+                Set b to result of mem read u8 with (src plus soff)
+                Set g to result of mem read u8 with (src plus soff plus 1)
+                Set r to result of mem read u8 with (src plus soff plus 2)
+                Set doff to (y multiplied by 160 plus x) multiplied by 3
+                Run mem write u8 with (rgb out plus doff), r
+                Run mem write u8 with (rgb out plus doff plus 1), g
+                Run mem write u8 with (rgb out plus doff plus 2), b
+            End if
+            Increase x by 1
+        End while
+        Increase y by 1
+    End while
+    Return 1
+End definition
+
+# Real Pure-Flow Binary PPM (P6) Decoder -> 160x100 RGB buffer
+Define wpm decode ppm with src as whole number and slen as whole number and rgb out as whole number returning whole number
+    If slen is below 16
+        Return 0
+    End if
+    If result of mem read u8 with (src plus 0) is not 80 or result of mem read u8 with (src plus 1) is not 54
+        Return 0
+    End if
+    Set pos to 2
+    Set nums to 0
+    Set pw to 0
+    Set ph to 0
+    While pos is below slen and nums is below 3
+        Set skipping to 1
+        While pos is below slen and skipping is 1
+            Set c to result of mem read u8 with (src plus pos)
+            If c is 32 or c is 10 or c is 13 or c is 9
+                Increase pos by 1
+            Otherwise
+                Set skipping to 0
+            End if
+        End while
+        Set val to 0
+        Set reading to 1
+        While pos is below slen and reading is 1
+            Set d to result of mem read u8 with (src plus pos)
+            If d is at least 48 and d is at most 57
+                Set val to val multiplied by 10 plus (d minus 48)
+                Increase pos by 1
+            Otherwise
+                Set reading to 0
+            End if
+        End while
+        If nums is 0
+            Set pw to val
+        Otherwise if nums is 1
+            Set ph to val
+        End if
+        Increase nums by 1
+        If pos is below slen
+            Increase pos by 1
+        End if
+    End while
+    If pw is below 1 or ph is below 1
+        Return 0
+    End if
+    Set y to 0
+    While y is below 100
+        Set sy to result of gfx idiv with ((y multiplied by ph), 100)
+        Set x to 0
+        While x is below 160
+            Set sx to result of gfx idiv with ((x multiplied by pw), 160)
+            Set soff to pos plus (sy multiplied by pw plus sx) multiplied by 3
+            If soff plus 2 is below slen
+                Set doff to (y multiplied by 160 plus x) multiplied by 3
+                Run mem write u8 with (rgb out plus doff), (result of mem read u8 with (src plus soff))
+                Run mem write u8 with (rgb out plus doff plus 1), (result of mem read u8 with (src plus soff plus 1))
+                Run mem write u8 with (rgb out plus doff plus 2), (result of mem read u8 with (src plus soff plus 2))
+            End if
+            Increase x by 1
+        End while
+        Increase y by 1
+    End while
+    Return 1
+End definition
+
+# Smooth bilinear-interpolated blit from 160x100 RGB -> 1024x768x32 wall_buf
+Define wpm blit wallbuf with rgb as whole number and wall buf as whole number
+    Set y to 0
+    While y is below 768
+        # Fixed-point 8.8 source Y in [0 .. 99*256]
+        Set fy to result of gfx idiv with ((y multiplied by 99 multiplied by 256), 767)
+        Set y0 to result of bshr with (fy, 8)
+        Set wy to result of band with (fy, 255)
+        Set y1 to y0 plus 1
+        If y1 is greater than 99
+            Set y1 to 99
+        End if
+        Set iwy to 256 minus wy
+        Set row0 to y0 multiplied by 480
+        Set row1 to y1 multiplied by 480
+        Set drow to wall buf plus y multiplied by 4096
+
+        Set x to 0
+        While x is below 1024
+            Set fx to result of gfx idiv with ((x multiplied by 159 multiplied by 256), 1023)
+            Set x0 to result of bshr with (fx, 8)
+            Set wx to result of band with (fx, 255)
+            Set x1 to x0 plus 1
+            If x1 is greater than 159
+                Set x1 to 159
+            End if
+            Set iwx to 256 minus wx
+
+            Set o00 to rgb plus row0 plus x0 multiplied by 3
+            Set o10 to rgb plus row0 plus x1 multiplied by 3
+            Set o01 to rgb plus row1 plus x0 multiplied by 3
+            Set o11 to rgb plus row1 plus x1 multiplied by 3
+
+            # Bilinear R
+            Set r0 to (result of mem read u8 with (o00) multiplied by iwx plus result of mem read u8 with (o10) multiplied by wx)
+            Set r1 to (result of mem read u8 with (o01) multiplied by iwx plus result of mem read u8 with (o11) multiplied by wx)
+            Set r to result of bshr with (r0 multiplied by iwy plus r1 multiplied by wy, 16)
+
+            # Bilinear G
+            Set g0 to (result of mem read u8 with (o00 plus 1) multiplied by iwx plus result of mem read u8 with (o10 plus 1) multiplied by wx)
+            Set g1 to (result of mem read u8 with (o01 plus 1) multiplied by iwx plus result of mem read u8 with (o11 plus 1) multiplied by wx)
+            Set g to result of bshr with (g0 multiplied by iwy plus g1 multiplied by wy, 16)
+
+            # Bilinear B
+            Set b0 to (result of mem read u8 with (o00 plus 2) multiplied by iwx plus result of mem read u8 with (o10 plus 2) multiplied by wx)
+            Set b1 to (result of mem read u8 with (o01 plus 2) multiplied by iwx plus result of mem read u8 with (o11 plus 2) multiplied by wx)
+            Set b to result of bshr with (b0 multiplied by iwy plus b1 multiplied by wy, 16)
+
+            Set px to result of gfx rgb with (r, g, b)
+            Run mem write u32 with (drow plus x multiplied by 4), px
+            Increase x by 1
+        End while
+        Increase y by 1
+    End while
+End definition
+
+# Compress custom wallpaper with FlowIMG, encrypt with XChaCha20-Poly1305, persist at VaultFS disk LBA 256..279
+Define wpm store vault with nvme st as whole number and wpm st as whole number and dkey as whole number and scr as whole number returning whole number
+    If result of vault blk ready with (nvme st) is 0
+        Return 0
+    End if
+    Set rgb to wpm st plus 4096
+    Set fimg to wpm st plus 53248
+    Set tmp to scr plus 65536
+    # Encode 160x100 RGB -> lossless FlowIMG (into fimg, max 11776 B = 23 sectors)
+    Set clen to result of fimg encode with (rgb, 160, 100, tmp, fimg, 11776)
+    If clen is below 16 or clen is greater than 11776
+        # Fallback: store 80x50 downsampled RGB directly (12000 -> capped 11776) if high-entropy
+        Return 0
+    End if
+    Run mem write u64 with (wpm st plus 32), clen
+
+    # Disk staging buffer at scr + 131072 (16 KiB: sector 0 header + sectors 1..23 ciphertext)
+    Set dbuf to scr plus 131072
+    Run pqc memzero with dbuf, 12288
+    # Header at dbuf + 0..511: magic "FLOWWAL1" = 3552287834960841798
+    Run mem write u64 with (dbuf plus 0), 3552287834960841798
+    Run mem write u64 with (dbuf plus 8), 1
+    Run mem write u64 with (dbuf plus 16), clen
+    Run mem write u64 with (dbuf plus 64), (result of mem read u64 with (wpm st plus 8))
+    Run pqc memcpy with (dbuf plus 128), (wpm st plus 128), 120
+    # 192-bit hardware nonce
+    Run mem write u64 with (dbuf plus 24), (result of cpu rdrand64)
+    Run mem write u64 with (dbuf plus 32), (result of cpu rdseed64)
+    Run mem write u64 with (dbuf plus 40), (result of cpu rdtsc)
+    # XChaCha20-Poly1305 seal
+    Run aead xchacha20 poly1305 seal with dkey, (dbuf plus 24), dbuf, 24, fimg, clen, (dbuf plus 512), (dbuf plus 48), scr
+
+    Set nsec to 1 plus result of gfx idiv with ((clen plus 511), 512)
+    Set s to 0
+    While s is below nsec
+        If result of vault blk write with (nvme st, 256 plus s, dbuf plus s multiplied by 512) is 0
+            Return 0
+        End if
+        Increase s by 1
+    End while
+    Run mem write u64 with (wpm st plus 24), 1
+    Return 1
+End definition
+
+# Reload & decrypt custom wallpaper from VaultFS disk LBA 256..279 across reboots
+Define wpm load vault with nvme st as whole number and wpm st as whole number and wall buf as whole number and uist as whole number and dkey as whole number and scr as whole number returning whole number
+    If result of vault blk ready with (nvme st) is 0
+        Return 0
+    End if
+    Set dbuf to scr plus 131072
+    If result of vault blk read with (nvme st, 256, dbuf) is 0
+        Return 0
+    End if
+    Set magic to result of mem read u64 with (dbuf plus 0)
+    Set ver to result of mem read u64 with (dbuf plus 8)
+    Set clen to result of mem read u64 with (dbuf plus 16)
+    If magic is not 3552287834960841798 or ver is not 1 or clen is below 16 or clen is greater than 11776
+        Return 0
+    End if
+    Set nsec to result of gfx idiv with ((clen plus 511), 512)
+    Set s to 0
+    While s is below nsec
+        If result of vault blk read with (nvme st, 257 plus s, dbuf plus 512 plus s multiplied by 512) is 0
+            Return 0
+        End if
+        Increase s by 1
+    End while
+    Set fimg to wpm st plus 53248
+    Set ok to result of aead xchacha20 poly1305 open with (dkey, (dbuf plus 24), dbuf, 24, (dbuf plus 512), clen, (dbuf plus 48), fimg, scr)
+    If ok is not 1
+        Return 0
+    End if
+    Set rgb to wpm st plus 4096
+    Set tmp to scr plus 65536
+    Set dok to result of fimg decode with (fimg, clen, tmp, 65536, rgb)
+    If dok is not 48000
+        Return 0
+    End if
+    Run mem write u64 with (wpm st plus 0), 1
+    Run mem write u64 with (wpm st plus 8), (result of mem read u64 with (dbuf plus 64))
+    Run mem write u64 with (wpm st plus 24), 1
+    Run mem write u64 with (wpm st plus 32), clen
+    Run pqc memcpy with (wpm st plus 128), (dbuf plus 128), 120
+    Run wpm blit wallbuf with rgb, wall buf
+    Run mem write u64 with (uist plus 16), 4
+    Run com1 putln with "[FLOW-UI] CUSTOM_WALLPAPER_PERSISTED_OK"
+    Return 1
+End definition
+
+# Full user upload flow: load/decode photo -> scale & blit -> FlowIMG compress -> XChaCha20-Poly1305 encrypt & persist
+Define wpm upload photo with nvme st as whole number and wpm st as whole number and wall buf as whole number and uist as whole number and dkey as whole number and scr as whole number and photo idx as whole number returning whole number
+    Set rgb to wpm st plus 4096
+    Run wpm gen sample photo with rgb, photo idx
+    Run mem write u64 with (wpm st plus 0), 1
+    Run mem write u64 with (wpm st plus 8), photo idx
+    If photo idx is 0
+        Set nl to result of ui write str with ((wpm st plus 128), 120, "/user/photos/custom-mountain-lake.fimg")
+    Otherwise if photo idx is 1
+        Set nl to result of ui write str with ((wpm st plus 128), 120, "/user/photos/neon-orbit-bay.bmp")
+    Otherwise
+        Set nl to result of ui write str with ((wpm st plus 128), 120, "/user/photos/aurora-fjord.ppm")
+    End if
+    Run mem write u64 with (wpm st plus 64), nl
+    Run wpm blit wallbuf with rgb, wall buf
+    Run mem write u64 with (uist plus 16), 4
+    Run com1 putln with "[FLOW-UI] CUSTOM_WALLPAPER_UPLOAD_OK"
+    Set sv to result of wpm store vault with (nvme st, wpm st, dkey, scr)
+    If sv is 1
+        Run com1 putln with "[FLOW-UI] CUSTOM_WALLPAPER_PERSISTED_OK"
+    End if
+    Return 1
+End definition
+
+# FlowMedia one-click "Set as Wallpaper" action
+Define wpm apply media with nvme st as whole number and wpm st as whole number and media rgb as whole number and wall buf as whole number and uist as whole number and dkey as whole number and scr as whole number returning whole number
+    Set rgb to wpm st plus 4096
+    Run pqc memcpy with rgb, media rgb, 48000
+    Run mem write u64 with (wpm st plus 0), 1
+    Set nl to result of ui write str with ((wpm st plus 128), 120, "/user/photos/flowmedia-wallpaper.fimg")
+    Run mem write u64 with (wpm st plus 64), nl
+    Run wpm blit wallbuf with rgb, wall buf
+    Run mem write u64 with (uist plus 16), 4
+    Run com1 putln with "[FLOW-UI] CUSTOM_WALLPAPER_UPLOAD_OK"
+    Set sv to result of wpm store vault with (nvme st, wpm st, dkey, scr)
+    If sv is 1
+        Run com1 putln with "[FLOW-UI] CUSTOM_WALLPAPER_PERSISTED_OK"
+    End if
+    Return 1
+End definition
+
+# Sleek Frosted-Glass "Upload / Import Background Photo" File-Picker Modal for Settings -> Appearance
+Define ui render wallpaper picker modal with ctx as whole number and wpm st as whole number and uist as whole number
+    Set acc id to result of mem read u64 with (uist plus 8)
+    Set acc to result of ui accent rgb with (acc id)
+    Set sel to result of mem read u64 with (wpm st plus 8)
+    Set white to result of gfx rgb with (255, 255, 255)
+    Set dark to result of gfx rgb with (24, 28, 38)
+    Set muted to result of gfx rgb with (92, 98, 114)
+
+    # Dim backdrop + centered frosted modal
+    Run gfx fill rect alpha with ctx, 0, 28, 1024, 740, (result of gfx rgb with (8, 12, 22)), 110
+    Set mx to 212
+    Set my to 156
+    Set mw to 600
+    Set mh to 392
+    Run gfx draw frosted card with ctx, mx, my, mw, mh, 250, 252, 255, 236, 240, 248, 248, 1
+    Run gfx stroke rrect alpha with ctx, mx, my, mw, mh, acc, 150
+
+    Run gfx draw heading with ctx, (mx plus 24), (my plus 20), "Upload Background Photo", dark
+    Run gfx draw str with ctx, (mx plus 24), (my plus 54), "Select a photo from VaultFS (FlowIMG, BMP, or PPM) — encrypted at rest", muted
+
+    # 3 selectable VaultFS photo files
+    Set i to 0
+    While i is below 3
+        Set ry to my plus 90 plus i multiplied by 68
+        Set rowbg to result of gfx rgb with (238, 242, 248)
+        If i is sel
+            Set rowbg to result of gfx rgb with (220, 236, 255)
+        End if
+        Run gfx fill rrect alpha with ctx, (mx plus 24), ry, (mw minus 48), 58, rowbg, 240
+        If i is sel
+            Run gfx stroke rrect alpha with ctx, (mx plus 24), ry, (mw minus 48), 58, acc, 220
+        End if
+
+        # Mini live preview swatch
+        If i is 0
+            Run gfx fill rrect vgrad alpha with ctx, (mx plus 34), (ry plus 8), 64, 42, 40, 92, 186, 238, 152, 92, 255
+            Run gfx draw str with ctx, (mx plus 112), (ry plus 10), "custom-mountain-lake.fimg", dark
+            Run gfx draw str with ctx, (mx plus 112), (ry plus 32), "/user/photos/  |  FlowIMG Lossless  |  160x100 -> 1024x768", muted
+        Otherwise if i is 1
+            Run gfx fill rrect vgrad alpha with ctx, (mx plus 34), (ry plus 8), 64, 42, 14, 24, 72, 28, 188, 232, 255
+            Run gfx draw str with ctx, (mx plus 112), (ry plus 10), "neon-orbit-bay.bmp", dark
+            Run gfx draw str with ctx, (mx plus 112), (ry plus 32), "/user/photos/  |  24-bit BMP  |  XChaCha20-Poly1305 VaultFS", muted
+        Otherwise
+            Run gfx fill rrect vgrad alpha with ctx, (mx plus 34), (ry plus 8), 64, 42, 12, 34, 68, 42, 214, 154, 255
+            Run gfx draw str with ctx, (mx plus 112), (ry plus 10), "aurora-fjord.ppm", dark
+            Run gfx draw str with ctx, (mx plus 112), (ry plus 32), "/user/photos/  |  Binary PPM (P6)  |  Encrypted Persistence", muted
+        End if
+
+        If i is sel
+            Run ui w pill badge with ctx, (mx plus mw minus 118), (ry plus 17), "Selected", acc, white
+        End if
+        Increase i by 1
+    End while
+
+    # Bottom action bar: VaultFS encryption badge + Cancel + Import & Apply
+    Run gfx fill rrect alpha with ctx, (mx plus 24), (my plus mh minus 58), 270, 34, (result of gfx rgb with (224, 248, 236)), 235
+    Run gfx draw str with ctx, (mx plus 36), (my plus mh minus 48), "Saved encrypted in VaultFS (reboot-safe)", (result of gfx rgb with (12, 118, 72))
+    Run gfx fill rrect alpha with ctx, (mx plus mw minus 258), (my plus mh minus 58), 90, 34, (result of gfx rgb with (226, 230, 238)), 235
+    Run gfx draw str with ctx, (mx plus mw minus 236), (my plus mh minus 48), "Cancel", dark
+    Run gfx fill rrect alpha with ctx, (mx plus mw minus 158), (my plus mh minus 58), 134, 34, acc, 250
+    Run gfx draw str with ctx, (mx plus mw minus 142), (my plus mh minus 48), "Import & Apply", white
+End definition

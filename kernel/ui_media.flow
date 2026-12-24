@@ -166,11 +166,11 @@ Define ui render media app with ctx as whole number and ks as whole number
     Run gfx fill rrect with ctx, (wx plus 604), (wy plus 10), 52, 26, (result of gfx rgb with (238, 242, 248))
     Run gfx draw str with ctx, (wx plus 620), (wy plus 15), "Fit", dark
 
-    Run gfx fill rrect with ctx, (wx plus 664), (wy plus 10), 92, 26, (result of gfx rgb with (238, 242, 248))
-    Run gfx draw str with ctx, (wx plus 676), (wy plus 15), "Fullscreen", dark
+    Run gfx fill rrect with ctx, (wx plus 664), (wy plus 10), 134, 26, blue
+    Run gfx draw str with ctx, (wx plus 674), (wy plus 15), "Set as Wallpaper", white
 
-    Run gfx fill rrect with ctx, (wx plus 762), (wy plus 10), 160, 26, (result of gfx rgb with (218, 245, 226))
-    Run gfx draw str with ctx, (wx plus 774), (wy plus 15), "VaultFS XChaCha20", green
+    Run gfx fill rrect with ctx, (wx plus 804), (wy plus 10), 118, 26, (result of gfx rgb with (218, 245, 226))
+    Run gfx draw str with ctx, (wx plus 814), (wy plus 15), "VaultFS PQC", green
 
     # Main Cinema Viewport (x=58..694, y=94..520)
     Set vx to 58

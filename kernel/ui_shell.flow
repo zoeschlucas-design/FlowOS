@@ -83,150 +83,161 @@ Define ui draw app glyph with ctx as whole number and ix as whole number and iy 
     Set white to result of gfx rgb with (255, 255, 255)
     Set cx to ix plus result of bshr with (sz, 1)
     Set cy to iy plus result of bshr with (sz, 1)
+    Set q4 to result of bshr with (sz, 2)
+    Set q8 to result of bshr with (sz, 3)
+
+    # Subtle 3D drop shadow underneath every FlowOS squircle icon
+    Run gfx fill rrect alpha with ctx, (ix plus 1), (iy plus 3), sz, sz, (result of gfx rgb with (8, 12, 24)), 85
+
     If kind is 0
-        # Files: macOS Layered 3D Sky-to-Royal Blue Folder Icon
-        Run gfx draw squircle3d with ctx, ix, iy, sz, 248, 251, 255, 224, 234, 248
-        # Back folder tab (deeper royal blue)
-        Run gfx fill rrect with ctx, (ix plus 6), (iy plus 9), 15, 8, (result of gfx rgb with (24, 122, 228))
-        Run gfx fill rrect with ctx, (ix plus 6), (iy plus 13), (sz minus 12), (sz minus 21), (result of gfx rgb with (30, 134, 240))
-        # Crisp white inner document sheet peeking out
-        Run gfx fill rect with ctx, (ix plus 10), (iy plus 15), (sz minus 20), 4, white
-        # Glossy sky-blue front folder flap with gradient & specular top rim
-        Run gfx fill rrect vgrad alpha with ctx, (ix plus 6), (iy plus 17), (sz minus 12), (sz minus 24), 118, 206, 255, 18, 126, 244, 255
-        Run gfx hline alpha with ctx, (ix plus 10), (iy plus 18), (sz minus 20), white, 175
+        # FlowFiles: Sleek teal/cyan layered data-stream vault icon with Flow wave motif
+        Run gfx fill rrect vgrad alpha with ctx, ix, iy, sz, sz, 10, 186, 214, 12, 92, 148, 255
+        # Top subtle glass highlight sheen
+        Run gfx fill rrect alpha with ctx, (ix plus 3), (iy plus 2), (sz minus 6), (q4 plus 2), white, 42
+        # Back vault layer card
+        Run gfx fill rrect alpha with ctx, (ix plus q8 plus 2), (iy plus q4 minus 2), (sz minus q4 minus 4), (sz minus q4 minus 6), (result of gfx rgb with (134, 244, 255)), 155
+        # Front layered vault plate
+        Run gfx fill rrect alpha with ctx, (ix plus q8), (iy plus q4 plus 4), (sz minus q4), (sz minus q4 minus 8), (result of gfx rgb with (238, 252, 255)), 245
+        # Signature Flow wave data-stream ribbon across vault plate
+        Run gfx fill rrect alpha with ctx, (ix plus q4), (cy plus 2), (sz minus q4 minus q4), 3, (result of gfx rgb with (8, 148, 196)), 235
+        Run gfx fill triangle with ctx, (ix plus q4), (cy plus 2), (cx), (cy minus 4), (cx plus 4), (cy plus 2), (result of gfx rgb with (14, 196, 224)), 230
+        Run gfx fill circle aa with ctx, (cx plus q4 minus 4), (cy plus 3), 3, (result of gfx rgb with (6, 118, 172)), 255
+        # 1px specular glass rim
+        Run gfx stroke rrect alpha with ctx, ix, iy, sz, sz, white, 140
     Otherwise if kind is 1
-        # FlowBrowser: Authentic Safari-Style Anti-Aliased Compass Icon
-        Run gfx draw squircle3d with ctx, ix, iy, sz, 255, 255, 255, 232, 238, 246
-        Set dial r to result of bshr with (sz, 1) minus 5
-        # Vibrant sky-to-cobalt circular dial with anti-aliased edge
-        Run gfx fill circle aa with ctx, cx, cy, dial r, (result of gfx rgb with (12, 126, 244)), 255
-        Run gfx fill circle aa with ctx, cx, (cy minus 2), (dial r minus 3), (result of gfx rgb with (56, 178, 255)), 165
-        Run gfx draw ring with ctx, cx, cy, dial r, 1, 100, (result of gfx rgb with (180, 224, 255)), 0
-        # Crisp compass tick marks (N, S, E, W)
-        Run gfx fill rect with ctx, cx, (cy minus dial r plus 2), 1, 3, white
-        Run gfx fill rect with ctx, cx, (cy plus dial r minus 5), 1, 3, white
-        Run gfx fill rect with ctx, (cx minus dial r plus 2), cy, 3, 1, white
-        Run gfx fill rect with ctx, (cx plus dial r minus 5), cy, 3, 1, white
-        # Sharp 3D diamond compass needle: Red NE half + Pure White SW half + metallic center pin
-        Set nr to dial r minus 4
-        Run gfx fill triangle with ctx, (cx plus nr), (cy minus nr), (cx minus 3), (cy minus 3), (cx plus 3), (cy plus 3), (result of gfx rgb with (255, 59, 48)), 255
-        Run gfx fill triangle with ctx, (cx minus nr), (cy plus nr), (cx minus 3), (cy minus 3), (cx plus 3), (cy plus 3), white, 255
-        Run gfx fill circle aa with ctx, cx, cy, 2, (result of gfx rgb with (220, 226, 236)), 255
+        # FlowBrowser: Electric cobalt/indigo orbital globe + flowing cyan/violet prism arc (100% original FlowOS)
+        Run gfx fill rrect vgrad alpha with ctx, ix, iy, sz, sz, 34, 72, 236, 18, 26, 112, 255
+        Run gfx fill rrect alpha with ctx, (ix plus 3), (iy plus 2), (sz minus 6), (q4 plus 2), white, 38
+        # Inner orbital sphere glow
+        Run gfx fill circle aa with ctx, cx, cy, (q4 plus 5), (result of gfx rgb with (38, 176, 255)), 235
+        Run gfx fill circle aa with ctx, (cx minus 3), (cy minus 3), (q4 plus 1), (result of gfx rgb with (126, 228, 255)), 165
+        # Equatorial & meridian orbital rings
+        Run gfx draw ring with ctx, cx, cy, (q4 plus 6), 2, 100, (result of gfx rgb with (180, 242, 255)), 0
+        # Flowing violet-cyan prism arc sweeping diagonally across the globe
+        Run gfx fill triangle with ctx, (ix plus q8), (iy plus sz minus q4), (cx plus 2), (cy minus 6), (ix plus sz minus q8), (iy plus q4), (result of gfx rgb with (148, 92, 255)), 215
+        Run gfx fill triangle with ctx, (ix plus q8 plus 3), (iy plus sz minus q4), (cx plus 4), (cy minus 2), (ix plus sz minus q8), (iy plus q4 plus 4), (result of gfx rgb with (56, 242, 255)), 235
+        Run gfx fill circle aa with ctx, (ix plus sz minus q4), (iy plus q4 plus 1), 3, white, 255
+        Run gfx stroke rrect alpha with ctx, ix, iy, sz, sz, white, 145
     Otherwise if kind is 2
-        # FlowGuard: Luminous Apple-Green 3D Beveled Shield with Crisp Checkmark
-        Run gfx draw squircle3d with ctx, ix, iy, sz, 72, 224, 114, 24, 162, 66
-        # Smooth white 3D shield body (rounded upper half + tapered lower triangle)
-        Set sw to sz minus 18
-        Set sh to result of bshr with (sz, 1) minus 6
-        Run gfx fill rrect with ctx, (ix plus 9), (iy plus 8), sw, sh, white
-        Run gfx fill triangle with ctx, (ix plus 9), (iy plus 8 plus sh minus 3), (ix plus 9 plus sw minus 1), (iy plus 8 plus sh minus 3), cx, (iy plus sz minus 7), white, 255
-        # Subtle inner mint bevel
-        Run gfx fill rrect alpha with ctx, (ix plus 12), (iy plus 11), (sw minus 6), (sh minus 4), (result of gfx rgb with (40, 196, 86)), 180
-        Run gfx fill triangle with ctx, (ix plus 12), (iy plus 11 plus sh minus 6), (ix plus 6 plus sw), (iy plus 11 plus sh minus 6), cx, (iy plus sz minus 10), (result of gfx rgb with (30, 172, 72)), 180
-        # Crisp white checkmark inside shield
-        Run gfx draw thick line with ctx, (cx minus 5), (cy plus 1), (cx minus 1), (cy plus 5), white
-        Run gfx draw thick line with ctx, (cx minus 1), (cy plus 5), (cx plus 6), (cy minus 4), white
+        # FlowGuard: Emerald/mint crystalline hexagonal PQC shield with glowing core
+        Run gfx fill rrect vgrad alpha with ctx, ix, iy, sz, sz, 16, 198, 134, 8, 96, 78, 255
+        Run gfx fill rrect alpha with ctx, (ix plus 3), (iy plus 2), (sz minus 6), (q4 plus 2), white, 42
+        # Crystalline hexagonal shield facets
+        Run gfx fill triangle with ctx, cx, (iy plus q8), (ix plus q8 plus 2), (cy minus 2), (ix plus sz minus q8 minus 2), (cy minus 2), (result of gfx rgb with (236, 255, 248)), 245
+        Run gfx fill triangle with ctx, cx, (iy plus sz minus q8), (ix plus q8 plus 2), (cy minus 2), (ix plus sz minus q8 minus 2), (cy minus 2), (result of gfx rgb with (172, 248, 218)), 235
+        # Glowing emerald PQC quantum core inside shield
+        Run gfx fill circle aa with ctx, cx, (cy plus 1), (q8 plus 2), (result of gfx rgb with (10, 152, 108)), 245
+        Run gfx fill circle aa with ctx, cx, (cy plus 1), q8, (result of gfx rgb with (94, 255, 206)), 255
+        Run gfx stroke rrect alpha with ctx, ix, iy, sz, sz, white, 145
     Otherwise if kind is 3
-        # Notes: Iconic macOS Notes (Pure White Ruled Paper + Warm Yellow Header Bar)
-        Run gfx draw squircle3d with ctx, ix, iy, sz, 255, 255, 255, 242, 244, 248
-        # Warm golden-yellow header band across top of squircle
-        Set hh to result of bshr with (sz, 2) plus 3
-        Run gfx fill rrect vgrad alpha with ctx, (ix plus 1), (iy plus 1), (sz minus 2), hh, 255, 218, 32, 255, 182, 0, 255
-        Run gfx fill rect with ctx, (ix plus 1), (iy plus hh minus 2), (sz minus 2), 2, (result of gfx rgb with (230, 168, 0))
-        # Subtle horizontal notebook ruled lines
-        Set rule to result of gfx rgb with (214, 218, 226)
-        Run gfx fill rect with ctx, (ix plus 6), (iy plus hh plus 6), (sz minus 12), 1, rule
-        Run gfx fill rect with ctx, (ix plus 6), (iy plus hh plus 13), (sz minus 12), 1, rule
-        Run gfx fill rect with ctx, (ix plus 6), (iy plus hh plus 20), (sz minus 12), 1, rule
+        # FlowNotes: Warm amber/gold minimalist stacked frosted-glass cards with Flow accent stripe
+        Run gfx fill rrect vgrad alpha with ctx, ix, iy, sz, sz, 248, 174, 36, 196, 98, 18, 255
+        Run gfx fill rrect alpha with ctx, (ix plus 3), (iy plus 2), (sz minus 6), (q4 plus 2), white, 45
+        # Back stacked glass card
+        Run gfx fill rrect alpha with ctx, (ix plus q8 plus 4), (iy plus q8 plus 1), (sz minus q4 minus 4), (sz minus q4 minus 2), (result of gfx rgb with (255, 236, 190)), 175
+        # Front minimalist note card
+        Run gfx fill rrect alpha with ctx, (ix plus q8), (iy plus q8 plus 5), (sz minus q4 minus 4), (sz minus q4 minus 4), (result of gfx rgb with (255, 252, 244)), 248
+        # Flow amber-coral vertical accent stripe & clean ink lines
+        Run gfx fill rrect alpha with ctx, (ix plus q8 plus 3), (iy plus q8 plus 9), 3, (sz minus q4 minus 12), (result of gfx rgb with (242, 132, 24)), 245
+        Run gfx fill rrect alpha with ctx, (ix plus q4 plus 1), (cy minus 3), (sz minus q4 minus q4), 2, (result of gfx rgb with (126, 92, 54)), 200
+        Run gfx fill rrect alpha with ctx, (ix plus q4 plus 1), (cy plus 3), (sz minus q4 minus q4 minus 5), 2, (result of gfx rgb with (164, 128, 86)), 180
+        Run gfx stroke rrect alpha with ctx, ix, iy, sz, sz, white, 145
     Otherwise if kind is 4
-        # Settings: Brushed Metallic Silver Precision Multi-Tooth Gear
-        Run gfx draw squircle3d with ctx, ix, iy, sz, 236, 240, 246, 158, 166, 178
-        Set gear to result of gfx rgb with (78, 84, 96)
-        Set steel to result of gfx rgb with (122, 130, 142)
-        Set ring r to result of bshr with (sz, 2) plus 2
-        # 8 symmetrical precision teeth (vertical, horizontal, and 45-degree diagonals)
-        Run gfx fill rect with ctx, (cx minus 2), (cy minus ring r minus 4), 5, (ring r multiplied by 2 plus 8), gear
-        Run gfx fill rect with ctx, (cx minus ring r minus 4), (cy minus 2), (ring r multiplied by 2 plus 8), 5, gear
-        Set td to result of bshr with (ring r multiplied by 3, 2) minus 3
-        Run gfx draw thick line with ctx, (cx minus td), (cy minus td), (cx plus td), (cy plus td), gear
-        Run gfx draw thick line with ctx, (cx minus td), (cy plus td), (cx plus td), (cy minus td), gear
-        Run gfx draw thick line with ctx, (cx minus td plus 1), (cy minus td), (cx plus td plus 1), (cy plus td), gear
-        Run gfx draw thick line with ctx, (cx minus td plus 1), (cy plus td), (cx plus td plus 1), (cy minus td), gear
-        # Smooth anti-aliased outer ring + metallic inner cutout + center axle
-        Run gfx fill circle aa with ctx, cx, cy, ring r, gear, 255
-        Run gfx fill circle aa with ctx, cx, cy, (ring r minus 3), (result of gfx rgb with (216, 222, 232)), 255
-        Run gfx fill circle aa with ctx, cx, cy, (ring r minus 6), steel, 255
-        Run gfx fill circle aa with ctx, cx, cy, 3, (result of gfx rgb with (60, 66, 76)), 255
+        # Settings: Brushed titanium/slate precision orbital dial + glowing cyan center ring
+        Run gfx fill rrect vgrad alpha with ctx, ix, iy, sz, sz, 118, 130, 148, 48, 56, 72, 255
+        Run gfx fill rrect alpha with ctx, (ix plus 3), (iy plus 2), (sz minus 6), (q4 plus 2), white, 46
+        # Precision dial notches (4 cardinal ticks)
+        Run gfx fill rrect alpha with ctx, (cx minus 2), (iy plus q8), 4, (sz minus q4), (result of gfx rgb with (216, 228, 244)), 210
+        Run gfx fill rrect alpha with ctx, (ix plus q8), (cy minus 2), (sz minus q4), 4, (result of gfx rgb with (216, 228, 244)), 210
+        # Outer metallic orbital dial
+        Run gfx fill circle aa with ctx, cx, cy, (q4 plus 4), (result of gfx rgb with (232, 240, 250)), 245
+        Run gfx fill circle aa with ctx, cx, cy, (q4), (result of gfx rgb with (44, 52, 68)), 255
+        # Glowing cyan precision ring & core
+        Run gfx draw ring with ctx, cx, cy, (q8 plus 3), 2, 100, (result of gfx rgb with (48, 224, 255)), 0
+        Run gfx fill circle aa with ctx, cx, cy, 3, (result of gfx rgb with (160, 248, 255)), 255
+        Run gfx stroke rrect alpha with ctx, ix, iy, sz, sz, white, 150
     Otherwise if kind is 5
-        # Calculator: Sleek Dark iOS Calculator with Orange Operator Button
-        Run gfx draw squircle3d with ctx, ix, iy, sz, 62, 62, 66, 24, 24, 26
-        # Mini display screen at top
-        Run gfx fill rrect with ctx, (ix plus 7), (iy plus 7), (sz minus 14), 10, (result of gfx rgb with (12, 12, 14))
-        # 2x2 mini iOS keypad dots (gray, gray, gray, vibrant #FF9F0A orange)
-        Set bw to result of bshr with (sz minus 18, 1)
-        Run gfx fill circle aa with ctx, (ix plus 13), (iy plus 25), 5, (result of gfx rgb with (165, 165, 170)), 255
-        Run gfx fill circle aa with ctx, (ix plus sz minus 13), (iy plus 25), 5, (result of gfx rgb with (255, 159, 10)), 255
-        Run gfx fill circle aa with ctx, (ix plus 13), (iy plus sz minus 11), 5, (result of gfx rgb with (92, 92, 98)), 255
-        Run gfx fill circle aa with ctx, (ix plus sz minus 13), (iy plus sz minus 11), 5, (result of gfx rgb with (255, 159, 10)), 255
+        # Calculator: Sleek graphite squircle with luminous cyan/coral +-x= 2x2 matrix
+        Run gfx fill rrect vgrad alpha with ctx, ix, iy, sz, sz, 56, 62, 76, 22, 26, 36, 255
+        Run gfx fill rrect alpha with ctx, (ix plus 3), (iy plus 2), (sz minus 6), (q4 plus 2), white, 34
+        # 2x2 luminous matrix tiles
+        Set msz to q4 plus 2
+        Run gfx fill rrect alpha with ctx, (cx minus msz minus 2), (cy minus msz minus 2), msz, msz, (result of gfx rgb with (72, 82, 102)), 235
+        Run gfx fill rrect alpha with ctx, (cx plus 2), (cy minus msz minus 2), msz, msz, (result of gfx rgb with (32, 206, 238)), 245
+        Run gfx fill rrect alpha with ctx, (cx minus msz minus 2), (cy plus 2), msz, msz, (result of gfx rgb with (72, 82, 102)), 235
+        Run gfx fill rrect alpha with ctx, (cx plus 2), (cy plus 2), msz, msz, (result of gfx rgb with (255, 112, 92)), 250
+        # Crisp + - x = glyphs inside cells
+        Run gfx fill rect with ctx, (cx minus msz plus 2), (cy minus q8 minus 3), (msz minus 8), 2, white
+        Run gfx fill rect with ctx, (cx minus q8 minus 3), (cy minus msz plus 2), 2, (msz minus 8), white
+        Run gfx fill rect with ctx, (cx plus 5), (cy minus q8 minus 3), (msz minus 6), 2, (result of gfx rgb with (12, 26, 38))
+        Run gfx fill rect with ctx, (cx plus 5), (cy plus q8), (msz minus 6), 2, white
+        Run gfx fill rect with ctx, (cx plus 5), (cy plus q8 plus 4), (msz minus 6), 2, white
+        Run gfx stroke rrect alpha with ctx, ix, iy, sz, sz, white, 130
     Otherwise if kind is 6
-        # Element #16: Realistic Frosted-Glass macOS Mesh Trash Bin
-        Run gfx draw squircle3d with ctx, ix, iy, sz, 226, 234, 244, 154, 168, 186
-        # Tapered frosted wastebasket body
-        Set bw0 to sz minus 16
-        Run gfx fill rrect vgrad alpha with ctx, (ix plus 9), (iy plus 13), (sz minus 18), (sz minus 21), 245, 248, 252, 186, 198, 214, 235
-        Run gfx stroke rrect alpha with ctx, (ix plus 9), (iy plus 13), (sz minus 18), (sz minus 21), (result of gfx rgb with (108, 120, 138)), 220
-        # Metallic top rim lip
-        Run gfx fill rrect with ctx, (ix plus 7), (iy plus 9), (sz minus 14), 5, white
-        Run gfx hline alpha with ctx, (ix plus 8), (iy plus 13), (sz minus 16), (result of gfx rgb with (110, 122, 140)), 200
-        # Vertical mesh ribs
-        Set rib to result of gfx rgb with (132, 146, 166)
-        Run gfx fill rect with ctx, (cx minus 6), (iy plus 16), 2, (sz minus 26), rib
-        Run gfx fill rect with ctx, (cx minus 1), (iy plus 16), 2, (sz minus 26), rib
-        Run gfx fill rect with ctx, (cx plus 4), (iy plus 16), 2, (sz minus 26), rib
+        # Vault Bin / Trash: Frosted glass cylinder with subtle cyan recycling wave
+        Run gfx fill rrect vgrad alpha with ctx, ix, iy, sz, sz, 152, 174, 198, 72, 90, 114, 255
+        Run gfx fill rrect alpha with ctx, (ix plus 3), (iy plus 2), (sz minus 6), (q4 plus 2), white, 52
+        # Glass cylinder body
+        Run gfx fill rrect alpha with ctx, (ix plus q4 minus 1), (iy plus q4 plus 2), (sz minus q4 minus q4 plus 2), (sz minus q4 minus q8 minus 2), (result of gfx rgb with (226, 240, 252)), 215
+        # Lid bar
+        Run gfx fill rrect alpha with ctx, (ix plus q8 plus 2), (iy plus q4 minus 2), (sz minus q4 minus 4), 3, white, 245
+        # Cyan recycling wave ribs
+        Run gfx fill rrect alpha with ctx, (cx minus 5), (cy minus 1), 2, (q4 plus 2), (result of gfx rgb with (20, 188, 224)), 230
+        Run gfx fill rrect alpha with ctx, cx, (cy minus 1), 2, (q4 plus 2), (result of gfx rgb with (20, 188, 224)), 230
+        Run gfx fill rrect alpha with ctx, (cx plus 5), (cy minus 1), 2, (q4 plus 2), (result of gfx rgb with (20, 188, 224)), 230
+        Run gfx stroke rrect alpha with ctx, ix, iy, sz, sz, white, 145
+    Otherwise if kind is 7
+        # Terminal: Midnight indigo squircle with glowing cyan >_ Flow prompt
+        Run gfx fill rrect vgrad alpha with ctx, ix, iy, sz, sz, 28, 32, 74, 10, 12, 32, 255
+        Run gfx fill rrect alpha with ctx, (ix plus 3), (iy plus 2), (sz minus 6), (q4 plus 2), (result of gfx rgb with (110, 160, 255)), 40
+        # Glowing > chevron
+        Run gfx fill triangle with ctx, (ix plus q4 minus 2), (cy minus 7), (cx), (cy), (ix plus q4 minus 2), (cy plus 7), (result of gfx rgb with (48, 234, 255)), 245
+        Run gfx fill triangle with ctx, (ix plus q4 minus 2), (cy minus 3), (cx minus 5), (cy), (ix plus q4 minus 2), (cy plus 3), (result of gfx rgb with (18, 22, 52)), 255
+        # Glowing _ cursor bar
+        Run gfx fill rrect alpha with ctx, (cx plus 2), (cy plus 4), (q4), 3, (result of gfx rgb with (146, 255, 220)), 250
+        Run gfx stroke rrect alpha with ctx, ix, iy, sz, sz, (result of gfx rgb with (120, 220, 255)), 150
     Otherwise if kind is 8
-        # FlowMedia: Glossy White Squircle with Multi-Petal Colorful macOS Photos/Media Flower
-        Run gfx draw squircle3d with ctx, ix, iy, sz, 255, 255, 255, 232, 238, 248
-        Set pr to 6
-        Set pd to 8
-        Run gfx fill circle aa with ctx, cx, (cy minus pd), pr, (result of gfx rgb with (255, 149, 0)), 220
-        Run gfx fill circle aa with ctx, (cx plus 6), (cy minus 6), pr, (result of gfx rgb with (255, 204, 0)), 215
-        Run gfx fill circle aa with ctx, (cx plus pd), cy, pr, (result of gfx rgb with (52, 199, 89)), 220
-        Run gfx fill circle aa with ctx, (cx plus 6), (cy plus 6), pr, (result of gfx rgb with (50, 173, 230)), 215
-        Run gfx fill circle aa with ctx, cx, (cy plus pd), pr, (result of gfx rgb with (0, 122, 255)), 225
-        Run gfx fill circle aa with ctx, (cx minus 6), (cy plus 6), pr, (result of gfx rgb with (88, 86, 214)), 215
-        Run gfx fill circle aa with ctx, (cx minus pd), cy, pr, (result of gfx rgb with (175, 82, 222)), 220
-        Run gfx fill circle aa with ctx, (cx minus 6), (cy minus 6), pr, (result of gfx rgb with (255, 59, 48)), 220
-        Run gfx fill circle aa with ctx, cx, cy, 4, white, 245
+        # FlowMedia: Vibrant magenta/amber holographic film-prism / aperture burst
+        Run gfx fill rrect vgrad alpha with ctx, ix, iy, sz, sz, 238, 54, 146, 244, 148, 34, 255
+        Run gfx fill rrect alpha with ctx, (ix plus 3), (iy plus 2), (sz minus 6), (q4 plus 2), white, 48
+        # Holographic aperture ring + prismatic blades
+        Run gfx fill circle aa with ctx, cx, cy, (q4 plus 5), (result of gfx rgb with (255, 255, 255)), 225
+        Run gfx fill triangle with ctx, cx, (cy minus q4 minus 3), (cx minus q4), (cy plus q8), (cx plus q4), (cy plus q8), (result of gfx rgb with (164, 46, 236)), 180
+        Run gfx fill triangle with ctx, cx, (cy plus q4 plus 3), (cx minus q4), (cy minus q8), (cx plus q4), (cy minus q8), (result of gfx rgb with (255, 180, 48)), 170
+        # Glowing lens core with play prism
+        Run gfx fill circle aa with ctx, cx, cy, (q8 plus 3), (result of gfx rgb with (28, 18, 48)), 245
+        Run gfx fill triangle with ctx, (cx minus 3), (cy minus 5), (cx minus 3), (cy plus 5), (cx plus 6), cy, (result of gfx rgb with (255, 248, 255)), 255
+        Run gfx stroke rrect alpha with ctx, ix, iy, sz, sz, white, 150
     Otherwise if kind is 9
-        # FlowWord: Glossy Royal-to-Cobalt Apple Blue 3D Squircle with Crisp White 'W' & Document Lines
-        Run gfx draw squircle3d with ctx, ix, iy, sz, 36, 136, 255, 14, 72, 188
-        # Subtle layered document sheet lines on right half
-        Run gfx fill rrect alpha with ctx, (cx plus 2), (iy plus 11), (result of bshr with (sz, 1) minus 8), 3, white, 180
-        Run gfx fill rrect alpha with ctx, (cx plus 2), (iy plus 18), (result of bshr with (sz, 1) minus 8), 3, white, 180
-        Run gfx fill rrect alpha with ctx, (cx plus 2), (iy plus 25), (result of bshr with (sz, 1) minus 10), 3, white, 180
-        Run gfx fill rrect alpha with ctx, (cx plus 2), (iy plus 32), (result of bshr with (sz, 1) minus 12), 3, white, 160
-        # Crisp white 'W' badge on left-center
-        Run gfx draw thick line with ctx, (ix plus 8), (iy plus 13), (ix plus 12), (iy plus sz minus 12), white
-        Run gfx draw thick line with ctx, (ix plus 12), (iy plus sz minus 12), (ix plus 16), (iy plus 19), white
-        Run gfx draw thick line with ctx, (ix plus 16), (iy plus 19), (ix plus 20), (iy plus sz minus 12), white
-        Run gfx draw thick line with ctx, (ix plus 20), (iy plus sz minus 12), (ix plus 24), (iy plus 13), white
+        # FlowWord: Deep sapphire stylized Fw / geometric quill-page emblem
+        Run gfx fill rrect vgrad alpha with ctx, ix, iy, sz, sz, 36, 98, 238, 16, 44, 146, 255
+        Run gfx fill rrect alpha with ctx, (ix plus 3), (iy plus 2), (sz minus 6), (q4 plus 2), white, 46
+        # Stylized translucent document sheet
+        Run gfx fill rrect alpha with ctx, (ix plus q8 plus 2), (iy plus q8 plus 2), (sz minus q4 minus 4), (sz minus q4 minus 4), white, 240
+        # Geometric sapphire Fw / quill crest
+        Run gfx fill rrect alpha with ctx, (ix plus q4), (iy plus q4), 3, (sz minus q4 minus q4), (result of gfx rgb with (24, 78, 216)), 250
+        Run gfx fill rrect alpha with ctx, (ix plus q4), (iy plus q4), (q4 plus 2), 3, (result of gfx rgb with (24, 78, 216)), 250
+        Run gfx fill rrect alpha with ctx, (ix plus q4), (cy minus 1), (q4), 3, (result of gfx rgb with (38, 174, 255)), 250
+        # Geometric quill nib accent
+        Run gfx fill triangle with ctx, (cx plus 2), (cy plus q4), (cx plus q4 plus 2), (cy minus 2), (cx plus 6), (cy plus q4), (result of gfx rgb with (24, 146, 244)), 240
+        Run gfx stroke rrect alpha with ctx, ix, iy, sz, sz, white, 145
     Otherwise
-        # Launchpad: Clean Frosted White Squircle with 3x3 Colorful macOS App Tiles
-        Run gfx draw squircle3d with ctx, ix, iy, sz, 248, 250, 255, 218, 226, 240
-        Run gfx fill rect with ctx, (cx minus 10), (cy minus 10), 6, 6, (result of gfx rgb with (0, 122, 255))
-        Run gfx fill rect with ctx, (cx minus 3), (cy minus 10), 6, 6, (result of gfx rgb with (52, 199, 89))
-        Run gfx fill rect with ctx, (cx plus 4), (cy minus 10), 6, 6, (result of gfx rgb with (255, 149, 0))
-        Run gfx fill rect with ctx, (cx minus 10), (cy minus 3), 6, 6, (result of gfx rgb with (255, 55, 95))
-        Run gfx fill rect with ctx, (cx minus 3), (cy minus 3), 6, 6, (result of gfx rgb with (94, 92, 230))
-        Run gfx fill rect with ctx, (cx plus 4), (cy minus 3), 6, 6, (result of gfx rgb with (50, 173, 230))
-        Run gfx fill rect with ctx, (cx minus 10), (cy plus 4), 6, 6, (result of gfx rgb with (255, 59, 48))
-        Run gfx fill rect with ctx, (cx minus 3), (cy plus 4), 6, 6, (result of gfx rgb with (255, 204, 0))
-        Run gfx fill rect with ctx, (cx plus 4), (cy plus 4), 6, 6, (result of gfx rgb with (175, 82, 222))
+        # FlowCode (kind 10): Neon cyan/violet folded Flow chevron </> prism on dark obsidian squircle
+        Run gfx fill rrect vgrad alpha with ctx, ix, iy, sz, sz, 22, 26, 48, 8, 10, 22, 255
+        Run gfx fill rrect alpha with ctx, (ix plus 3), (iy plus 2), (sz minus 6), (q4 plus 2), (result of gfx rgb with (96, 212, 255)), 42
+        # Left cyan folded chevron <
+        Run gfx fill triangle with ctx, (ix plus q8 plus 2), cy, (cx minus 2), (cy minus q4), (cx minus 2), (cy minus q4 plus 5), (result of gfx rgb with (34, 234, 255)), 250
+        Run gfx fill triangle with ctx, (ix plus q8 plus 2), cy, (cx minus 2), (cy plus q4), (cx minus 2), (cy plus q4 minus 5), (result of gfx rgb with (24, 184, 248)), 250
+        # Right violet folded chevron >
+        Run gfx fill triangle with ctx, (ix plus sz minus q8 minus 2), cy, (cx plus 2), (cy minus q4), (cx plus 2), (cy minus q4 plus 5), (result of gfx rgb with (188, 96, 255)), 250
+        Run gfx fill triangle with ctx, (ix plus sz minus q8 minus 2), cy, (cx plus 2), (cy plus q4), (cx plus 2), (cy plus q4 minus 5), (result of gfx rgb with (142, 64, 244)), 250
+        # Center luminous slash prism /
+        Run gfx fill triangle with ctx, (cx minus 2), (cy plus q4), (cx plus 2), (cy minus q4), (cx plus 4), (cy minus q4), (result of gfx rgb with (132, 255, 232)), 245
+        Run gfx stroke rrect alpha with ctx, ix, iy, sz, sz, (result of gfx rgb with (108, 220, 255)), 160
     End if
 End definition
 
-# Elements #12, #13, #14, #15, #16: Clean Floating 3D Glass Dock (NO cramped bottom text labels!)
-# Includes backdrop blur, hover magnification/lift, floating glass tooltip above icon, centered active dots & 3D Trash Bin!
+# Elements #12, #13, #14, #15, #16: Crystal Liquid Glass Dock with 10 Original FlowOS Apps
 Define ui draw macos dock with ctx as whole number and view id as whole number
     Set bss to result of bss addr
     Set uist to bss plus 7602176
@@ -237,23 +248,23 @@ Define ui draw macos dock with ctx as whole number and view id as whole number
     Set my to result of mem read u64 with (bss plus 287496)
     Set hov idx to result of mem read u64 with (uist plus 80)
 
-    # 9 Dock icons (Launchpad, Files, Browser, FlowGuard, Notes, FlowMedia, FlowWord, Settings | Trash)
-    Set dx to 164
+    # 10 Dock icons (FlowFiles, FlowBrowser, FlowCode, FlowGuard, FlowNotes, FlowMedia, FlowWord, Terminal, Settings | Vault Bin)
+    Set dx to 152
     Set dy to 694
-    Set dw to 696
+    Set dw to 720
     Set dh to 64
     Run gfx draw crystal glass with ctx, dx, dy, dw, dh, 52, do blur
 
     Set i to 0
-    While i is below 9
-        Set ix to dx plus 22 plus i multiplied by 72
-        If i is 8
-            # Vertical divider before Trash Bin (#16)
+    While i is below 10
+        Set ix to dx plus 24 plus i multiplied by 68
+        If i is 9
+            # Vertical divider before Vault Bin (#16)
             Run gfx fill rect alpha with ctx, (ix minus 10), (dy plus 12), 1, 40, (result of gfx rgb with (255, 255, 255)), 145
-            Increase ix by 8
+            Increase ix by 6
         End if
         Set ishov to 0
-        If mx is at least ix minus 6 and mx is at most ix plus 50 and my is at least dy minus 8 and my is at most dy plus dh
+        If mx is at least ix minus 6 and mx is at most ix plus 48 and my is at least dy minus 8 and my is at most dy plus dh
             Set ishov to 1
             Set hov idx to i
         Otherwise if i is hov idx and view id is 6
@@ -270,11 +281,13 @@ Define ui draw macos dock with ctx as whole number and view id as whole number
         End if
         Set iy to dy plus 9 minus lift
 
-        Set gk to 7
-        If i is 1
+        Set gk to 0
+        If i is 0
             Set gk to 0
-        Otherwise if i is 2
+        Otherwise if i is 1
             Set gk to 1
+        Otherwise if i is 2
+            Set gk to 10
         Otherwise if i is 3
             Set gk to 2
         Otherwise if i is 4
@@ -284,17 +297,21 @@ Define ui draw macos dock with ctx as whole number and view id as whole number
         Otherwise if i is 6
             Set gk to 9
         Otherwise if i is 7
-            Set gk to 4
+            Set gk to 7
         Otherwise if i is 8
+            Set gk to 4
+        Otherwise
             Set gk to 6
         End if
         Run ui draw app glyph with ctx, ix, iy, sz, gk
 
         # #15 Centered Active-App Dots cleanly below open icons
         Set active to 0
-        If i is 1 and (view id is 2 or view id is 5)
+        If i is 0 and view id is 2
             Set active to 1
-        Otherwise if i is 2 and (view id is 0 or view id is 6)
+        Otherwise if i is 1 and (view id is 0 or view id is 6)
+            Set active to 1
+        Otherwise if i is 2 and view id is 9
             Set active to 1
         Otherwise if i is 3 and view id is 1
             Set active to 1
@@ -304,7 +321,9 @@ Define ui draw macos dock with ctx as whole number and view id as whole number
             Set active to 1
         Otherwise if i is 6 and view id is 8
             Set active to 1
-        Otherwise if i is 7 and view id is 3
+        Otherwise if i is 7 and view id is 5
+            Set active to 1
+        Otherwise if i is 8 and view id is 3
             Set active to 1
         End if
         If active is 1
@@ -315,23 +334,25 @@ Define ui draw macos dock with ctx as whole number and view id as whole number
         If ishov is 1
             Set tcx to ix plus result of bshr with (sz, 1)
             If i is 0
-                Run ui w tooltip with ctx, tcx, (dy minus 32), "Launchpad"
+                Run ui w tooltip with ctx, tcx, (dy minus 32), "FlowFiles"
             Otherwise if i is 1
-                Run ui w tooltip with ctx, tcx, (dy minus 32), "Files"
-            Otherwise if i is 2
                 Run ui w tooltip with ctx, tcx, (dy minus 32), "FlowBrowser"
+            Otherwise if i is 2
+                Run ui w tooltip with ctx, tcx, (dy minus 32), "FlowCode IDE"
             Otherwise if i is 3
                 Run ui w tooltip with ctx, tcx, (dy minus 32), "FlowGuard"
             Otherwise if i is 4
-                Run ui w tooltip with ctx, tcx, (dy minus 32), "Notes"
+                Run ui w tooltip with ctx, tcx, (dy minus 32), "FlowNotes"
             Otherwise if i is 5
                 Run ui w tooltip with ctx, tcx, (dy minus 32), "FlowMedia"
             Otherwise if i is 6
                 Run ui w tooltip with ctx, tcx, (dy minus 32), "FlowWord"
             Otherwise if i is 7
+                Run ui w tooltip with ctx, tcx, (dy minus 32), "Terminal"
+            Otherwise if i is 8
                 Run ui w tooltip with ctx, tcx, (dy minus 32), "Settings"
             Otherwise
-                Run ui w tooltip with ctx, tcx, (dy minus 32), "Trash (1 item)"
+                Run ui w tooltip with ctx, tcx, (dy minus 32), "Vault Bin"
             End if
         End if
         Increase i by 1
@@ -426,6 +447,8 @@ Define ui render homescreen with ctx as whole number and ks as whole number and 
     Run ui draw desktop icon with ctx, (result of mem read u64 with (ip5 plus 0)), (result of mem read u64 with (ip5 plus 8)), 5, "Calculator"
     Run ui draw desktop icon with ctx, 842, 144, 8, "FlowMedia"
     Run ui draw desktop icon with ctx, 842, 240, 9, "FlowWord"
+    Run ui draw desktop icon with ctx, 842, 336, 10, "FlowCode"
+    Run ui draw desktop icon with ctx, 842, 432, 7, "Terminal"
 
     # Right-Side Glass Desktop Widgets (#26-#30)
     Run ui draw desktop widgets with ctx, uist

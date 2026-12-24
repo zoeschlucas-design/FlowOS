@@ -160,7 +160,7 @@ Define ui render settings app with ctx as whole number and ks as whole number an
     Set muted to result of ui theme val with (tmode, 4)
     Set white to result of gfx rgb with (28, 28, 30)
 
-    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "System Settings", "FlowOS v0.6", active
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "System Settings", "FlowOS v0.8", active
 
     # Left Settings Sidebar
     Set sbx to wx plus 10
@@ -181,9 +181,9 @@ Define ui render settings app with ctx as whole number and ks as whole number an
         If ti is 0
             Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Appearance & Wall", trowc
         Otherwise if ti is 1
-            Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Display & Access", white
+            Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Display & Access", trowc
         Otherwise
-            Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Security & About", white
+            Run gfx draw str with ctx, (sbx plus 18), (ty plus 7), "Fort Knox Security", trowc
         End if
         Increase ti by 1
     End while
@@ -217,31 +217,45 @@ Define ui render settings app with ctx as whole number and ks as whole number an
             Increase ai by 1
         End while
 
-        Run gfx draw str with ctx, px, (py plus 186), "Procedural Wallpaper Gallery (4 Styles)", muted
+        Set bss0 to result of bss addr
+        Set wpm st to bss0 plus 8323072
+        Set has cust to result of mem read u64 with (wpm st plus 0)
+        Set pick open to result of mem read u64 with (wpm st plus 16)
+        Run gfx draw str with ctx, px, (py plus 184), "Background Photo & Wallpaper Gallery", muted
+        # Upload / Import Photo action button
+        Run gfx fill rrect with ctx, (px plus pw minus 198), (py plus 174), 184, 26, acc
+        Run gfx draw str with ctx, (px plus pw minus 184), (py plus 179), "Upload / Import Photo", (result of gfx rgb with (255, 255, 255))
+
         Set wi to 0
         While wi is below 4
-            Set wx0 to px plus wi multiplied by 144
-            Set wcol to result of gfx rgb with (27, 116, 242)
-            If wi is 1
-                Set wcol to result of gfx rgb with (214, 84, 160)
-            Otherwise if wi is 2
-                Set wcol to result of gfx rgb with (32, 170, 160)
-            Otherwise if wi is 3
-                Set wcol to result of gfx rgb with (84, 88, 140)
+            Set wx0 to px plus wi multiplied by 146
+            Set sel w to 0
+            If wi is below 3 and wi is wid
+                Set sel w to 1
+            Otherwise if wi is 3 and (wid is 4 or has cust is 1)
+                Set sel w to 1
             End if
-            If wi is wid
-                Run gfx draw focus ring with ctx, wx0, (py plus 210), 130, 76, acc
+            If sel w is 1
+                Run gfx draw focus ring with ctx, wx0, (py plus 208), 132, 70, acc
             End if
-            Run gfx fill rrect with ctx, wx0, (py plus 210), 130, 76, wcol
-            Run gfx hline alpha with ctx, (wx0 plus 6), (py plus 212), 118, white, 95
             If wi is 0
-                Run gfx draw str with ctx, (wx0 plus 12), (py plus 262), "Tahoe", (result of gfx rgb with (255, 255, 255))
+                Run gfx fill rrect vgrad alpha with ctx, wx0, (py plus 208), 132, 70, 44, 126, 224, 246, 182, 102, 255
+                Run gfx draw str shadow with ctx, (wx0 plus 10), (py plus 256), "Golden Sunset", (result of gfx rgb with (255, 255, 255))
             Otherwise if wi is 1
-                Run gfx draw str with ctx, (wx0 plus 12), (py plus 262), "Deep Dusk", (result of gfx rgb with (255, 255, 255))
+                Run gfx fill rrect vgrad alpha with ctx, wx0, (py plus 208), 132, 70, 22, 34, 92, 138, 62, 198, 255
+                Run gfx draw str shadow with ctx, (wx0 plus 10), (py plus 256), "Deep Orbit", (result of gfx rgb with (255, 255, 255))
             Otherwise if wi is 2
-                Run gfx draw str with ctx, (wx0 plus 12), (py plus 262), "Emerald", (result of gfx rgb with (255, 255, 255))
+                Run gfx fill rrect vgrad alpha with ctx, wx0, (py plus 208), 132, 70, 14, 58, 92, 32, 196, 168, 255
+                Run gfx draw str shadow with ctx, (wx0 plus 10), (py plus 256), "Aurora Glass", (result of gfx rgb with (255, 255, 255))
             Otherwise
-                Run gfx draw str with ctx, (wx0 plus 12), (py plus 262), "Obsidian", (result of gfx rgb with (255, 255, 255))
+                Run gfx fill rrect vgrad alpha with ctx, wx0, (py plus 208), 132, 70, 38, 86, 178, 234, 148, 88, 255
+                Run gfx fill rrect alpha with ctx, (wx0 plus 6), (py plus 213), 96, 18, (result of gfx rgb with (12, 22, 38)), 175
+                Run gfx draw str with ctx, (wx0 plus 11), (py plus 214), "Custom Photo", (result of gfx rgb with (116, 244, 212))
+                If has cust is 1
+                    Run gfx draw str shadow with ctx, (wx0 plus 10), (py plus 256), "VaultFS Saved", (result of gfx rgb with (255, 255, 255))
+                Otherwise
+                    Run gfx draw str shadow with ctx, (wx0 plus 10), (py plus 256), "Click Upload", (result of gfx rgb with (255, 255, 255))
+                End if
             End if
             Increase wi by 1
         End while
@@ -271,17 +285,17 @@ Define ui render settings app with ctx as whole number and ks as whole number an
         Run gfx draw str with ctx, px, (py plus 266), "Scale Preset Dropdown", muted
         Run ui w dropdown with ctx, px, (py plus 288), 260, "Standard (100%)", 0, acc id
     Otherwise
-        # #92 Security & About FlowOS Panel
-        Run gfx draw heading with ctx, px, py, "Security & About FlowOS", txt
-        Run ui w pill badge with ctx, px, (py plus 40), "SLH-DSA-SHAKE-128f Verified", (result of gfx rgb with (214, 244, 224)), (result of gfx rgb with (28, 128, 62))
-        Run ui w pill badge with ctx, (px plus 224), (py plus 40), "100% Pure Flow", (result of gfx rgb with (214, 232, 255)), acc
-        Run gfx draw str with ctx, px, (py plus 82), "Real-Time FlowGuard Antivirus Protection", txt
-        Run ui w toggle with ctx, (px plus 360), (py plus 78), (result of mem read u64 with (uist plus 272)), acc id
-        Run gfx draw str with ctx, px, (py plus 122), "Account PIN / VaultFS Passphrase", muted
-        Run ui w passbox with ctx, px, (py plus 146), 300, 34, 8, 0, 0, acc id
-        Run gfx draw str with ctx, px, (py plus 202), "Version: FlowOS v0.6 (95-Element 3D Glass UI)", txt
-        Run gfx draw str with ctx, px, (py plus 228), "Crypto: SHA-3, ML-KEM-768, SLH-DSA, X25519, ChaCha20", muted
-        Run gfx draw str with ctx, px, (py plus 254), "Architecture: x86-64 UEFI + Ring-0/Ring-3 GDT/IDT/CR3", muted
+        # #92 Fort Knox Security & Developer Mode Live Dashboard
+        Set bss fk to result of bss addr
+        Set fk st to bss fk plus 8257536
+        Run ui render fort knox panel with ctx, fk st, px, py, pw, acc id
+    End if
+
+    # If Wallpaper Upload File-Picker Modal is open in Tab 0, draw it cleanly on top!
+    Set bss m to result of bss addr
+    Set wpm m to bss m plus 8323072
+    If stab is 0 and result of mem read u64 with (wpm m plus 16) is 1
+        Run ui render wallpaper picker modal with ctx, wpm m, uist
     End if
 End definition
 
