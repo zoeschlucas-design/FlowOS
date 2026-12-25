@@ -1,0 +1,879 @@
+# Pure-Flow FlowWin Multi-Process, IPC Pipes, Threads/Sync & SEH/VEH Subsystem (v1.7.0)
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# Zero static .bss growth: all state lives in PMM-allocated proc_st (128 KiB = 32 pages).
+#
+# proc_st memory layout (131072 bytes = 32 x 4 KiB PMM pages):
+#   +0      : ready (1)
+#   +8      : next_pid (starts at 1012, step +4)
+#   +16     : next_tid (starts at 2004, step +4)
+#   +24     : unhandled_filter
+#   +32     : veh_count (0..8)
+#   +40     : thread_exited (0/1)
+#   +48     : thread_exit_code
+#   +56     : active_child_depth (0..2)
+#   +64     : veh_table[8] (8 x 8 B = 64 B)
+#   +128    : fn_table[8] (8 x 16 B = 128 B: +0 base, +8 count)
+#   +256    : Process table (16 slots x 64 B = 1024 B, handle = 36864 + idx = 0x9000 + idx)
+#             Each: +0 active, +8 pid, +16 tid, +24 exit_code, +32 exited, +40 std_out_h
+#   +1280   : Thread table (16 slots x 64 B = 1024 B, handle = 40960 + idx = 0xA000 + idx)
+#             Each: +0 active, +8 tid, +16 entry, +24 param, +32 exit_code, +40 exited
+#   +2304   : Event table (16 slots x 64 B = 1024 B, handle = 45056 + idx = 0xB000 + idx)
+#             Each: +0 active, +8 manual_reset, +16 signaled, +24 name[40]
+#   +3328   : Mutex table (16 slots x 64 B = 1024 B, handle = 49152 + idx = 0xC000 + idx)
+#             Each: +0 active, +8 owner_tid, +16 lock_count, +24 name[40]
+#   +4352   : EXCEPTION_RECORD (152 B) + EXCEPTION_POINTERS (+4512, 16 B) + CONTEXT stub (+4528, 80 B)
+#   +4608   : Saved ctx for nested Thread / VEH callback (256 B)
+#   +4864   : Saved ctx for nested CreateProcessA parent (256 B)
+#   +5120   : Saved parent TEB (4096 B)
+#   +9216   : Saved parent PEB (4096 B)
+#   +13312  : Saved parent scalars (256 B)
+#   +16384  : 16 IPC Pipe slots x 4096 B = 65536 B
+#             Read handle  = 32768 + idx (0x8000 + idx)
+#             Write handle = 33024 + idx (0x8100 + idx)
+#             Each slot: +0 active, +8 read_open, +16 write_open, +24 rpos, +32 wpos,
+#                        +40 is_named, +48 connected, +64 data[4032]
+# ==============================================================================
+
+Define fw proc init with fw st as whole number returning whole number
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    Set pst to result of pmm alloc contiguous with (pmm st, 32)
+    If pst is 0
+        Run com1 putln with "[FLOW-WIN-MP] ERR_PMM_ALLOC"
+        Return 0
+    End if
+    Run pqc memzero with pst, 131072
+    Run mem write u64 with (pst plus 0), 1
+    Run mem write u64 with (pst plus 8), 1012
+    Run mem write u64 with (pst plus 16), 2004
+    Run mem write u64 with (fw st plus 296), pst
+    Run com1 putln with "[FLOW-WIN-MP] SUBSYSTEM_READY PROC=7 IPC=4 THR_SYNC=12 SEH=6"
+    Return pst
+End definition
+
+Define fw proc clear with fw st as whole number
+    Set pst to result of mem read u64 with (fw st plus 296)
+    If pst is 0
+        Return
+    End if
+    Run pqc memzero with pst, 131072
+    Run mem write u64 with (pst plus 0), 1
+    Run mem write u64 with (pst plus 8), 1012
+    Run mem write u64 with (pst plus 16), 2004
+End definition
+
+# Write bytes to an IPC pipe write handle (0x8100..0x810F)
+Define fw ipc pwrite with fw st as whole number and hnd as whole number and buf as whole number and nbytes as whole number and lpwritten as whole number returning whole number
+    Set pst to result of mem read u64 with (fw st plus 296)
+    If pst is 0
+        Return 0
+    End if
+    Set pidx to hnd minus 33024
+    If pidx is below 0 or pidx is at least 16
+        Return 0
+    End if
+    Set pslot to pst plus 16384 plus pidx multiplied by 4096
+    If result of mem read u64 with (pslot plus 0) is not 1
+        Return 0
+    End if
+    Set wpos to result of mem read u64 with (pslot plus 32)
+    Set wlen to nbytes
+    If wpos plus wlen is greater than 4032
+        Set wlen to 4032 minus wpos
+    End if
+    If wlen is below 0
+        Set wlen to 0
+    End if
+    If wlen is greater than 0 and buf is not 0
+        Run pqc memcpy with (pslot plus 64 plus wpos), buf, wlen
+        Run mem write u64 with (pslot plus 32), (wpos plus wlen)
+    End if
+    If lpwritten is not 0
+        Run mem write u32 with lpwritten, wlen
+    End if
+    Run com1 puts with "[FLOW-WIN-IPC] PIPE_WRITE HANDLE="
+    Run com1 put dec with hnd
+    Run com1 puts with " BYTES="
+    Run com1 put dec with wlen
+    Run com1 putln with ""
+    Return 1
+End definition
+
+# Read bytes from an IPC pipe read handle (0x8000..0x800F)
+Define fw ipc pread with fw st as whole number and hnd as whole number and buf as whole number and nbytes as whole number and lpread as whole number returning whole number
+    Set pst to result of mem read u64 with (fw st plus 296)
+    If pst is 0
+        Return 0
+    End if
+    Set pidx to hnd minus 32768
+    If pidx is below 0 or pidx is at least 16
+        Return 0
+    End if
+    Set pslot to pst plus 16384 plus pidx multiplied by 4096
+    If result of mem read u64 with (pslot plus 0) is not 1
+        Return 0
+    End if
+    Set rpos to result of mem read u64 with (pslot plus 24)
+    Set wpos to result of mem read u64 with (pslot plus 32)
+    Set avail to 0
+    If wpos is greater than rpos
+        Set avail to wpos minus rpos
+    End if
+    Set rlen to nbytes
+    If rlen is greater than avail
+        Set rlen to avail
+    End if
+    If rlen is greater than 0 and buf is not 0
+        Run pqc memcpy with buf, (pslot plus 64 plus rpos), rlen
+        Run mem write u64 with (pslot plus 24), (rpos plus rlen)
+    End if
+    If lpread is not 0
+        Run mem write u32 with lpread, rlen
+    End if
+    Run com1 puts with "[FLOW-WIN-IPC] PIPE_READ HANDLE="
+    Run com1 put dec with hnd
+    Run com1 puts with " BYTES="
+    Run com1 put dec with rlen
+    Run com1 putln with ""
+    Return 1
+End definition
+
+# Close a pipe/process/thread/event/mutex handle
+Define fw proc clhnd with fw st as whole number and hnd as whole number returning whole number
+    Set pst to result of mem read u64 with (fw st plus 296)
+    If pst is 0
+        Return 1
+    End if
+    If hnd is at least 32768 and hnd is below 32784
+        Set pslot to pst plus 16384 plus (hnd minus 32768) multiplied by 4096
+        Run mem write u64 with (pslot plus 8), 0
+        If result of mem read u64 with (pslot plus 16) is 0
+            Run mem write u64 with (pslot plus 0), 0
+        End if
+        Return 1
+    Otherwise if hnd is at least 33024 and hnd is below 33040
+        Set pslot to pst plus 16384 plus (hnd minus 33024) multiplied by 4096
+        Run mem write u64 with (pslot plus 16), 0
+        If result of mem read u64 with (pslot plus 8) is 0
+            Run mem write u64 with (pslot plus 0), 0
+        End if
+        Return 1
+    Otherwise if hnd is at least 36864 and hnd is below 36880
+        Set prslot to pst plus 256 plus (hnd minus 36864) multiplied by 64
+        Run mem write u64 with (prslot plus 0), 0
+        Return 1
+    Otherwise if hnd is at least 40960 and hnd is below 40976
+        Set tslot to pst plus 1280 plus (hnd minus 40960) multiplied by 64
+        Run mem write u64 with (tslot plus 0), 0
+        Return 1
+    Otherwise if hnd is at least 45056 and hnd is below 45072
+        Set eslot to pst plus 2304 plus (hnd minus 45056) multiplied by 64
+        Run mem write u64 with (eslot plus 0), 0
+        Return 1
+    Otherwise if hnd is at least 49152 and hnd is below 49168
+        Set mslot to pst plus 3328 plus (hnd minus 49152) multiplied by 64
+        Run mem write u64 with (mslot plus 0), 0
+        Return 1
+    End if
+    Return 1
+End definition
+
+# Case-insensitive substring check: does C-string at ptr contain ASCII text needle?
+Define fw cstr has icase with ptr as whole number and needle as text returning whole number
+    If ptr is 0
+        Return 0
+    End if
+    Set nlen to length of needle
+    Set plen to result of fw cstr len with (ptr)
+    If nlen is 0 or plen is below nlen
+        Return 0
+    End if
+    Set i to 0
+    While i plus nlen is at most plen
+        Set ok to 1
+        Set j to 1
+        While j is at most nlen
+            Set c1 to result of fw lower with (result of mem read u8 with (ptr plus i plus j minus 1))
+            Set c2 to result of fw lower with (byte j of needle)
+            If c1 is not c2
+                Set ok to 0
+                Break
+            End if
+            Increase j by 1
+        End while
+        If ok is 1
+            Return 1
+        End if
+        Increase i by 1
+    End while
+    Return 0
+End definition
+
+# Re-entrant MS-x64 ABI callback on an isolated PMM stack for Win32 Thread or VEH handler
+Define fw proc invoke cb with fw st as whole number and ctx as whole number and fn ptr as whole number and arg1 as whole number and new tid as whole number returning whole number
+    Set pst to result of mem read u64 with (fw st plus 296)
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    If pst is 0 or fn ptr is 0
+        Return 0
+    End if
+
+    # Allocate dedicated 16 KiB (4 pages) PMM stack for this callback/thread
+    Set stk base to result of pmm alloc contiguous with (pmm st, 4)
+    If stk base is 0
+        Return 0
+    End if
+    Run pqc memzero with stk base, 16384
+
+    # Save caller ctx (256 B) and TID
+    Set sv ctx to pst plus 4608
+    Run pqc memcpy with sv ctx, ctx, 256
+    Set old tid to result of mem read u64 with (fw st plus 120)
+    Set teb to result of mem read u64 with (ctx plus 184)
+    If new tid is not 0
+        Run mem write u64 with (fw st plus 120), new tid
+        If teb is not 0
+            Run mem write u64 with (teb plus 72), new tid
+        End if
+    End if
+
+    # Reset ExitThread sentinel
+    Run mem write u64 with (pst plus 40), 0
+    Run mem write u64 with (pst plus 48), 0
+
+    # 16-byte aligned entry stack: [rsp] = fw_st + 2584 (API_WNDPROC_RET = 127)
+    Set ent rsp to stk base plus 16360
+    Run mem write u64 with ent rsp, (fw st plus 2584)
+
+    Run mem write u64 with (ctx plus 80), arg1
+    Run mem write u64 with (ctx plus 88), 0
+    Run mem write u64 with (ctx plus 128), 0
+    Run mem write u64 with (ctx plus 136), 0
+    Run mem write u64 with (ctx plus 120), ent rsp
+    Run mem write u64 with (ctx plus 176), fn ptr
+    Run mem write u64 with (ctx plus 200), 0
+
+    Set resume stub to fw st plus 2048
+    Set res to 0
+    Set steps to 0
+    While steps is below 2048
+        Set aid to result of call ptr1 with (resume stub, ctx)
+        If aid is 127
+            Set res to result of mem read u64 with (ctx plus 80)
+            Break
+        End if
+        Run fw api dispatch with fw st, ctx, aid
+        If result of mem read u64 with (pst plus 40) is 1
+            Set res to result of mem read u64 with (pst plus 48)
+            Break
+        End if
+        If result of mem read u64 with (ctx plus 200) is not 0
+            Break
+        End if
+        Increase steps by 1
+    End while
+
+    # Restore caller ctx and TID
+    Run pqc memcpy with ctx, sv ctx, 256
+    Run mem write u64 with (fw st plus 120), old tid
+    If teb is not 0
+        Run mem write u64 with (teb plus 72), old tid
+    End if
+
+    # Free thread stack pages back to UEFI PMM
+    Set fp to 0
+    While fp is below 4
+        Run pmm free page with pmm st, (stk base plus fp multiplied by 4096)
+        Increase fp by 1
+    End while
+    Return res
+End definition
+
+# Dispatch API IDs 161..189 (Multi-Process, IPC Pipes, Threads/Sync, SEH/VEH)
+Define fw proc dispatch with fw st as whole number and ctx as whole number and api id as whole number returning whole number
+    Set pst to result of mem read u64 with (fw st plus 296)
+    If pst is 0
+        Return 0
+    End if
+    Set rcx to result of mem read u64 with (ctx plus 80)
+    Set rdx to result of mem read u64 with (ctx plus 88)
+    Set r8 to result of mem read u64 with (ctx plus 128)
+    Set r9 to result of mem read u64 with (ctx plus 136)
+    Set wrsp to result of mem read u64 with (ctx plus 120)
+    Set arg5 to result of mem read u64 with (wrsp plus 40)
+    Set arg6 to result of mem read u64 with (wrsp plus 48)
+    Set arg9 to result of mem read u64 with (wrsp plus 72)
+    Set arg10 to result of mem read u64 with (wrsp plus 80)
+
+    # ---- MULTI-PROCESS WIN32 (161..167) ----
+    If api id is 161
+        # CreateProcessA(lpAppName, lpCmdLine, ..., bInherit, dwFlags, ..., lpSI, lpPI)
+        If result of mem read u64 with (pst plus 56) is at least 2
+            Return 0
+        End if
+        # Resolve child PE32+ payload from BIOS-staged buffers
+        Set cptr to 0
+        Set csz to 0
+        Set use child to 0
+        If result of fw cstr has icase with (rcx, "mchild") is 1 or result of fw cstr has icase with (rdx, "mchild") is 1
+            Set cptr to result of mem read u64 with (fw st plus 328)
+            Set csz to result of mem read u64 with (fw st plus 336)
+            Set use child to 1
+        Otherwise if result of fw cstr has icase with (rcx, "hello") is 1 or result of fw cstr has icase with (rdx, "hello") is 1
+            Set cptr to result of mem read u64 with (fw st plus 168)
+            Set csz to result of mem read u64 with (fw st plus 176)
+        Otherwise
+            # Default to staged MCHILD64.EXE when available
+            Set cptr to result of mem read u64 with (fw st plus 328)
+            Set csz to result of mem read u64 with (fw st plus 336)
+            Set use child to 1
+        End if
+        If cptr is 0 or csz is below 512
+            Run com1 putln with "[FLOW-WIN-MP] CREATE_PROCESS_ERR NO_IMAGE"
+            Return 0
+        End if
+
+        # Allocate process table slot (0..15 -> handle 36864 + idx)
+        Set pridx to 0 minus 1
+        Set i to 0
+        While i is below 16
+            Set prslot to pst plus 256 plus i multiplied by 64
+            If result of mem read u64 with (prslot plus 0) is 0
+                Set pridx to i
+                Break
+            End if
+            Increase i by 1
+        End while
+        If pridx is below 0
+            Return 0
+        End if
+
+        Set cpid to result of mem read u64 with (pst plus 8)
+        Run mem write u64 with (pst plus 8), (cpid plus 4)
+        Set ctid to result of mem read u64 with (pst plus 16)
+        Run mem write u64 with (pst plus 16), (ctid plus 4)
+
+        # Inspect STARTUPINFOA for STARTF_USESTDHANDLES (0x100 = 256)
+        Set cstdout to result of mem read u64 with (fw st plus 344)
+        If cstdout is 0
+            Set cstdout to 17
+        End if
+        If arg9 is not 0
+            Set siflg to result of mem read u32 with (arg9 plus 60)
+            If result of band with (siflg, 256) is not 0
+                Set sihout to result of mem read u64 with (arg9 plus 88)
+                If sihout is not 0
+                    Set cstdout to sihout
+                End if
+            End if
+        End if
+
+        Set prslot to pst plus 256 plus pridx multiplied by 64
+        Run pqc memzero with prslot, 64
+        Run mem write u64 with (prslot plus 0), 1
+        Run mem write u64 with (prslot plus 8), cpid
+        Run mem write u64 with (prslot plus 16), ctid
+        Run mem write u64 with (prslot plus 24), 259
+        Run mem write u64 with (prslot plus 32), 0
+        Run mem write u64 with (prslot plus 40), cstdout
+
+        Set hproc to 36864 plus pridx
+        Set hthr to 40960 plus pridx
+
+        Run com1 puts with "[FLOW-WIN-MP] CREATE_PROCESS_OK CHILD="
+        If use child is 1
+            Run com1 puts with "MCHILD64.EXE"
+        Otherwise
+            Run com1 puts with "HELLO.EXE"
+        End if
+        Run com1 puts with " PID="
+        Run com1 put dec with cpid
+        Run com1 puts with " STDOUT_H="
+        Run com1 put dec with cstdout
+        Run com1 putln with ""
+
+        # Execute child PE32+ image in isolated PMM image/stack/TEB/PEB!
+        Set depth to result of mem read u64 with (pst plus 56)
+        Run mem write u64 with (pst plus 56), (depth plus 1)
+        Set cexit to result of fw exec pe32 child with (fw st, pst, cptr, csz, cpid, ctid, cstdout)
+        Run mem write u64 with (pst plus 56), depth
+
+        Run mem write u64 with (prslot plus 24), cexit
+        Run mem write u64 with (prslot plus 32), 1
+
+        # Populate PROCESS_INFORMATION (arg10)
+        If arg10 is not 0
+            Run mem write u64 with (arg10 plus 0), hproc
+            Run mem write u64 with (arg10 plus 8), hthr
+            Run mem write u32 with (arg10 plus 16), cpid
+            Run mem write u32 with (arg10 plus 20), ctid
+        End if
+
+        Run com1 puts with "[FLOW-WIN-MP] CHILD_EXIT_OK PID="
+        Run com1 put dec with cpid
+        Run com1 puts with " CODE="
+        Run com1 put dec with cexit
+        Run com1 putln with ""
+        Return 1
+
+    Otherwise if api id is 162
+        # WaitForSingleObject(hHandle, dwMilliseconds) -> WAIT_OBJECT_0 (0)
+        If rcx is at least 36864 and rcx is below 36880
+            Return 0
+        Otherwise if rcx is at least 40960 and rcx is below 40976
+            Return 0
+        Otherwise if rcx is at least 45056 and rcx is below 45072
+            Set eslot to pst plus 2304 plus (rcx minus 45056) multiplied by 64
+            If result of mem read u64 with (eslot plus 16) is 1
+                If result of mem read u64 with (eslot plus 8) is 0
+                    Run mem write u64 with (eslot plus 16), 0
+                End if
+                Return 0
+            End if
+            Return 258
+        Otherwise if rcx is at least 49152 and rcx is below 49168
+            Set mslot to pst plus 3328 plus (rcx minus 49152) multiplied by 64
+            Set cur tid to result of mem read u64 with (fw st plus 120)
+            Run mem write u64 with (mslot plus 8), cur tid
+            Run mem write u64 with (mslot plus 16), ((result of mem read u64 with (mslot plus 16)) plus 1)
+            Return 0
+        End if
+        Return 0
+
+    Otherwise if api id is 163
+        # WaitForMultipleObjects(nCount, lpHandles, bWaitAll, dwMilliseconds) -> WAIT_OBJECT_0 (0)
+        Return 0
+
+    Otherwise if api id is 164
+        # GetExitCodeProcess(hProcess, lpExitCode)
+        If rcx is at least 36864 and rcx is below 36880
+            Set prslot to pst plus 256 plus (rcx minus 36864) multiplied by 64
+            If rdx is not 0
+                Run mem write u32 with rdx, (result of mem read u64 with (prslot plus 24))
+            End if
+            Return 1
+        End if
+        If rdx is not 0
+            Run mem write u32 with rdx, 0
+        End if
+        Return 1
+
+    Otherwise if api id is 165
+        # TerminateProcess(hProcess, uExitCode)
+        If rcx is at least 36864 and rcx is below 36880
+            Set prslot to pst plus 256 plus (rcx minus 36864) multiplied by 64
+            Run mem write u64 with (prslot plus 24), (result of band with (rdx, 4294967295))
+            Run mem write u64 with (prslot plus 32), 1
+        End if
+        Return 1
+
+    Otherwise if api id is 166
+        # GetCurrentProcess() -> pseudo-handle -1
+        Return 0 minus 1
+
+    Otherwise if api id is 167
+        # DuplicateHandle(hSrcProc, hSrcHandle, hDstProc, lpTargetHandle, ...)
+        If r9 is not 0
+            Run mem write u64 with r9, rdx
+        End if
+        Return 1
+
+    # ---- IPC PIPES (168..171) ----
+    Otherwise if api id is 168
+        # CreatePipe(hReadPipe, hWritePipe, lpPipeAttributes, nSize)
+        Set pidx to 0 minus 1
+        Set i to 0
+        While i is below 16
+            Set pslot to pst plus 16384 plus i multiplied by 4096
+            If result of mem read u64 with (pslot plus 0) is 0
+                Set pidx to i
+                Break
+            End if
+            Increase i by 1
+        End while
+        If pidx is below 0
+            Return 0
+        End if
+        Set pslot to pst plus 16384 plus pidx multiplied by 4096
+        Run pqc memzero with pslot, 4096
+        Run mem write u64 with (pslot plus 0), 1
+        Run mem write u64 with (pslot plus 8), 1
+        Run mem write u64 with (pslot plus 16), 1
+        Run mem write u64 with (pslot plus 48), 1
+        Set hread to 32768 plus pidx
+        Set hwrite to 33024 plus pidx
+        If rcx is not 0
+            Run mem write u64 with rcx, hread
+        End if
+        If rdx is not 0
+            Run mem write u64 with rdx, hwrite
+        End if
+        Run com1 puts with "[FLOW-WIN-IPC] PIPE_CREATED READ="
+        Run com1 put dec with hread
+        Run com1 puts with " WRITE="
+        Run com1 put dec with hwrite
+        Run com1 putln with ""
+        Return 1
+
+    Otherwise if api id is 169
+        # CreateNamedPipeA(lpName, ...) -> allocate pipe slot, return write/duplex handle
+        Set pidx to 0 minus 1
+        Set i to 0
+        While i is below 16
+            Set pslot to pst plus 16384 plus i multiplied by 4096
+            If result of mem read u64 with (pslot plus 0) is 0
+                Set pidx to i
+                Break
+            End if
+            Increase i by 1
+        End while
+        If pidx is below 0
+            Return 0 minus 1
+        End if
+        Set pslot to pst plus 16384 plus pidx multiplied by 4096
+        Run pqc memzero with pslot, 4096
+        Run mem write u64 with (pslot plus 0), 1
+        Run mem write u64 with (pslot plus 8), 1
+        Run mem write u64 with (pslot plus 16), 1
+        Run mem write u64 with (pslot plus 40), 1
+        Run mem write u64 with (pslot plus 48), 1
+        Return 32768 plus pidx
+
+    Otherwise if api id is 170
+        # ConnectNamedPipe(hNamedPipe, lpOverlapped)
+        Return 1
+
+    Otherwise if api id is 171
+        # PeekNamedPipe(hPipe, lpBuf, nBufSize, lpBytesRead, lpTotalBytesAvail, lpBytesLeft)
+        Set pidx to 0 minus 1
+        If rcx is at least 32768 and rcx is below 32784
+            Set pidx to rcx minus 32768
+        Otherwise if rcx is at least 33024 and rcx is below 33040
+            Set pidx to rcx minus 33024
+        End if
+        If pidx is below 0
+            Return 0
+        End if
+        Set pslot to pst plus 16384 plus pidx multiplied by 4096
+        Set rpos to result of mem read u64 with (pslot plus 24)
+        Set wpos to result of mem read u64 with (pslot plus 32)
+        Set avail to 0
+        If wpos is greater than rpos
+            Set avail to wpos minus rpos
+        End if
+        Set plen to result of band with (r8, 4294967295)
+        If plen is greater than avail
+            Set plen to avail
+        End if
+        If rdx is not 0 and plen is greater than 0
+            Run pqc memcpy with rdx, (pslot plus 64 plus rpos), plen
+        End if
+        If r9 is not 0
+            Run mem write u32 with r9, plen
+        End if
+        If arg5 is not 0
+            Run mem write u32 with arg5, avail
+        End if
+        If arg6 is not 0
+            Run mem write u32 with arg6, avail
+        End if
+        Return 1
+
+    # ---- WIN32 THREADS & SYNCHRONIZATION (172..183) ----
+    Otherwise if api id is 172
+        # CreateThread(lpAttrs, dwStackSize, lpStartAddress=r8, lpParam=r9, dwFlags=arg5, lpThreadId=arg6)
+        Set tidx to 0 minus 1
+        Set i to 0
+        While i is below 16
+            Set tslot to pst plus 1280 plus i multiplied by 64
+            If result of mem read u64 with (tslot plus 0) is 0
+                Set tidx to i
+                Break
+            End if
+            Increase i by 1
+        End while
+        If tidx is below 0 or r8 is 0
+            Return 0
+        End if
+        Set ntid to result of mem read u64 with (pst plus 16)
+        Run mem write u64 with (pst plus 16), (ntid plus 4)
+        Set tslot to pst plus 1280 plus tidx multiplied by 64
+        Run pqc memzero with tslot, 64
+        Run mem write u64 with (tslot plus 0), 1
+        Run mem write u64 with (tslot plus 8), ntid
+        Run mem write u64 with (tslot plus 16), r8
+        Run mem write u64 with (tslot plus 24), r9
+        If arg6 is not 0
+            Run mem write u32 with arg6, ntid
+        End if
+
+        # Execute worker thread on its own isolated PMM stack via MS-x64 ABI trampoline!
+        Set texit to result of fw proc invoke cb with (fw st, ctx, r8, r9, ntid)
+        Set texit32 to result of band with (texit, 4294967295)
+        Run mem write u64 with (tslot plus 32), texit32
+        Run mem write u64 with (tslot plus 40), 1
+
+        Run com1 puts with "[FLOW-WIN-THR] CREATE_THREAD_OK TID="
+        Run com1 put dec with ntid
+        Run com1 puts with " EXIT="
+        Run com1 put dec with texit32
+        Run com1 putln with ""
+        Return 40960 plus tidx
+
+    Otherwise if api id is 173
+        # ExitThread(dwExitCode)
+        Run mem write u64 with (pst plus 40), 1
+        Run mem write u64 with (pst plus 48), (result of band with (rcx, 4294967295))
+        Return 0
+
+    Otherwise if api id is 174
+        # GetExitCodeThread(hThread, lpExitCode)
+        If rcx is at least 40960 and rcx is below 40976
+            Set tslot to pst plus 1280 plus (rcx minus 40960) multiplied by 64
+            If rdx is not 0
+                Run mem write u32 with rdx, (result of mem read u64 with (tslot plus 32))
+            End if
+            Return 1
+        End if
+        If rdx is not 0
+            Run mem write u32 with rdx, 0
+        End if
+        Return 1
+
+    Otherwise if api id is 175
+        # CreateEventA(lpAttrs, bManualReset=rdx, bInitialState=r8, lpName=r9)
+        Set eidx to 0 minus 1
+        Set i to 0
+        While i is below 16
+            Set eslot to pst plus 2304 plus i multiplied by 64
+            If result of mem read u64 with (eslot plus 0) is 0
+                Set eidx to i
+                Break
+            End if
+            Increase i by 1
+        End while
+        If eidx is below 0
+            Return 0
+        End if
+        Set eslot to pst plus 2304 plus eidx multiplied by 64
+        Run pqc memzero with eslot, 64
+        Run mem write u64 with (eslot plus 0), 1
+        If rdx is not 0
+            Run mem write u64 with (eslot plus 8), 1
+        End if
+        If r8 is not 0
+            Run mem write u64 with (eslot plus 16), 1
+        End if
+        Return 45056 plus eidx
+
+    Otherwise if api id is 176
+        # SetEvent(hEvent)
+        If rcx is at least 45056 and rcx is below 45072
+            Set eslot to pst plus 2304 plus (rcx minus 45056) multiplied by 64
+            Run mem write u64 with (eslot plus 16), 1
+            Return 1
+        End if
+        Return 0
+
+    Otherwise if api id is 177
+        # ResetEvent(hEvent)
+        If rcx is at least 45056 and rcx is below 45072
+            Set eslot to pst plus 2304 plus (rcx minus 45056) multiplied by 64
+            Run mem write u64 with (eslot plus 16), 0
+            Return 1
+        End if
+        Return 0
+
+    Otherwise if api id is 178
+        # CreateMutexA(lpAttrs, bInitialOwner=rdx, lpName=r8)
+        Set midx to 0 minus 1
+        Set i to 0
+        While i is below 16
+            Set mslot to pst plus 3328 plus i multiplied by 64
+            If result of mem read u64 with (mslot plus 0) is 0
+                Set midx to i
+                Break
+            End if
+            Increase i by 1
+        End while
+        If midx is below 0
+            Return 0
+        End if
+        Set mslot to pst plus 3328 plus midx multiplied by 64
+        Run pqc memzero with mslot, 64
+        Run mem write u64 with (mslot plus 0), 1
+        If rdx is not 0
+            Run mem write u64 with (mslot plus 8), (result of mem read u64 with (fw st plus 120))
+            Run mem write u64 with (mslot plus 16), 1
+        End if
+        Return 49152 plus midx
+
+    Otherwise if api id is 179
+        # ReleaseMutex(hMutex)
+        If rcx is at least 49152 and rcx is below 49168
+            Set mslot to pst plus 3328 plus (rcx minus 49152) multiplied by 64
+            Set lcnt to result of mem read u64 with (mslot plus 16)
+            If lcnt is greater than 0
+                Run mem write u64 with (mslot plus 16), (lcnt minus 1)
+                If lcnt is 1
+                    Run mem write u64 with (mslot plus 8), 0
+                End if
+            End if
+            Return 1
+        End if
+        Return 0
+
+    Otherwise if api id is 180
+        # InitializeCriticalSection(lpCS)
+        If rcx is not 0
+            Run pqc memzero with rcx, 40
+            Run mem write u32 with (rcx plus 8), (0 minus 1)
+        End if
+        Return 0
+
+    Otherwise if api id is 181
+        # EnterCriticalSection(lpCS)
+        If rcx is not 0
+            Set rc to result of mem read u32 with (rcx plus 12)
+            Run mem write u32 with (rcx plus 12), (rc plus 1)
+            Run mem write u64 with (rcx plus 16), (result of mem read u64 with (fw st plus 120))
+        End if
+        Return 0
+
+    Otherwise if api id is 182
+        # LeaveCriticalSection(lpCS)
+        If rcx is not 0
+            Set rc to result of mem read u32 with (rcx plus 12)
+            If rc is greater than 0
+                Run mem write u32 with (rcx plus 12), (rc minus 1)
+            End if
+        End if
+        Return 0
+
+    Otherwise if api id is 183
+        # DeleteCriticalSection(lpCS)
+        If rcx is not 0
+            Run pqc memzero with rcx, 40
+        End if
+        Return 0
+
+    # ---- SEH / VEH EXCEPTION HANDLING (184..189) ----
+    Otherwise if api id is 184
+        # AddVectoredExceptionHandler(First=rcx, Handler=rdx)
+        Set vcnt to result of mem read u64 with (pst plus 32)
+        If rdx is 0 or vcnt is at least 8
+            Return 0
+        End if
+        If rcx is not 0 and vcnt is greater than 0
+            Set si to vcnt
+            While si is greater than 0
+                Set prev to result of mem read u64 with (pst plus 64 plus (si minus 1) multiplied by 8)
+                Run mem write u64 with (pst plus 64 plus si multiplied by 8), prev
+                Decrease si by 1
+            End while
+            Run mem write u64 with (pst plus 64), rdx
+        Otherwise
+            Run mem write u64 with (pst plus 64 plus vcnt multiplied by 8), rdx
+        End if
+        Run mem write u64 with (pst plus 32), (vcnt plus 1)
+        Return rdx
+
+    Otherwise if api id is 185
+        # RemoveVectoredExceptionHandler(Handle=rcx)
+        Set vcnt to result of mem read u64 with (pst plus 32)
+        Set i to 0
+        While i is below vcnt
+            If result of mem read u64 with (pst plus 64 plus i multiplied by 8) is rcx
+                Set j to i
+                While j plus 1 is below vcnt
+                    Set nv to result of mem read u64 with (pst plus 64 plus (j plus 1) multiplied by 8)
+                    Run mem write u64 with (pst plus 64 plus j multiplied by 8), nv
+                    Increase j by 1
+                End while
+                Run mem write u64 with (pst plus 64 plus (vcnt minus 1) multiplied by 8), 0
+                Run mem write u64 with (pst plus 32), (vcnt minus 1)
+                Return 1
+            End if
+            Increase i by 1
+        End while
+        Return 0
+
+    Otherwise if api id is 186
+        # SetUnhandledExceptionFilter(lpTopLevelExceptionFilter)
+        Set oldf to result of mem read u64 with (pst plus 24)
+        Run mem write u64 with (pst plus 24), rcx
+        Return oldf
+
+    Otherwise if api id is 187
+        # RaiseException(dwExceptionCode=rcx, dwFlags=rdx, nNumArgs=r8, lpArgs=r9)
+        Set ecode32 to result of band with (rcx, 4294967295)
+        Set eflags32 to result of band with (rdx, 4294967295)
+        Set nargs to result of band with (r8, 15)
+        Set erec to pst plus 4352
+        Set eptrs to pst plus 4512
+        Set ectx to pst plus 4528
+        Run pqc memzero with erec, 256
+        Run mem write u32 with (erec plus 0), ecode32
+        Run mem write u32 with (erec plus 4), eflags32
+        Run mem write u64 with (erec plus 16), (result of mem read u64 with (ctx plus 176))
+        Run mem write u32 with (erec plus 24), nargs
+        If nargs is greater than 0 and r9 is not 0
+            Set ai to 0
+            While ai is below nargs
+                Set av to result of mem read u64 with (r9 plus ai multiplied by 8)
+                Run mem write u64 with (erec plus 32 plus ai multiplied by 8), av
+                Increase ai by 1
+            End while
+        End if
+        Run mem write u64 with (eptrs plus 0), erec
+        Run mem write u64 with (eptrs plus 8), ectx
+
+        # Invoke registered VEH handlers in order!
+        Set vcnt to result of mem read u64 with (pst plus 32)
+        Set handled to 0
+        Set vi to 0
+        While vi is below vcnt
+            Set hfn to result of mem read u64 with (pst plus 64 plus vi multiplied by 8)
+            If hfn is not 0
+                Set vres to result of fw proc invoke cb with (fw st, ctx, hfn, eptrs, 0)
+                Set vres32 to result of band with (vres, 4294967295)
+                If vres32 is 4294967295
+                    Set handled to 1
+                    Break
+                End if
+            End if
+            Increase vi by 1
+        End while
+        If handled is 1
+            Run com1 puts with "[FLOW-WIN-SEH] VEH_HANDLED CODE=0x"
+            Run fw com1 put hex32 with fw st, ecode32
+            Run com1 putln with ""
+        Otherwise
+            Run com1 puts with "[FLOW-WIN-SEH] UNHANDLED CODE=0x"
+            Run fw com1 put hex32 with fw st, ecode32
+            Run com1 putln with ""
+        End if
+        Return 0
+
+    Otherwise if api id is 188
+        # RtlAddFunctionTable(FunctionTable=rcx, EntryCount=rdx, BaseAddress=r8)
+        Set i to 0
+        While i is below 8
+            Set fent to pst plus 128 plus i multiplied by 16
+            If result of mem read u64 with (fent plus 0) is 0
+                Run mem write u64 with (fent plus 0), r8
+                Run mem write u64 with (fent plus 8), rdx
+                Return 1
+            End if
+            Increase i by 1
+        End while
+        Return 1
+
+    Otherwise if api id is 189
+        # RtlLookupFunctionEntry(ControlPc=rcx, ImageBase=rdx, HistoryTable=r8)
+        If rdx is not 0
+            Run mem write u64 with rdx, (result of mem read u64 with (fw st plus 64))
+        End if
+        Return 0
+    End if
+
+    Return 0
+End definition

@@ -105,3 +105,16 @@ FlowOS `KERNEL.ELF` is compiled by `flowc_bare` (`bare-elf64`) with a fixed **8 
 - **`fw_nc_st` (64 KiB / 16 PMM pages, pointer stored at `fw_st + 288`):** Winsock 2.2 (`ws2_32.dll`) socket table, WinHTTP (`winhttp.dll`) 16-slot session/connect/request handle table, and CNG (`bcrypt.dll`) algorithm/SHA-256 hash context table, with kernel `net_base`/`rx_tmp` attached at `fw_st + 296/+304`. Marker: `[FLOW-WIN-NET] SUBSYSTEM_READY WS2_32=15 WINHTTP=8 BCRYPT=7`.
 - **Expanded API Thunk Table (`fw_st + 28672`):** Emits thunks `1..160` (2,560 B inside the existing 256 KiB `fw_st` block, well below `stack_bot` at `fw_st + 65536`).
 - **UEFI Boot Handoff:** `BOOTX64.EFI` stages `/EFI/FLOWOS/DX11WIN64.EXE` at BIOS BSS `+6029312` (`exe_buf + 131072`, 16-byte magic `5068591294879717446` + byte size + payload) and `fw_init` stores its pointer/length at `fw_st + 264/+272`.
+
+## FlowOS v1.7.0 Dynamic PMM Allocations & BIOS Staging (Zero Static `.bss` Growth)
+- **Kernel Dynamic PMM Blocks (allocated at runtime from UEFI Conventional Memory):**
+  - `proc_st` (`kernel/flowwin_proc_ipc.flow`): **128 KiB (32 pages)** — 16 process slots, 16 thread slots, 16 event slots, 16 mutex slots, 8 VEH handlers, 8 runtime function tables, `EXCEPTION_RECORD`/`EXCEPTION_POINTERS`, saved parent context/TEB/PEB, and 16 x 4 KiB IPC pipe buffers.
+  - `shole_st` (`kernel/flowwin_shell_ole.flow`): **16 KiB (4 pages)** — COM state, UTF-16LE path pool, and `_snprintf` scratch buffer.
+  - Per-child `CreateProcessA` isolation: dynamically allocates child PE32+ image pages + 32 KiB stack (8 pages) + 4 KiB TEB + 4 KiB PEB, all freed cleanly to UEFI PMM on child exit.
+  - Per-thread `CreateThread` / VEH callback: dynamically allocates 16 KiB stack (4 pages), freed cleanly on return.
+- **BIOS UEFI ESP Staging (`bios/flow_bios.flow`, inside existing `exe_buf` window `0x5A0000..0x70FFFF` before `font_ptr` at `0x710000`):**
+  - `exe_buf + 0` (64 KiB): `/EFI/FLOWOS/HELLO.EXE`
+  - `exe_buf + 65536` (64 KiB): `/EFI/FLOWOS/GUIWIN64.EXE` (magic `5068591294879717445`)
+  - `exe_buf + 131072` (64 KiB): `/EFI/FLOWOS/DX11WIN64.EXE` (magic `5068591294879717446`)
+  - `exe_buf + 196608` (64 KiB): `/EFI/FLOWOS/MPARENT64.EXE` (magic `5068591294879717447`)
+  - `exe_buf + 262144` (64 KiB): `/EFI/FLOWOS/MCHILD64.EXE` (magic `5068591294879717448`)

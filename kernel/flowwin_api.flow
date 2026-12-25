@@ -342,6 +342,8 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
     Set m ws2 to 0
     Set m whttp to 0
     Set m bcr to 0
+    Set m sh32 to 0
+    Set m ole32 to 0
     If dll ptr is 0
         Set m k32 to 1
         Set m ntdll to 1
@@ -354,6 +356,8 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
         Set m ws2 to 1
         Set m whttp to 1
         Set m bcr to 1
+        Set m sh32 to 1
+        Set m ole32 to 1
     Otherwise
         If result of fw cstr eq icase with (dll ptr, "kernel32.dll") is 1 or result of fw cstr eq icase with (dll ptr, "kernel32") is 1
             Set m k32 to 1
@@ -387,6 +391,12 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
         End if
         If result of fw cstr eq icase with (dll ptr, "bcrypt.dll") is 1 or result of fw cstr eq icase with (dll ptr, "bcrypt") is 1
             Set m bcr to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "shell32.dll") is 1 or result of fw cstr eq icase with (dll ptr, "shell32") is 1
+            Set m sh32 to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "ole32.dll") is 1 or result of fw cstr eq icase with (dll ptr, "ole32") is 1
+            Set m ole32 to 1
         End if
     End if
 
@@ -447,6 +457,64 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
             Return 27
         Otherwise if result of fw cstr eq with (fn ptr, "Sleep") is 1
             Return 28
+        Otherwise if result of fw cstr eq with (fn ptr, "CreateProcessA") is 1
+            Return 161
+        Otherwise if result of fw cstr eq with (fn ptr, "WaitForSingleObject") is 1
+            Return 162
+        Otherwise if result of fw cstr eq with (fn ptr, "WaitForMultipleObjects") is 1
+            Return 163
+        Otherwise if result of fw cstr eq with (fn ptr, "GetExitCodeProcess") is 1
+            Return 164
+        Otherwise if result of fw cstr eq with (fn ptr, "TerminateProcess") is 1
+            Return 165
+        Otherwise if result of fw cstr eq with (fn ptr, "GetCurrentProcess") is 1
+            Return 166
+        Otherwise if result of fw cstr eq with (fn ptr, "DuplicateHandle") is 1
+            Return 167
+        Otherwise if result of fw cstr eq with (fn ptr, "CreatePipe") is 1
+            Return 168
+        Otherwise if result of fw cstr eq with (fn ptr, "CreateNamedPipeA") is 1
+            Return 169
+        Otherwise if result of fw cstr eq with (fn ptr, "ConnectNamedPipe") is 1
+            Return 170
+        Otherwise if result of fw cstr eq with (fn ptr, "PeekNamedPipe") is 1
+            Return 171
+        Otherwise if result of fw cstr eq with (fn ptr, "CreateThread") is 1
+            Return 172
+        Otherwise if result of fw cstr eq with (fn ptr, "ExitThread") is 1
+            Return 173
+        Otherwise if result of fw cstr eq with (fn ptr, "GetExitCodeThread") is 1
+            Return 174
+        Otherwise if result of fw cstr eq with (fn ptr, "CreateEventA") is 1
+            Return 175
+        Otherwise if result of fw cstr eq with (fn ptr, "SetEvent") is 1
+            Return 176
+        Otherwise if result of fw cstr eq with (fn ptr, "ResetEvent") is 1
+            Return 177
+        Otherwise if result of fw cstr eq with (fn ptr, "CreateMutexA") is 1
+            Return 178
+        Otherwise if result of fw cstr eq with (fn ptr, "ReleaseMutex") is 1
+            Return 179
+        Otherwise if result of fw cstr eq with (fn ptr, "InitializeCriticalSection") is 1
+            Return 180
+        Otherwise if result of fw cstr eq with (fn ptr, "EnterCriticalSection") is 1
+            Return 181
+        Otherwise if result of fw cstr eq with (fn ptr, "LeaveCriticalSection") is 1
+            Return 182
+        Otherwise if result of fw cstr eq with (fn ptr, "DeleteCriticalSection") is 1
+            Return 183
+        Otherwise if result of fw cstr eq with (fn ptr, "AddVectoredExceptionHandler") is 1
+            Return 184
+        Otherwise if result of fw cstr eq with (fn ptr, "RemoveVectoredExceptionHandler") is 1
+            Return 185
+        Otherwise if result of fw cstr eq with (fn ptr, "SetUnhandledExceptionFilter") is 1
+            Return 186
+        Otherwise if result of fw cstr eq with (fn ptr, "RaiseException") is 1
+            Return 187
+        Otherwise if result of fw cstr eq with (fn ptr, "RtlAddFunctionTable") is 1
+            Return 188
+        Otherwise if result of fw cstr eq with (fn ptr, "RtlLookupFunctionEntry") is 1
+            Return 189
         End if
     End if
 
@@ -463,6 +531,14 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
             Return 33
         Otherwise if result of fw cstr eq with (fn ptr, "NtQuerySystemInformation") is 1
             Return 34
+        Otherwise if result of fw cstr eq with (fn ptr, "RtlAddVectoredExceptionHandler") is 1 or result of fw cstr eq with (fn ptr, "AddVectoredExceptionHandler") is 1
+            Return 184
+        Otherwise if result of fw cstr eq with (fn ptr, "RtlRemoveVectoredExceptionHandler") is 1 or result of fw cstr eq with (fn ptr, "RemoveVectoredExceptionHandler") is 1
+            Return 185
+        Otherwise if result of fw cstr eq with (fn ptr, "RtlAddFunctionTable") is 1
+            Return 188
+        Otherwise if result of fw cstr eq with (fn ptr, "RtlLookupFunctionEntry") is 1
+            Return 189
         End if
     End if
 
@@ -485,6 +561,18 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
             Return 42
         Otherwise if result of fw cstr eq with (fn ptr, "exit") is 1
             Return 43
+        Otherwise if result of fw cstr eq with (fn ptr, "strcmp") is 1
+            Return 200
+        Otherwise if result of fw cstr eq with (fn ptr, "realloc") is 1
+            Return 201
+        Otherwise if result of fw cstr eq with (fn ptr, "memmove") is 1
+            Return 202
+        Otherwise if result of fw cstr eq with (fn ptr, "strncmp") is 1
+            Return 203
+        Otherwise if result of fw cstr eq with (fn ptr, "strcpy") is 1
+            Return 204
+        Otherwise if result of fw cstr eq with (fn ptr, "_snprintf") is 1 or result of fw cstr eq with (fn ptr, "snprintf") is 1
+            Return 205
         End if
     End if
 
@@ -670,11 +758,39 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
         End if
     End if
 
+    If m sh32 is 1
+        If result of fw cstr eq with (fn ptr, "SHGetFolderPathA") is 1
+            Return 190
+        Otherwise if result of fw cstr eq with (fn ptr, "SHGetKnownFolderPath") is 1
+            Return 191
+        Otherwise if result of fw cstr eq with (fn ptr, "ShellExecuteA") is 1
+            Return 192
+        Otherwise if result of fw cstr eq with (fn ptr, "CommandLineToArgvW") is 1
+            Return 193
+        End if
+    End if
+
+    If m ole32 is 1
+        If result of fw cstr eq with (fn ptr, "CoInitializeEx") is 1
+            Return 194
+        Otherwise if result of fw cstr eq with (fn ptr, "CoUninitialize") is 1
+            Return 195
+        Otherwise if result of fw cstr eq with (fn ptr, "CoCreateGuid") is 1
+            Return 196
+        Otherwise if result of fw cstr eq with (fn ptr, "StringFromGUID2") is 1
+            Return 197
+        Otherwise if result of fw cstr eq with (fn ptr, "CoTaskMemAlloc") is 1
+            Return 198
+        Otherwise if result of fw cstr eq with (fn ptr, "CoTaskMemFree") is 1
+            Return 199
+        End if
+    End if
+
     Return 0
 End definition
 
 Define fw api thunk addr with fw st as whole number and api id as whole number returning whole number
-    If api id is at most 0 or api id is greater than 200
+    If api id is at most 0 or api id is greater than 240
         Return 0
     End if
     Return fw st plus 28672 plus api id multiplied by 16
@@ -772,14 +888,26 @@ Define fw api dispatch with fw st as whole number and ctx as whole number and ap
     Set ret to 0
 
     If api id is 1
-        # GetStdHandle(nStdHandle): -10=stdin(0x10), -11=stdout(0x11), -12=stderr(0x12)
+        # GetStdHandle(nStdHandle): honors per-process redirected std handles (e.g. IPC pipe!)
         Set h32 to result of band with (rcx, 4294967295)
         If h32 is 4294967286
-            Set ret to 16
+            Set sh to result of mem read u64 with (fw st plus 352)
+            If sh is 0
+                Set sh to 16
+            End if
+            Set ret to sh
         Otherwise if h32 is 4294967285
-            Set ret to 17
+            Set sh to result of mem read u64 with (fw st plus 344)
+            If sh is 0
+                Set sh to 17
+            End if
+            Set ret to sh
         Otherwise if h32 is 4294967284
-            Set ret to 18
+            Set sh to result of mem read u64 with (fw st plus 360)
+            If sh is 0
+                Set sh to 18
+            End if
+            Set ret to sh
         Otherwise
             Set ret to 0 minus 1
         End if
@@ -793,6 +921,8 @@ Define fw api dispatch with fw st as whole number and ctx as whole number and ap
                 Run mem write u32 with r9, nbytes
             End if
             Set ret to 1
+        Otherwise if rcx is at least 33024 and rcx is below 33040
+            Set ret to result of fw ipc pwrite with (fw st, rcx, rdx, nbytes, r9)
         Otherwise if rcx is at least 256 and rcx is below 272
             Set fslot to fw st plus 12288 plus (rcx minus 256) multiplied by 512
             If result of mem read u64 with (fslot plus 0) is 1
@@ -819,7 +949,9 @@ Define fw api dispatch with fw st as whole number and ctx as whole number and ap
     Otherwise if api id is 4
         # ReadFile(hFile, lpBuf, nBytes, lpRead, lpOverlapped)
         Set nbytes to result of band with (r8, 4294967295)
-        If rcx is at least 256 and rcx is below 272
+        If rcx is at least 32768 and rcx is below 32784
+            Set ret to result of fw ipc pread with (fw st, rcx, rdx, nbytes, r9)
+        Otherwise if rcx is at least 256 and rcx is below 272
             Set fslot to fw st plus 12288 plus (rcx minus 256) multiplied by 512
             If result of mem read u64 with (fslot plus 0) is 1
                 Set fpos to result of mem read u64 with (fslot plus 8)
@@ -871,6 +1003,8 @@ Define fw api dispatch with fw st as whole number and ctx as whole number and ap
         If rcx is at least 256 and rcx is below 272
             Set fslot to fw st plus 12288 plus (rcx minus 256) multiplied by 512
             Run mem write u64 with (fslot plus 0), 0
+        Otherwise if rcx is at least 32768 and rcx is below 49168
+            Set ign to result of fw proc clhnd with (fw st, rcx)
         End if
         Set ret to 1
 
@@ -1119,6 +1253,12 @@ Define fw api dispatch with fw st as whole number and ctx as whole number and ap
 
     Otherwise if api id is at least 130 and api id is at most 153
         Set ret to result of fw dx com dispatch with (fw st, ctx, api id)
+
+    Otherwise if api id is at least 161 and api id is at most 189
+        Set ret to result of fw proc dispatch with (fw st, ctx, api id)
+
+    Otherwise if api id is at least 190 and api id is at most 205
+        Set ret to result of fw shole dispatch with (fw st, ctx, api id)
     End if
 
     # Write return value to ctx->win_rax and simulate x86-64 'ret' (pop win_rip from [win_rsp])

@@ -1,0 +1,393 @@
+# Pure-Flow FlowWin Shell32, OLE32 & Expanded UCRTBASE/MSVCRT Subsystem (v1.7.0)
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# Zero static .bss growth: all state lives in PMM-allocated shole_st (16 KiB = 4 pages).
+#
+# shole_st memory layout (16384 bytes = 4 x 4 KiB PMM pages):
+#   +0      : ready (1)
+#   +8      : com_init_count
+#   +16     : guid_count
+#   +24     : folder_count
+#   +256    : UTF-16LE scratch / known-folder path pool (4096 B)
+#   +4352   : snprintf scratch buffer (1024 B)
+# ==============================================================================
+
+Define fw shole init with fw st as whole number returning whole number
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    Set sst to result of pmm alloc contiguous with (pmm st, 4)
+    If sst is 0
+        Run com1 putln with "[FLOW-WIN-OLE] ERR_PMM_ALLOC"
+        Return 0
+    End if
+    Run pqc memzero with sst, 16384
+    Run mem write u64 with (sst plus 0), 1
+    Run mem write u64 with (fw st plus 304), sst
+    Run com1 putln with "[FLOW-WIN-OLE] SUBSYSTEM_READY SHELL32=4 OLE32=6 UCRT_EXT=6"
+    Return sst
+End definition
+
+# Write Flow text as ASCIIZ into dst (returns byte count without NUL)
+Define shole put asciiz with s as text and dst as whole number returning whole number
+    Set n to length of s
+    Set i to 1
+    While i is at most n
+        Run mem write u8 with (dst plus i minus 1), (byte i of s)
+        Increase i by 1
+    End while
+    Run mem write u8 with (dst plus n), 0
+    Return n
+End definition
+
+# Write Flow text as UTF-16LE NUL-terminated string into dst (returns wchar count without NUL)
+Define shole put wstr with s as text and dst as whole number returning whole number
+    Set n to length of s
+    Set i to 1
+    While i is at most n
+        Run mem write u16 with (dst plus (i minus 1) multiplied by 2), (byte i of s)
+        Increase i by 1
+    End while
+    Run mem write u16 with (dst plus n multiplied by 2), 0
+    Return n
+End definition
+
+# Write uppercase hex nibble char code
+Define shole hex char with nib as whole number returning whole number
+    Set v to result of band with (nib, 15)
+    If v is below 10
+        Return 48 plus v
+    End if
+    Return 55 plus v
+End definition
+
+# Dispatch API IDs 190..205 (shell32.dll, ole32.dll, expanded ucrtbase/msvcrt)
+Define fw shole dispatch with fw st as whole number and ctx as whole number and api id as whole number returning whole number
+    Set sst to result of mem read u64 with (fw st plus 304)
+    If sst is 0
+        Return 0
+    End if
+    Set rcx to result of mem read u64 with (ctx plus 80)
+    Set rdx to result of mem read u64 with (ctx plus 88)
+    Set r8 to result of mem read u64 with (ctx plus 128)
+    Set r9 to result of mem read u64 with (ctx plus 136)
+    Set wrsp to result of mem read u64 with (ctx plus 120)
+    Set arg5 to result of mem read u64 with (wrsp plus 40)
+
+    # ---- SHELL32.DLL (190..193) ----
+    If api id is 190
+        # SHGetFolderPathA(hwnd, csidl=rdx, hToken, dwFlags, pszPath=arg5) -> S_OK (0)
+        Set csidl to result of band with (rdx, 255)
+        If arg5 is not 0
+            If csidl is 26
+                Set n to result of shole put asciiz with ("C:\\Users\\Lucas\\AppData\\Roaming", arg5)
+            Otherwise if csidl is 28
+                Set n to result of shole put asciiz with ("C:\\Users\\Lucas\\AppData\\Local", arg5)
+            Otherwise if csidl is 0 or csidl is 16
+                Set n to result of shole put asciiz with ("C:\\Users\\Lucas\\Desktop", arg5)
+            Otherwise if csidl is 40
+                Set n to result of shole put asciiz with ("C:\\Users\\Lucas", arg5)
+            Otherwise
+                Set n to result of shole put asciiz with ("C:\\Users\\Lucas\\Documents", arg5)
+            End if
+        End if
+        Run mem write u64 with (sst plus 24), ((result of mem read u64 with (sst plus 24)) plus 1)
+        Run com1 puts with "[FLOW-WIN-SHELL] SH_GET_FOLDER_OK CSIDL="
+        Run com1 put dec with csidl
+        Run com1 puts with " PATH="
+        If arg5 is not 0
+            Run fw com1 put cstr with arg5
+        End if
+        Run com1 putln with ""
+        Return 0
+
+    Otherwise if api id is 191
+        # SHGetKnownFolderPath(rfid, dwFlags, hToken, ppszPath=r9) -> S_OK (0)
+        If r9 is not 0
+            Set wp to result of fw heap alloc with (fw st, 128, 1)
+            If wp is not 0
+                Set wn to result of shole put wstr with ("C:\\Users\\Lucas\\Documents", wp)
+                Run mem write u64 with r9, wp
+            End if
+        End if
+        Run com1 putln with "[FLOW-WIN-SHELL] SH_GET_KNOWN_FOLDER_OK"
+        Return 0
+
+    Otherwise if api id is 192
+        # ShellExecuteA(hwnd, lpOp, lpFile, lpParams, lpDir, nShowCmd) -> HINSTANCE > 32 (42)
+        Run com1 putln with "[FLOW-WIN-SHELL] SHELL_EXECUTE_OK"
+        Return 42
+
+    Otherwise if api id is 193
+        # CommandLineToArgvW(lpCmdLine, pNumArgs=rdx)
+        Set arr to result of fw heap alloc with (fw st, 64, 1)
+        If arr is not 0
+            Run mem write u64 with arr, rcx
+        End if
+        If rdx is not 0
+            Run mem write u32 with rdx, 1
+        End if
+        Return arr
+
+    # ---- OLE32.DLL (194..199) ----
+    Otherwise if api id is 194
+        # CoInitializeEx(pvReserved, dwCoInit) -> S_OK (0)
+        Run mem write u64 with (sst plus 8), ((result of mem read u64 with (sst plus 8)) plus 1)
+        Run com1 putln with "[FLOW-WIN-OLE] CO_INITIALIZE_EX_OK"
+        Return 0
+
+    Otherwise if api id is 195
+        # CoUninitialize()
+        Set cc to result of mem read u64 with (sst plus 8)
+        If cc is greater than 0
+            Run mem write u64 with (sst plus 8), (cc minus 1)
+        End if
+        Return 0
+
+    Otherwise if api id is 196
+        # CoCreateGuid(pguid=rcx) -> RFC 4122 v4 UUID using FlowOS ChaCha20/RDRAND CSPRNG!
+        If rcx is 0
+            Return 2147942487
+        End if
+        Set nc st to result of mem read u64 with (fw st plus 288)
+        If nc st is not 0
+            Run nc csprng fill with nc st, rcx, 16
+        Otherwise
+            Set gi to 0
+            While gi is below 16
+                Set rv to result of cpu rdtsc
+                Run mem write u8 with (rcx plus gi), (result of band with (rv, 255))
+                Increase gi by 1
+            End while
+        End if
+        # Set RFC 4122 Version 4 (high nibble of Data3 = offset +7) and Variant 10xx (offset +8)
+        Set b7 to result of mem read u8 with (rcx plus 7)
+        Run mem write u8 with (rcx plus 7), (result of bor with ((result of band with (b7, 15)), 64))
+        Set b8 to result of mem read u8 with (rcx plus 8)
+        Run mem write u8 with (rcx plus 8), (result of bor with ((result of band with (b8, 63)), 128))
+
+        Run mem write u64 with (sst plus 16), ((result of mem read u64 with (sst plus 16)) plus 1)
+        Run com1 puts with "[FLOW-WIN-OLE] CO_CREATE_GUID_OK V4="
+        Set hi to 0
+        While hi is below 16
+            Run nc put hex u8 with (result of mem read u8 with (rcx plus hi))
+            Increase hi by 1
+        End while
+        Run com1 putln with ""
+        Return 0
+
+    Otherwise if api id is 197
+        # StringFromGUID2(rguid=rcx, lpsz=rdx, cchMax=r8) -> 39 wchars ("{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}")
+        If rcx is 0 or rdx is 0 or r8 is below 39
+            Return 0
+        End if
+        Run mem write u16 with (rdx plus 0), 123
+        Set pos to 1
+        # Data1 (u32 LE -> bytes 3,2,1,0)
+        Set di to 3
+        While di is at least 0
+            Set bv to result of mem read u8 with (rcx plus di)
+            Run mem write u16 with (rdx plus pos multiplied by 2), (result of shole hex char with ((result of bshr with (bv, 4))))
+            Run mem write u16 with (rdx plus (pos plus 1) multiplied by 2), (result of shole hex char with (bv))
+            Increase pos by 2
+            Decrease di by 1
+        End while
+        Run mem write u16 with (rdx plus pos multiplied by 2), 45
+        Increase pos by 1
+        # Data2 (u16 LE -> bytes 5,4)
+        Set di to 5
+        While di is at least 4
+            Set bv to result of mem read u8 with (rcx plus di)
+            Run mem write u16 with (rdx plus pos multiplied by 2), (result of shole hex char with ((result of bshr with (bv, 4))))
+            Run mem write u16 with (rdx plus (pos plus 1) multiplied by 2), (result of shole hex char with (bv))
+            Increase pos by 2
+            Decrease di by 1
+        End while
+        Run mem write u16 with (rdx plus pos multiplied by 2), 45
+        Increase pos by 1
+        # Data3 (u16 LE -> bytes 7,6)
+        Set di to 7
+        While di is at least 6
+            Set bv to result of mem read u8 with (rcx plus di)
+            Run mem write u16 with (rdx plus pos multiplied by 2), (result of shole hex char with ((result of bshr with (bv, 4))))
+            Run mem write u16 with (rdx plus (pos plus 1) multiplied by 2), (result of shole hex char with (bv))
+            Increase pos by 2
+            Decrease di by 1
+        End while
+        Run mem write u16 with (rdx plus pos multiplied by 2), 45
+        Increase pos by 1
+        # Data4[0..1] (bytes 8,9)
+        Set di to 8
+        While di is below 10
+            Set bv to result of mem read u8 with (rcx plus di)
+            Run mem write u16 with (rdx plus pos multiplied by 2), (result of shole hex char with ((result of bshr with (bv, 4))))
+            Run mem write u16 with (rdx plus (pos plus 1) multiplied by 2), (result of shole hex char with (bv))
+            Increase pos by 2
+            Increase di by 1
+        End while
+        Run mem write u16 with (rdx plus pos multiplied by 2), 45
+        Increase pos by 1
+        # Data4[2..7] (bytes 10..15)
+        Set di to 10
+        While di is below 16
+            Set bv to result of mem read u8 with (rcx plus di)
+            Run mem write u16 with (rdx plus pos multiplied by 2), (result of shole hex char with ((result of bshr with (bv, 4))))
+            Run mem write u16 with (rdx plus (pos plus 1) multiplied by 2), (result of shole hex char with (bv))
+            Increase pos by 2
+            Increase di by 1
+        End while
+        Run mem write u16 with (rdx plus pos multiplied by 2), 125
+        Increase pos by 1
+        Run mem write u16 with (rdx plus pos multiplied by 2), 0
+        Return 39
+
+    Otherwise if api id is 198
+        # CoTaskMemAlloc(cb=rcx)
+        Return result of fw heap alloc with (fw st, rcx, 1)
+
+    Otherwise if api id is 199
+        # CoTaskMemFree(pv=rcx)
+        Set ign to result of fw heap free with (fw st, rcx)
+        Return 0
+
+    # ---- UCRTBASE / MSVCRT EXPANSIONS (200..205) ----
+    Otherwise if api id is 200
+        # strcmp(s1=rcx, s2=rdx)
+        Set ci to 0
+        While ci is below 4096
+            Set c1 to result of mem read u8 with (rcx plus ci)
+            Set c2 to result of mem read u8 with (rdx plus ci)
+            If c1 is not c2
+                Return c1 minus c2
+            End if
+            If c1 is 0
+                Return 0
+            End if
+            Increase ci by 1
+        End while
+        Return 0
+
+    Otherwise if api id is 201
+        # realloc(ptr=rcx, new_size=rdx)
+        Return result of fw heap realloc with (fw st, rcx, rdx, 0)
+
+    Otherwise if api id is 202
+        # memmove(dst=rcx, src=rdx, len=r8) — overlap-safe copy
+        If rcx is not 0 and rdx is not 0 and r8 is greater than 0
+            If rcx is greater than rdx and rcx is below rdx plus r8
+                Set mi to r8
+                While mi is greater than 0
+                    Decrease mi by 1
+                    Run mem write u8 with (rcx plus mi), (result of mem read u8 with (rdx plus mi))
+                End while
+            Otherwise
+                Set mi to 0
+                While mi is below r8
+                    Run mem write u8 with (rcx plus mi), (result of mem read u8 with (rdx plus mi))
+                    Increase mi by 1
+                End while
+            End if
+        End if
+        Return rcx
+
+    Otherwise if api id is 203
+        # strncmp(s1=rcx, s2=rdx, n=r8)
+        Set ci to 0
+        While ci is below r8
+            Set c1 to result of mem read u8 with (rcx plus ci)
+            Set c2 to result of mem read u8 with (rdx plus ci)
+            If c1 is not c2
+                Return c1 minus c2
+            End if
+            If c1 is 0
+                Return 0
+            End if
+            Increase ci by 1
+        End while
+        Return 0
+
+    Otherwise if api id is 204
+        # strcpy(dst=rcx, src=rdx)
+        If rcx is not 0 and rdx is not 0
+            Set ci to 0
+            While ci is below 4095
+                Set ch to result of mem read u8 with (rdx plus ci)
+                Run mem write u8 with (rcx plus ci), ch
+                If ch is 0
+                    Break
+                End if
+                Increase ci by 1
+            End while
+        End if
+        Return rcx
+
+    Otherwise if api id is 205
+        # _snprintf(dst=rcx, count=rdx, fmt=r8, arg1=r9, arg2=[wrsp+40])
+        If rcx is 0 or rdx is at most 0 or r8 is 0
+            Return 0
+        End if
+        Set maxc to rdx minus 1
+        Set olen to 0
+        Set fi to 0
+        Set aidx to 0
+        While fi is below 256 and olen is below maxc
+            Set ch to result of mem read u8 with (r8 plus fi)
+            If ch is 0
+                Break
+            End if
+            If ch is 37 and (result of mem read u8 with (r8 plus fi plus 1)) is not 0
+                Set sp to result of mem read u8 with (r8 plus fi plus 1)
+                Increase fi by 2
+                Set aval to 0
+                If aidx is 0
+                    Set aval to r9
+                Otherwise
+                    Set aval to result of mem read u64 with (wrsp plus 40 plus (aidx minus 1) multiplied by 8)
+                End if
+                If sp is 37
+                    Run mem write u8 with (rcx plus olen), 37
+                    Increase olen by 1
+                Otherwise if sp is 115
+                    Increase aidx by 1
+                    If aval is not 0
+                        Set si to 0
+                        While si is below 256 and olen is below maxc
+                            Set sc to result of mem read u8 with (aval plus si)
+                            If sc is 0
+                                Break
+                            End if
+                            Run mem write u8 with (rcx plus olen), sc
+                            Increase olen by 1
+                            Increase si by 1
+                        End while
+                    End if
+                Otherwise if sp is 100 or sp is 117
+                    Increase aidx by 1
+                    Set tmp to sst plus 4352
+                    Set dl to result of fw fmt u64 dec with (tmp, aval)
+                    Set di to 0
+                    While di is below dl and olen is below maxc
+                        Run mem write u8 with (rcx plus olen), (result of mem read u8 with (tmp plus di))
+                        Increase olen by 1
+                        Increase di by 1
+                    End while
+                Otherwise if sp is 120 or sp is 88
+                    Increase aidx by 1
+                    Set tmp to sst plus 4352
+                    Set hl to result of fw fmt u64 hex with (tmp, aval)
+                    Set hi to 0
+                    While hi is below hl and olen is below maxc
+                        Run mem write u8 with (rcx plus olen), (result of mem read u8 with (tmp plus hi))
+                        Increase olen by 1
+                        Increase hi by 1
+                    End while
+                End if
+            Otherwise
+                Run mem write u8 with (rcx plus olen), ch
+                Increase olen by 1
+                Increase fi by 1
+            End if
+        End while
+        Run mem write u8 with (rcx plus olen), 0
+        Return olen
+    End if
+
+    Return 0
+End definition

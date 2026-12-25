@@ -792,7 +792,7 @@ PYEOF
 wait "$QEMU_PID" 2>/dev/null || true
 QEMU_PID=""
 
-for m in     '[FLOW-WIN] SUBSYSTEM_READY APIS=140 DLLS=12'     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS='     '[FLOW-WIN] RELOCS_APPLIED COUNT='     '[FLOW-WIN] IAT_RESOLVED DLL=KERNEL32.dll FUNCS='     '[FLOW-WIN] TEB_PEB_READY GS_BASE='     '[FLOW-WIN-OUT] Hello from real Win64 PE32+ .exe on FlowOS!'     '[FLOW-WIN-OUT] [Win64] TEB/PEB + VirtualAlloc + Tick64 OK!'     '[FLOW-WIN] EXE_EXIT_OK CODE=0'
+for m in     '[FLOW-WIN] SUBSYSTEM_READY APIS=185 DLLS=14'     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS='     '[FLOW-WIN] RELOCS_APPLIED COUNT='     '[FLOW-WIN] IAT_RESOLVED DLL=KERNEL32.dll FUNCS='     '[FLOW-WIN] TEB_PEB_READY GS_BASE='     '[FLOW-WIN-OUT] Hello from real Win64 PE32+ .exe on FlowOS!'     '[FLOW-WIN-OUT] [Win64] TEB/PEB + VirtualAlloc + Tick64 OK!'     '[FLOW-WIN] EXE_EXIT_OK CODE=0'
 do
     grep -Fq "$m" "$SERIAL6" || { echo "FAIL: Suite 6 missing $m"; cat "$SERIAL6"; exit 1; }
 done
@@ -891,7 +891,7 @@ PYEOF
 wait "$QEMU_PID" 2>/dev/null || true
 QEMU_PID=""
 
-for m in     '[FLOW-WIN] SUBSYSTEM_READY APIS=140 DLLS=12'     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS='     '[FLOW-WIN] IAT_RESOLVED DLL=USER32.dll FUNCS='     '[FLOW-WIN] IAT_RESOLVED DLL=GDI32.dll FUNCS='     '[FLOW-WIN] IAT_RESOLVED DLL=ADVAPI32.dll FUNCS='     '[FLOW-WIN-REG] REG_WRITE_OK'     '[FLOW-WIN-REG] REG_READ_OK'     '[FLOW-WIN-REG] HIVE_PERSISTED_OK'     '[FLOW-WIN-GUI] CLASS_REGISTERED'     '[FLOW-WIN-GUI] WINDOW_CREATED HWND='     '[FLOW-WIN-GUI] WNDPROC_WM_CREATE_OK'     '[FLOW-WIN-GUI] WNDPROC_WM_PAINT_OK GDI_OPS='     '[FLOW-WIN-GUI] COMPOSITED_TO_DESKTOP_OK'     '[FLOW-WIN] EXE_EXIT_OK CODE=0'
+for m in     '[FLOW-WIN] SUBSYSTEM_READY APIS=185 DLLS=14'     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS='     '[FLOW-WIN] IAT_RESOLVED DLL=USER32.dll FUNCS='     '[FLOW-WIN] IAT_RESOLVED DLL=GDI32.dll FUNCS='     '[FLOW-WIN] IAT_RESOLVED DLL=ADVAPI32.dll FUNCS='     '[FLOW-WIN-REG] REG_WRITE_OK'     '[FLOW-WIN-REG] REG_READ_OK'     '[FLOW-WIN-REG] HIVE_PERSISTED_OK'     '[FLOW-WIN-GUI] CLASS_REGISTERED'     '[FLOW-WIN-GUI] WINDOW_CREATED HWND='     '[FLOW-WIN-GUI] WNDPROC_WM_CREATE_OK'     '[FLOW-WIN-GUI] WNDPROC_WM_PAINT_OK GDI_OPS='     '[FLOW-WIN-GUI] COMPOSITED_TO_DESKTOP_OK'     '[FLOW-WIN] EXE_EXIT_OK CODE=0'
 do
     grep -Fq "$m" "$SERIAL7" || { echo "FAIL: Suite 7 missing $m"; cat "$SERIAL7"; exit 1; }
 done
@@ -1162,7 +1162,7 @@ wait "$QEMU_PID" 2>/dev/null || true
 QEMU_PID=""
 
 for m in \
-    '[FLOW-WIN] SUBSYSTEM_READY APIS=140 DLLS=12' \
+    '[FLOW-WIN] SUBSYSTEM_READY APIS=185 DLLS=14' \
     '[FLOW-DX] SUBSYSTEM_READY D3D11=11_0 PMM_PAGES=16' \
     '[FLOW-WIN-NET] SUBSYSTEM_READY WS2_32=15 WINHTTP=8 BCRYPT=7' \
     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS=' \
@@ -1193,4 +1193,144 @@ echo "PASS: Suite 9 verified FlowDX v1.6.0 (Direct3D 11 + DXGI + WS2_32 + WinHTT
 echo "=== SUITE 9 (FLOWDX + NET + CRYPTO) SERIAL LOG ==="
 grep -E '\[FLOW-(DX|WIN)' "$SERIAL9"
 
-echo "ALL 9 PURE-FLOW FLOWOS v1.6.0 VERIFICATION SUITES PASSED!"
+# ==============================================================================
+# SUITE 10: FlowOS v1.7.0 FlowWin Multi-Process, IPC Pipes, Threads/Sync,
+#           VEH/SEH, shell32.dll, ole32.dll & expanded ucrtbase.dll
+# ==============================================================================
+echo "=== [SUITE 10/10] Verifying FlowWin v1.7.0 (Multi-Process + IPC Pipes + Threads + VEH + Shell32 + OLE32) ==="
+test -f build/verify/mparent_win64.exe -a -f build/verify/mchild_win64.exe || python3 scripts/gen-mp-win64.py build/verify/mparent_win64.exe build/verify/mchild_win64.exe
+for exe in build/verify/mparent_win64.exe build/verify/mchild_win64.exe; do
+    FILE_MP_OUT="$(file "$exe")"
+    echo "Host file(1): $FILE_MP_OUT"
+    echo "$FILE_MP_OUT" | grep -Fq "PE32+ executable" || { echo "FAIL: $exe is not PE32+"; exit 1; }
+    echo "$FILE_MP_OUT" | grep -Fq "(console)" || { echo "FAIL: $exe is not Windows console subsystem"; exit 1; }
+    echo "$FILE_MP_OUT" | grep -Fq "x86-64" || { echo "FAIL: $exe is not x86-64"; exit 1; }
+    echo "$FILE_MP_OUT" | grep -Fq "MS Windows" || { echo "FAIL: $exe is not MS Windows"; exit 1; }
+done
+
+SERIAL10="build/verify/serial-flowmp.log"
+MON_SOCK10="/tmp/flowos-mon10-$.sock"
+rm -f "$SERIAL10" "$MON_SOCK10" build/verify/flow-win-mp.ppm build/verify/flow-settings-v17.ppm
+cp "$OVMF_VARS_SRC" build/verify/OVMF_VARS_S10.fd
+
+qemu-system-x86_64 \
+    -machine q35 -cpu max -smp 4 -m 512M -display none -no-reboot -vga std \
+    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+    -drive if=pflash,format=raw,file=build/verify/OVMF_VARS_S10.fd \
+    -drive format=raw,file=build/flowos.img \
+    -serial "file:$SERIAL10" \
+    -monitor "unix:$MON_SOCK10,server,nowait" &
+QEMU_PID=$!
+
+python3 - "$MON_SOCK10" "$SERIAL10" <<'PYEOF'
+import os, socket, sys, time
+from PIL import Image
+
+mon_sock, serial_log = sys.argv[1], sys.argv[2]
+for _ in range(100):
+    if os.path.exists(mon_sock):
+        break
+    time.sleep(0.1)
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(mon_sock)
+s.settimeout(2.0)
+try:
+    s.recv(4096)
+except Exception:
+    pass
+
+def send_mon(cmd):
+    s.sendall((cmd + "\n").encode())
+    time.sleep(0.08)
+    try:
+        s.recv(4096)
+    except Exception:
+        pass
+
+keymap = {" ": "spc", "-": "minus", ".": "dot", "/": "slash"}
+def type_cmd(txt):
+    for ch in txt:
+        send_mon(f"sendkey {keymap.get(ch, ch)}")
+    send_mon("sendkey ret")
+
+def wait_marker(marker, timeout_s=90.0):
+    t = time.time()
+    while time.time() - t < timeout_s:
+        if os.path.exists(serial_log):
+            data = open(serial_log, errors="replace").read()
+            if marker in data:
+                return data
+        time.sleep(0.15)
+    cur = open(serial_log, errors="replace").read() if os.path.exists(serial_log) else "(no log)"
+    raise RuntimeError(f"Timed out waiting for {marker}. Log:\n" + cur)
+
+wait_marker("[FLOW-KERNEL] READY_INTERACTIVE", 90.0)
+time.sleep(0.4)
+for _ in range(4):
+    send_mon("sendkey ret")
+    time.sleep(0.25)
+wait_marker("[FLOW-UI] HOME_SCREEN_RENDERED", 20.0)
+time.sleep(0.3)
+
+type_cmd("run-mp-exe")
+wait_marker("[FLOW-WIN] EXE_EXIT_OK CODE=0", 45.0)
+time.sleep(0.6)
+send_mon("screendump build/verify/flow-win-mp.ppm")
+time.sleep(0.3)
+if os.path.exists("build/verify/flow-win-mp.ppm"):
+    Image.open("build/verify/flow-win-mp.ppm").save("docs/verification/flow-win-mp.png")
+    print("Saved docs/verification/flow-win-mp.png")
+
+type_cmd("open about")
+wait_marker("[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK", 15.0)
+time.sleep(0.5)
+send_mon("screendump build/verify/flow-settings-v17.ppm")
+time.sleep(0.3)
+if os.path.exists("build/verify/flow-settings-v17.ppm"):
+    Image.open("build/verify/flow-settings-v17.ppm").save("docs/verification/flow-settings-system-about.png")
+    print("Saved docs/verification/flow-settings-system-about.png")
+
+send_mon("quit")
+s.close()
+PYEOF
+
+wait "$QEMU_PID" 2>/dev/null || true
+QEMU_PID=""
+
+for m in \
+    '[FLOW-WIN] SUBSYSTEM_READY APIS=185 DLLS=14' \
+    '[FLOW-WIN-MP] SUBSYSTEM_READY PROC=7 IPC=4 THR_SYNC=12 SEH=6' \
+    '[FLOW-WIN-OLE] SUBSYSTEM_READY SHELL32=4 OLE32=6 UCRT_EXT=6' \
+    '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS=' \
+    '[FLOW-WIN] IAT_RESOLVED DLL=KERNEL32.dll FUNCS=' \
+    '[FLOW-WIN] IAT_RESOLVED DLL=OLE32.dll FUNCS=' \
+    '[FLOW-WIN] IAT_RESOLVED DLL=SHELL32.dll FUNCS=' \
+    '[FLOW-WIN] IAT_RESOLVED DLL=UCRTBASE.dll FUNCS=' \
+    '[FLOW-WIN-OLE] CO_INITIALIZE_EX_OK' \
+    '[FLOW-WIN-OLE] CO_CREATE_GUID_OK V4=' \
+    '[FLOW-WIN-SHELL] SH_GET_FOLDER_OK CSIDL=26 PATH=C:\Users\Lucas\AppData\Roaming' \
+    '[FLOW-WIN-SEH] VEH_HANDLED CODE=0xE0000001' \
+    '[FLOW-WIN-THR] CREATE_THREAD_OK TID=' \
+    'EXIT=77' \
+    '[FLOW-WIN-IPC] PIPE_CREATED READ=' \
+    '[FLOW-WIN-MP] CREATE_PROCESS_OK CHILD=MCHILD64.EXE PID=' \
+    '[FLOW-WIN-IPC] PIPE_WRITE HANDLE=' \
+    '[FLOW-WIN-MP] CHILD_EXIT_OK PID=' \
+    'CODE=42' \
+    '[FLOW-WIN-IPC] PIPE_READ HANDLE=' \
+    '[FLOW-WIN-OUT] [MP] OLE32 GUID v4 + Shell32 Folder OK' \
+    '[FLOW-WIN-OUT] [MP] VEH 0xE0000001 + Mutex + Event + Thread(77) OK' \
+    'Pipe=HELLO_FROM_CHILD_PID_OVER_PIPE' \
+    '[FLOW-WIN] EXE_EXIT_OK CODE=0'
+do
+    grep -Fq "$m" "$SERIAL10" || { echo "FAIL: Suite 10 missing $m"; cat "$SERIAL10"; exit 1; }
+done
+test -s docs/verification/flow-win-mp.png || { echo "FAIL: Suite 10 flow-win-mp.png missing"; exit 1; }
+test -s docs/verification/flow-settings-system-about.png || { echo "FAIL: Suite 10 flow-settings-system-about.png missing"; exit 1; }
+
+echo "PASS: Suite 10 verified FlowWin v1.7.0 (Multi-Process + IPC Pipes + Threads + VEH + Shell32 + OLE32)!"
+echo "=== SUITE 10 (FLOWWIN MULTI-PROCESS & IPC) SERIAL LOG ==="
+grep -E '\[FLOW-WIN' "$SERIAL10"
+
+echo "ALL 10 PURE-FLOW FLOWOS v1.7.0 VERIFICATION SUITES PASSED!"
