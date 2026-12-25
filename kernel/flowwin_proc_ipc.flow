@@ -313,7 +313,11 @@ Define fw proc dispatch with fw st as whole number and ctx as whole number and a
         Set cptr to 0
         Set csz to 0
         Set use child to 0
-        If result of fw cstr has icase with (rcx, "mchild") is 1 or result of fw cstr has icase with (rdx, "mchild") is 1
+        If result of fw cstr has icase with (rcx, "crend") is 1 or result of fw cstr has icase with (rdx, "crend") is 1
+            Set cptr to result of mem read u64 with (fw st plus 400)
+            Set csz to result of mem read u64 with (fw st plus 408)
+            Set use child to 2
+        Otherwise if result of fw cstr has icase with (rcx, "mchild") is 1 or result of fw cstr has icase with (rdx, "mchild") is 1
             Set cptr to result of mem read u64 with (fw st plus 328)
             Set csz to result of mem read u64 with (fw st plus 336)
             Set use child to 1
@@ -379,7 +383,9 @@ Define fw proc dispatch with fw st as whole number and ctx as whole number and a
         Set hthr to 40960 plus pridx
 
         Run com1 puts with "[FLOW-WIN-MP] CREATE_PROCESS_OK CHILD="
-        If use child is 1
+        If use child is 2
+            Run com1 puts with "CREND64.EXE"
+        Otherwise if use child is 1
             Run com1 puts with "MCHILD64.EXE"
         Otherwise
             Run com1 puts with "HELLO.EXE"

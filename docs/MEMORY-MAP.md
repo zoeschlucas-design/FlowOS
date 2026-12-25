@@ -118,3 +118,13 @@ FlowOS `KERNEL.ELF` is compiled by `flowc_bare` (`bare-elf64`) with a fixed **8 
   - `exe_buf + 131072` (64 KiB): `/EFI/FLOWOS/DX11WIN64.EXE` (magic `5068591294879717446`)
   - `exe_buf + 196608` (64 KiB): `/EFI/FLOWOS/MPARENT64.EXE` (magic `5068591294879717447`)
   - `exe_buf + 262144` (64 KiB): `/EFI/FLOWOS/MCHILD64.EXE` (magic `5068591294879717448`)
+
+## FlowOS v2.0.0 Chromium-Class Win32 Surface Dynamic PMM Allocations & BIOS Staging (Zero Static `.bss` Growth)
+- **Kernel Dynamic PMM Blocks (allocated at runtime from UEFI Conventional Memory):**
+  - `chr_st` (`kernel/flowwin_chromium_core.flow`, stored at `fw_st + 368`): **128 KiB (32 pages)** — 8 per-process TLS tables (64 slots/process), 16 named shared-memory section descriptors (`CreateFileMappingA` / `OpenFileMappingA` / `MapViewOfFile`, handles `0xE000..0xE00F`), 8 I/O Completion Port FIFO queues (64 packets/port, handles `0xE100..0xE107`), 16 Sandbox Job Objects (handles `0xE200..0xE20F`), 16 Security Tokens (handles `0xE300..0xE30F`), and re-entrant MS-x64 `InitOnceExecuteOnce` callback context.
+  - `chrui_st` (`kernel/flowwin_chromium_ui_sec.flow`, stored at `fw_st + 376`): **32 KiB (8 pages)** — `crypt32.dll` DPAPI XChaCha20-Poly1305 scratch + fallback key (uses VaultFS `dkey` at `fw_st + 240` when attached), `dwrite.dll` and `d2d1.dll` COM factory objects + shared `IUnknown` vtable, `dwmapi.dll` composition state, and `winmm.dll` timer period state.
+  - Shared-memory section backing pages: allocated on-demand via `pmm_alloc_contiguous` (up to 2 MiB per named section; e.g., `FlowChromiumSharedSurface` = `680x420x4` = `1,142,400` bytes = 279 contiguous 4 KiB PMM pages mapped at the identical physical address in both browser host and sandboxed renderer).
+  - IAT Thunk Table ceiling raised to **280 thunks** (`fw_st + 28672..33152`, well below process heap at `fw_st + 131072`).
+- **BIOS UEFI ESP Staging (`bios/flow_bios.flow`, inside existing `exe_buf` window `0x5A0000..0x70FFFF` before `font_ptr` at `0x710000`):**
+  - `exe_buf + 327680` (64 KiB): `/EFI/FLOWOS/CHOST64.EXE` (magic `5068591294879717449`, `fw_st + 384/+392`)
+  - `exe_buf + 393216` (64 KiB): `/EFI/FLOWOS/CREND64.EXE` (magic `5068591294879717450`, `fw_st + 400/+408`)

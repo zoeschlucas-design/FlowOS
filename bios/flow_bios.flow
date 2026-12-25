@@ -349,6 +349,28 @@ Define efi main with image handle as whole number and system table as whole numb
         Run mem write u64 with (mc hdr plus 0), 5068591294879717448
         Run mem write u64 with (mc hdr plus 8), mcexe size
     End if
+    Set ch hdr to exe buf plus 327680
+    Run mem write u64 with (ch hdr plus 0), 0
+    Run mem write u64 with (ch hdr plus 8), 0
+    Set chexe size to result of bios read esp file with (root, "/EFI/FLOWOS/CHOST64.EXE", (ch hdr plus 16), 65520, vars plus 256)
+    If chexe size is below 512
+        Set chexe size to result of bios read esp file with (root, "/CHOST64.EXE", (ch hdr plus 16), 65520, vars plus 256)
+    End if
+    If chexe size is at least 512
+        Run mem write u64 with (ch hdr plus 0), 5068591294879717449
+        Run mem write u64 with (ch hdr plus 8), chexe size
+    End if
+    Set cr hdr to exe buf plus 393216
+    Run mem write u64 with (cr hdr plus 0), 0
+    Run mem write u64 with (cr hdr plus 8), 0
+    Set crexe size to result of bios read esp file with (root, "/EFI/FLOWOS/CREND64.EXE", (cr hdr plus 16), 65520, vars plus 256)
+    If crexe size is below 512
+        Set crexe size to result of bios read esp file with (root, "/CREND64.EXE", (cr hdr plus 16), 65520, vars plus 256)
+    End if
+    If crexe size is at least 512
+        Run mem write u64 with (cr hdr plus 0), 5068591294879717450
+        Run mem write u64 with (cr hdr plus 8), crexe size
+    End if
     If ksize is at most 64
         Run com1 putln with "[FLOW-BIOS] ERR_READ_KERNEL"
         Return 6

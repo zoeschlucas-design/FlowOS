@@ -1,0 +1,305 @@
+# ==============================================================================
+# Pure-Flow FlowWin Chromium-Class UI, Media & DPAPI Security Subsystem (v2.0.0)
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# Zero static .bss growth: 32 KiB (8 PMM pages) allocated dynamically via PMM.
+#
+# Provides 5 new DLLs + GDI32 DIB blit:
+#   - crypt32.dll : CryptProtectData, CryptUnprotectData (real XChaCha20-Poly1305
+#                   using FlowOS VaultFS key), CertOpenSystemStoreA, CertCloseStore
+#   - dwmapi.dll  : DwmIsCompositionEnabled, DwmExtendFrameIntoClientArea,
+#                   DwmSetWindowAttribute, DwmFlush
+#   - dwrite.dll  : DWriteCreateFactory (real PMM COM factory w/ IUnknown vtable)
+#   - d2d1.dll    : D2D1CreateFactory (real PMM COM factory w/ IUnknown vtable)
+#   - winmm.dll   : timeGetTime, timeBeginPeriod, timeEndPeriod
+#   - gdi32.dll   : SetDIBitsToDevice (blits shared-memory ARGB32 surface to HWND)
+#   - COM IUnknown: QueryInterface, AddRef, Release
+# ==============================================================================
+
+Define fw chrui init with fw st as whole number returning whole number
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    Set ust to result of pmm alloc contiguous with (pmm st, 8)
+    If ust is 0
+        Run com1 putln with "[FLOW-WIN-CHR] ERR_UI_PMM_ALLOC"
+        Return 0
+    End if
+    Run pqc memzero with ust, 32768
+    Run mem write u64 with (ust plus 0), 1
+    Run mem write u64 with (ust plus 24), 1
+    Run mem write u64 with (ust plus 48), 1
+
+    # Derive fallback 32-byte DPAPI key if VaultFS dkey is not attached
+    Set fk to ust plus 128
+    Run mem write u64 with (fk plus 0), (result of cpu rdrand64)
+    Run mem write u64 with (fk plus 8), (result of cpu rdseed64)
+    Run mem write u64 with (fk plus 16), (result of cpu rdtsc)
+    Run mem write u64 with (fk plus 24), 5065502579647335504
+
+    # Build shared IUnknown COM vtable at ust + 384 (QueryInterface=258, AddRef=259, Release=260)
+    Set vt to ust plus 384
+    Run mem write u64 with (vt plus 0), (result of fw api thunk addr with (fw st, 258))
+    Run mem write u64 with (vt plus 8), (result of fw api thunk addr with (fw st, 259))
+    Run mem write u64 with (vt plus 16), (result of fw api thunk addr with (fw st, 260))
+
+    # Initialize DWrite factory COM object at ust + 256
+    Run mem write u64 with (ust plus 256), vt
+    Run mem write u64 with (ust plus 264), 1
+    Run mem write u64 with (ust plus 272), 1
+
+    # Initialize D2D1 factory COM object at ust + 320
+    Run mem write u64 with (ust plus 320), vt
+    Run mem write u64 with (ust plus 328), 1
+    Run mem write u64 with (ust plus 336), 2
+
+    Run mem write u64 with (fw st plus 376), ust
+    Return ust
+End definition
+
+# Dispatch API IDs 244..260 (crypt32, dwmapi, dwrite, d2d1, winmm, gdi32 SetDIBitsToDevice, IUnknown)
+Define fw chrui dispatch with fw st as whole number and ctx as whole number and api id as whole number returning whole number
+    Set ust to result of mem read u64 with (fw st plus 376)
+    If ust is 0
+        Return 0
+    End if
+    Set rcx to result of mem read u64 with (ctx plus 80)
+    Set rdx to result of mem read u64 with (ctx plus 88)
+    Set r8 to result of mem read u64 with (ctx plus 128)
+    Set r9 to result of mem read u64 with (ctx plus 136)
+    Set wrsp to result of mem read u64 with (ctx plus 120)
+    Set arg5 to result of mem read u64 with (wrsp plus 40)
+    Set arg6 to result of mem read u64 with (wrsp plus 48)
+    Set arg7 to result of mem read u64 with (wrsp plus 56)
+    Set arg8 to result of mem read u64 with (wrsp plus 64)
+    Set arg9 to result of mem read u64 with (wrsp plus 72)
+    Set arg10 to result of mem read u64 with (wrsp plus 80)
+
+    # --- crypt32.dll (244..247) ---
+    If api id is 244
+        # CryptProtectData(pDataIn, szDataDescr, pOptEntropy, pvReserved, pPrompt, dwFlags, pDataOut [arg7])
+        If rcx is 0 or arg7 is 0
+            Return 0
+        End if
+        Set plen to result of mem read u32 with (rcx plus 0)
+        Set pptr to result of mem read u64 with (rcx plus 8)
+        If pptr is 0 or plen is at most 0 or plen is greater than 4096
+            Return 0
+        End if
+        Set dkey to result of mem read u64 with (fw st plus 240)
+        If dkey is 0
+            Set dkey to ust plus 128
+        End if
+        Set scr to result of mem read u64 with (fw st plus 248)
+        If scr is 0
+            Set scr to ust plus 4096
+        End if
+        Set out sz to plen plus 48
+        Set out ptr to result of fw heap alloc with (fw st, out sz, 1)
+        If out ptr is 0
+            Return 0
+        End if
+        # Header: +0 magic "FLOWDPAP", +8..31 nonce24, +32..47 poly1305 tag16, +48.. ciphertext
+        Run mem write u64 with (out ptr plus 0), 5065502579647335504
+        Run mem write u64 with (out ptr plus 8), (result of cpu rdrand64)
+        Run mem write u64 with (out ptr plus 16), (result of cpu rdseed64)
+        Run mem write u64 with (out ptr plus 24), (result of cpu rdtsc)
+        Run aead xchacha20 poly1305 seal with dkey, (out ptr plus 8), out ptr, 8, pptr, plen, (out ptr plus 48), (out ptr plus 32), scr
+        Run mem write u32 with (arg7 plus 0), out sz
+        Run mem write u64 with (arg7 plus 8), out ptr
+        Run mem write u64 with (ust plus 8), ((result of mem read u64 with (ust plus 8)) plus 1)
+        Run com1 puts with "[FLOW-WIN-CHR] DPAPI_PROTECT_OK IN="
+        Run com1 put dec with plen
+        Run com1 puts with " OUT="
+        Run com1 put dec with out sz
+        Run com1 putln with ""
+        Return 1
+
+    Otherwise if api id is 245
+        # CryptUnprotectData(pDataIn, ppszDataDescr, pOptEntropy, pvReserved, pPrompt, dwFlags, pDataOut [arg7])
+        If rcx is 0 or arg7 is 0
+            Return 0
+        End if
+        Set clen to result of mem read u32 with (rcx plus 0)
+        Set cptr to result of mem read u64 with (rcx plus 8)
+        If cptr is 0 or clen is below 49 or clen is greater than 4144
+            Return 0
+        End if
+        If result of mem read u64 with (cptr plus 0) is not 5065502579647335504
+            Return 0
+        End if
+        Set dkey to result of mem read u64 with (fw st plus 240)
+        If dkey is 0
+            Set dkey to ust plus 128
+        End if
+        Set scr to result of mem read u64 with (fw st plus 248)
+        If scr is 0
+            Set scr to ust plus 4096
+        End if
+        Set plen to clen minus 48
+        Set pt ptr to result of fw heap alloc with (fw st, (plen plus 1), 1)
+        If pt ptr is 0
+            Return 0
+        End if
+        Set ok to result of aead xchacha20 poly1305 open with (dkey, (cptr plus 8), cptr, 8, (cptr plus 48), plen, (cptr plus 32), pt ptr, scr)
+        If ok is not 1
+            Run com1 putln with "[FLOW-WIN-CHR] DPAPI_UNPROTECT_AUTH_FAIL"
+            Return 0
+        End if
+        Run mem write u8 with (pt ptr plus plen), 0
+        Run mem write u32 with (arg7 plus 0), plen
+        Run mem write u64 with (arg7 plus 8), pt ptr
+        Run mem write u64 with (ust plus 16), ((result of mem read u64 with (ust plus 16)) plus 1)
+        Run com1 puts with "[FLOW-WIN-CHR] DPAPI_UNPROTECT_OK LEN="
+        Run com1 put dec with plen
+        Run com1 putln with ""
+        Return 1
+
+    Otherwise if api id is 246
+        # CertOpenSystemStoreA(hProv, szSubsystemProtocol) -> handle 0xE401
+        Return 58369
+
+    Otherwise if api id is 247
+        # CertCloseStore(hCertStore, dwFlags)
+        Return 1
+
+    # --- dwmapi.dll (248..251) ---
+    Otherwise if api id is 248
+        # DwmIsCompositionEnabled(pfEnabled) -> S_OK (0)
+        If rcx is not 0
+            Run mem write u32 with rcx, 1
+        End if
+        Run com1 putln with "[FLOW-WIN-CHR] DWM_COMPOSITION_ENABLED=1"
+        Return 0
+
+    Otherwise if api id is 249 or api id is 250 or api id is 251
+        # DwmExtendFrameIntoClientArea / DwmSetWindowAttribute / DwmFlush -> S_OK (0)
+        Return 0
+
+    # --- dwrite.dll (252) ---
+    Otherwise if api id is 252
+        # DWriteCreateFactory(factoryType, iid, factory [r8]) -> S_OK (0)
+        If r8 is not 0
+            Run mem write u64 with r8, (ust plus 256)
+            Run mem write u64 with (ust plus 264), ((result of mem read u64 with (ust plus 264)) plus 1)
+        End if
+        Run com1 putln with "[FLOW-WIN-CHR] DWRITE_FACTORY_CREATED_OK"
+        Return 0
+
+    # --- d2d1.dll (253) ---
+    Otherwise if api id is 253
+        # D2D1CreateFactory(factoryType, riid, pFactoryOptions, ppIFactory [r9]) -> S_OK (0)
+        If r9 is not 0
+            Run mem write u64 with r9, (ust plus 320)
+            Run mem write u64 with (ust plus 328), ((result of mem read u64 with (ust plus 328)) plus 1)
+        End if
+        Run com1 putln with "[FLOW-WIN-CHR] D2D1_FACTORY_CREATED_OK"
+        Return 0
+
+    # --- winmm.dll (254..256) ---
+    Otherwise if api id is 254
+        # timeGetTime() -> ms since boot via rdtsc
+        Set base tsc to result of mem read u64 with (fw st plus 192)
+        Set now tsc to result of cpu rdtsc
+        Set diff to now tsc minus base tsc
+        Set ms to result of bshr with (diff, 20)
+        If ms is 0
+            Set ms to 1
+        End if
+        Return result of band with (ms, 4294967295)
+
+    Otherwise if api id is 255
+        # timeBeginPeriod(uPeriod) -> TIMERR_NOERROR (0)
+        Run mem write u64 with (ust plus 48), rcx
+        Return 0
+
+    Otherwise if api id is 256
+        # timeEndPeriod(uPeriod) -> TIMERR_NOERROR (0)
+        Return 0
+
+    # --- gdi32.dll SetDIBitsToDevice (257) ---
+    Otherwise if api id is 257
+        # SetDIBitsToDevice(hdc, xDest, yDest, w, h [arg5], xSrc, ySrc, StartScan, cLines, lpvBits [arg10], lpbmi, ColorUse)
+        Set gui st to result of mem read u64 with (fw st plus 216)
+        If gui st is 0 or arg10 is 0
+            Return 0
+        End if
+        Set ds to result of fw gui hdc slot with (gui st, rcx)
+        If ds is 0
+            Return 0
+        End if
+        Set hwnd to result of mem read u64 with (ds plus 8)
+        Set ws to result of fw gui hwnd slot with (gui st, hwnd)
+        If ws is 0
+            Return 0
+        End if
+        Set fb ptr to result of mem read u64 with (ws plus 80)
+        Set cw to result of mem read u64 with (ws plus 64)
+        Set ch to result of mem read u64 with (ws plus 72)
+        If fb ptr is 0 or cw is at most 0 or ch is at most 0
+            Return 0
+        End if
+        Set xd to result of band with (rdx, 65535)
+        Set yd to result of band with (r8, 65535)
+        Set bw to result of band with (r9, 65535)
+        Set bh to result of band with (arg5, 65535)
+        If xd is at least cw or yd is at least ch
+            Return 0
+        End if
+        Set copy w to bw
+        If xd plus copy w is greater than cw
+            Set copy w to cw minus xd
+        End if
+        Set copy h to bh
+        If yd plus copy h is greater than ch
+            Set copy h to ch minus yd
+        End if
+        Set row to 0
+        While row is below copy h
+            Set dst row to fb ptr plus ((yd plus row) multiplied by cw plus xd) multiplied by 4
+            Set src row to arg10 plus (row multiplied by bw) multiplied by 4
+            Run pqc memcpy with dst row, src row, (copy w multiplied by 4)
+            Increase row by 1
+        End while
+        Run mem write u64 with (ws plus 104), ((result of mem read u64 with (ws plus 104)) plus 1)
+        Run mem write u64 with (gui st plus 24), ((result of mem read u64 with (gui st plus 24)) plus 1)
+        Run mem write u64 with (ust plus 56), ((result of mem read u64 with (ust plus 56)) plus 1)
+        Run com1 puts with "[FLOW-WIN-CHR] SHARED_SURFACE_BLIT_OK W="
+        Run com1 put dec with copy w
+        Run com1 puts with " H="
+        Run com1 put dec with copy h
+        Run com1 putln with ""
+        Return copy h
+
+    # --- COM IUnknown vtable methods (258..260) ---
+    Otherwise if api id is 258
+        # IUnknown::QueryInterface(this, riid, ppvObject)
+        If r8 is not 0
+            Run mem write u64 with r8, rcx
+            If rcx is not 0
+                Run mem write u64 with (rcx plus 8), ((result of mem read u64 with (rcx plus 8)) plus 1)
+            End if
+        End if
+        Return 0
+
+    Otherwise if api id is 259
+        # IUnknown::AddRef(this)
+        If rcx is 0
+            Return 0
+        End if
+        Set nr to (result of mem read u64 with (rcx plus 8)) plus 1
+        Run mem write u64 with (rcx plus 8), nr
+        Return nr
+
+    Otherwise if api id is 260
+        # IUnknown::Release(this)
+        If rcx is 0
+            Return 0
+        End if
+        Set nr to result of mem read u64 with (rcx plus 8)
+        If nr is greater than 0
+            Set nr to nr minus 1
+            Run mem write u64 with (rcx plus 8), nr
+        End if
+        Return nr
+    End if
+
+    Return 0
+End definition

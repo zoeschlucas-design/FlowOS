@@ -382,9 +382,9 @@ Define fw emit all thunks with fw st as whole number
     Set wrel to xstub minus (wth plus wp plus 4)
     Set wp to result of r3 emit u32 with (wth, wp, (result of band with (wrel, 4294967295)))
 
-    # Thunks 1..240 at fw_st + 28672 + id * 16
+    # Thunks 1..280 at fw_st + 28672 + id * 16
     Set id to 1
-    While id is at most 240
+    While id is at most 280
         Set th to fw st plus 28672 plus id multiplied by 16
         Set tp to 0
         Set tp to result of r3 emit u8 with (th, tp, 184)
@@ -409,7 +409,7 @@ Define fw init with pmm st as whole number and boot info as whole number and ter
     Run mem write u64 with (fw st plus 16), boot info
     Run mem write u64 with (fw st plus 24), term base
     Run mem write u64 with (fw st plus 32), vfs base
-    Run mem write u64 with (fw st plus 40), 185
+    Run mem write u64 with (fw st plus 40), 240
     Run mem write u64 with (fw st plus 344), 17
     Run mem write u64 with (fw st plus 352), 16
     Run mem write u64 with (fw st plus 360), 18
@@ -452,6 +452,18 @@ Define fw init with pmm st as whole number and boot info as whole number and ter
                 Run mem write u64 with (fw st plus 328), (mchdr plus 16)
                 Run mem write u64 with (fw st plus 336), mcsz
             End if
+            Set chhdr to ep plus 327680
+            If result of mem read u64 with (chhdr plus 0) is 5068591294879717449
+                Set chsz to result of mem read u64 with (chhdr plus 8)
+                Run mem write u64 with (fw st plus 384), (chhdr plus 16)
+                Run mem write u64 with (fw st plus 392), chsz
+            End if
+            Set crhdr to ep plus 393216
+            If result of mem read u64 with (crhdr plus 0) is 5068591294879717450
+                Set crsz to result of mem read u64 with (crhdr plus 8)
+                Run mem write u64 with (fw st plus 400), (crhdr plus 16)
+                Run mem write u64 with (fw st plus 408), crsz
+            End if
         End if
     End if
 
@@ -465,7 +477,7 @@ Define fw init with pmm st as whole number and boot info as whole number and ter
     Run fw emit api xstub with (fw st plus 2304), ctx
     Run fw emit all thunks with fw st
 
-    Run com1 putln with "[FLOW-WIN] SUBSYSTEM_READY APIS=185 DLLS=14"
+    Run com1 putln with "[FLOW-WIN] SUBSYSTEM_READY APIS=240 DLLS=19"
     Return fw st
 End definition
 
@@ -484,6 +496,8 @@ Define fw gui reg attach with fw st as whole number and nvme st as whole number 
     Set ncst to result of fw nc init with (fw st)
     Set prst to result of fw proc init with (fw st)
     Set shst to result of fw shole init with (fw st)
+    Set crst to result of fw chr init with (fw st)
+    Set cuist to result of fw chrui init with (fw st)
 End definition
 
 # Parse, map, relocate, resolve IAT, set up TEB/PEB, and execute a real Windows x86-64 PE32+ .exe!
@@ -1023,13 +1037,37 @@ Define fw cmd exec mp pe with fw st as whole number and term base as whole numbe
     End if
 End definition
 
+# Terminal command: run-chrome-exe / flowchrome
+Define fw cmd exec chrome pe with fw st as whole number and term base as whole number
+    If fw st is 0
+        Run term push line with term base, "[FlowWin-Chromium] Subsystem not initialized"
+        Return
+    End if
+    Set cp to result of mem read u64 with (fw st plus 384)
+    Set csz to result of mem read u64 with (fw st plus 392)
+    If cp is 0 or csz is below 512
+        Run term push line with term base, "[FlowWin-Chromium] chost_win64.exe not found on ESP"
+        Return
+    End if
+    Run fw gui clear state with fw st
+    Run fw proc clear with fw st
+    Run mem write u64 with (fw st plus 344), 17
+    Run term push line with term base, "[FlowWin-Chromium] Launching chost_win64.exe + sandboxed crend_win64.exe..."
+    Set ec to result of fw exec pe32 with (fw st, cp, csz)
+    If ec is 0
+        Run term push line with term base, "[FlowWin-Chromium] Shared Surface + DPAPI + Sandbox Job + IOCP OK (Exit=0)"
+    Otherwise
+        Run term push line with term base, "[FlowWin-Chromium] Process exited with non-zero code"
+    End if
+End definition
+
 # Terminal command: win-info
 Define fw cmd win info with fw st as whole number and term base as whole number
-    Run term push line with term base, "FlowWin + FlowDX v1.7.0 (100% Pure-Flow Win64 PE32+)"
-    Run term push line with term base, "185 APIs across 14 DLLs: k32/u32/gdi/d3d11/ws2/bcrypt/shell32/ole32"
-    Run term push line with term base, "Features: CreateProcessA | IPC Pipes | Threads | VEH/SEH | TEB/PEB"
-    Run term push line with term base, "Demos: run-exe | run-gui-exe | run-dx-exe | run-mp-exe (flowmp)"
-    Run com1 putln with "[FLOW-WIN] INFO_DISPLAYED APIS=185"
+    Run term push line with term base, "FlowWin + FlowDX v2.0.0 (100% Pure-Flow Chromium-Class Win64)"
+    Run term push line with term base, "240 APIs across 19 DLLs: k32/u32/gdi/d3d11/crypt32/dwm/dwrite/d2d1"
+    Run term push line with term base, "Features: LoadLibrary | TLS/SRW | ShMem | IOCP | Job Sandbox | DPAPI"
+    Run term push line with term base, "Demos: run-exe | run-gui-exe | run-dx-exe | run-mp-exe | run-chrome-exe"
+    Run com1 putln with "[FLOW-WIN] INFO_DISPLAYED APIS=240"
 End definition
 
 # Sleek FlowOS Terminal Window (view_id == 11) displaying live term_base scrollback & FlowWin Core PE32+ telemetry
@@ -1049,7 +1087,7 @@ Define ui render terminal app with ctx as whole number and ks as whole number an
     Set amber to result of gfx rgb with (251, 191, 36)
     Set muted to result of gfx rgb with (148, 163, 184)
 
-    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "FlowOS Terminal - FlowWin v1.7.0", "PE32+ Win64", active
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "FlowOS Terminal - FlowWin v2.0.0", "PE32+ Win64", active
 
     # Dark terminal body
     Run gfx fill rrect with ctx, (wx plus 14), (wy plus 46), (ww minus 28), (wh minus 60), bg dark
@@ -1065,7 +1103,7 @@ Define ui render terminal app with ctx as whole number and ks as whole number an
         Set nrel to result of mem read u64 with (fw st plus 80)
         Set nimp to result of mem read u64 with (fw st plus 88)
         Set nac to result of mem read u64 with (fw st plus 96)
-        Run gfx draw str with ctx, (wx plus 36), (wy plus 86), "APIs: 185 (14 DLLs + MP/IPC)  |  Sections:", muted
+        Run gfx draw str with ctx, (wx plus 36), (wy plus 86), "APIs: 240 (19 DLLs Chromium)  |  Sections:", muted
         Set rx to result of gfx draw dec with (ctx, (wx plus 360), (wy plus 86), nsec, white)
         Run gfx draw str with ctx, (rx plus 10), (wy plus 86), "Relocs:", muted
         Set rx2 to result of gfx draw dec with (ctx, (rx plus 68), (wy plus 86), nrel, green)

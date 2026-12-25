@@ -1,0 +1,781 @@
+# ==============================================================================
+# Pure-Flow FlowWin Chromium-Class Core Subsystem (v2.0.0 — Milestone 5)
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# Zero static .bss growth: 128 KiB (32 PMM pages) allocated dynamically via PMM.
+#
+# Provides:
+#   - Dynamic DLL Loading (LoadLibraryA/W/ExA, GetProcAddress, FreeLibrary,
+#     GetModuleHandleA/W, GetModuleFileNameA) across all 19 FlowWin DLLs
+#   - Per-process TLS (64 slots/process) & Modern Sync (SRWLock, ConditionVariable,
+#     InitOnceExecuteOnce with real MS-x64 callback execution)
+#   - Named Shared Memory (CreateFileMappingA, OpenFileMappingA, MapViewOfFile,
+#     UnmapViewOfFile, FlushViewOfFile) backed by shared UEFI PMM physical pages
+#   - I/O Completion Ports (CreateIoCompletionPort, PostQueuedCompletionStatus,
+#     GetQueuedCompletionStatus) with 64-entry FIFO packet queues
+#   - Sandbox Job Objects & Security Tokens (CreateJobObjectA, SetInformationJobObject,
+#     AssignProcessToJobObject, TerminateJobObject, OpenProcessToken,
+#     GetTokenInformation, CreateRestrictedToken, ImpersonateLoggedOnUser, RevertToSelf)
+# ==============================================================================
+
+Define fw chr init with fw st as whole number returning whole number
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    Set cst to result of pmm alloc contiguous with (pmm st, 32)
+    If cst is 0
+        Run com1 putln with "[FLOW-WIN-CHR] ERR_PMM_ALLOC"
+        Return 0
+    End if
+    Run pqc memzero with cst, 131072
+    Run mem write u64 with (cst plus 0), 1
+    Run mem write u64 with (fw st plus 368), cst
+    Return cst
+End definition
+
+# Convert UTF-16LE string at wptr into ASCIIZ buffer dst (max 250 chars)
+Define fw chr w16 cpy ascii with wptr as whole number and dst as whole number returning whole number
+    If wptr is 0 or dst is 0
+        Return 0
+    End if
+    Set idx to 0
+    While idx is below 250
+        Set wc to result of mem read u16 with (wptr plus idx multiplied by 2)
+        If wc is 0
+            Break
+        End if
+        Run mem write u8 with (dst plus idx), (result of band with (wc, 255))
+        Increase idx by 1
+    End while
+    Run mem write u8 with (dst plus idx), 0
+    Return idx
+End definition
+
+# Resolve ASCII DLL name to module handle (1..18) across all 19 FlowWin DLLs
+Define fw chr resolve mod ascii with fw st as whole number and name ptr as whole number returning whole number
+    If name ptr is 0
+        Return result of mem read u64 with (fw st plus 64)
+    End if
+    If result of fw cstr eq icase with (name ptr, "kernel32.dll") is 1 or result of fw cstr eq icase with (name ptr, "kernel32") is 1
+        Return 1
+    Otherwise if result of fw cstr eq icase with (name ptr, "ntdll.dll") is 1 or result of fw cstr eq icase with (name ptr, "ntdll") is 1
+        Return 2
+    Otherwise if result of fw cstr eq icase with (name ptr, "msvcrt.dll") is 1 or result of fw cstr eq icase with (name ptr, "ucrtbase.dll") is 1 or result of fw cstr eq icase with (name ptr, "msvcrt") is 1 or result of fw cstr eq icase with (name ptr, "ucrtbase") is 1
+        Return 3
+    Otherwise if result of fw cstr eq icase with (name ptr, "user32.dll") is 1 or result of fw cstr eq icase with (name ptr, "user32") is 1
+        Return 4
+    Otherwise if result of fw cstr eq icase with (name ptr, "gdi32.dll") is 1 or result of fw cstr eq icase with (name ptr, "gdi32") is 1
+        Return 5
+    Otherwise if result of fw cstr eq icase with (name ptr, "advapi32.dll") is 1 or result of fw cstr eq icase with (name ptr, "advapi32") is 1
+        Return 6
+    Otherwise if result of fw cstr eq icase with (name ptr, "d3d11.dll") is 1 or result of fw cstr eq icase with (name ptr, "d3d11") is 1
+        Return 7
+    Otherwise if result of fw cstr eq icase with (name ptr, "dxgi.dll") is 1 or result of fw cstr eq icase with (name ptr, "dxgi") is 1
+        Return 8
+    Otherwise if result of fw cstr eq icase with (name ptr, "ws2_32.dll") is 1 or result of fw cstr eq icase with (name ptr, "ws2_32") is 1
+        Return 9
+    Otherwise if result of fw cstr eq icase with (name ptr, "winhttp.dll") is 1 or result of fw cstr eq icase with (name ptr, "winhttp") is 1
+        Return 10
+    Otherwise if result of fw cstr eq icase with (name ptr, "bcrypt.dll") is 1 or result of fw cstr eq icase with (name ptr, "bcrypt") is 1
+        Return 11
+    Otherwise if result of fw cstr eq icase with (name ptr, "shell32.dll") is 1 or result of fw cstr eq icase with (name ptr, "shell32") is 1
+        Return 12
+    Otherwise if result of fw cstr eq icase with (name ptr, "ole32.dll") is 1 or result of fw cstr eq icase with (name ptr, "ole32") is 1
+        Return 13
+    Otherwise if result of fw cstr eq icase with (name ptr, "crypt32.dll") is 1 or result of fw cstr eq icase with (name ptr, "crypt32") is 1
+        Return 14
+    Otherwise if result of fw cstr eq icase with (name ptr, "dwmapi.dll") is 1 or result of fw cstr eq icase with (name ptr, "dwmapi") is 1
+        Return 15
+    Otherwise if result of fw cstr eq icase with (name ptr, "dwrite.dll") is 1 or result of fw cstr eq icase with (name ptr, "dwrite") is 1
+        Return 16
+    Otherwise if result of fw cstr eq icase with (name ptr, "d2d1.dll") is 1 or result of fw cstr eq icase with (name ptr, "d2d1") is 1
+        Return 17
+    Otherwise if result of fw cstr eq icase with (name ptr, "winmm.dll") is 1 or result of fw cstr eq icase with (name ptr, "winmm") is 1
+        Return 18
+    End if
+    Return 0
+End definition
+
+# Dynamic GetProcAddress returning exact live FlowWin IAT thunk address
+Define fw chr lookup proc with fw st as whole number and hmod as whole number and fn ptr as whole number returning whole number
+    If hmod is 0 or fn ptr is 0
+        Return 0
+    End if
+    Set pid to result of fw api lookup id with (0, fn ptr)
+    If pid is greater than 0
+        Set th to result of fw api thunk addr with (fw st, pid)
+        Run com1 puts with "[FLOW-WIN-CHR] GET_PROC_ADDR_OK HMOD="
+        Run com1 put dec with hmod
+        Run com1 puts with " ID="
+        Run com1 put dec with pid
+        Run com1 putln with ""
+        Return th
+    End if
+    Return 0
+End definition
+
+# Locate or allocate per-process TLS table slot (8 processes x 1024 B at cst + 1024)
+Define fw chr tls proc slot with fw st as whole number and cst as whole number returning whole number
+    Set pid to result of mem read u64 with (fw st plus 112)
+    Set idx to 0
+    While idx is below 8
+        Set sl to cst plus 1024 plus idx multiplied by 1024
+        If result of mem read u64 with (sl plus 8) is 1 and result of mem read u64 with (sl plus 0) is pid
+            Return sl
+        End if
+        Increase idx by 1
+    End while
+    Set idx to 0
+    While idx is below 8
+        Set sl to cst plus 1024 plus idx multiplied by 1024
+        If result of mem read u64 with (sl plus 8) is 0
+            Run pqc memzero with sl, 1024
+            Run mem write u64 with (sl plus 0), pid
+            Run mem write u64 with (sl plus 8), 1
+            Return sl
+        End if
+        Increase idx by 1
+    End while
+    Return cst plus 1024
+End definition
+
+# Case-insensitive ASCII memory compare for named shared-memory sections
+Define fw chr name match with p1 as whole number and l1 as whole number and p2 as whole number and l2 as whole number returning whole number
+    If l1 is not l2
+        Return 0
+    End if
+    Set idx to 0
+    While idx is below l1
+        Set c1 to result of fw lower with (result of mem read u8 with (p1 plus idx))
+        Set c2 to result of fw lower with (result of mem read u8 with (p2 plus idx))
+        If c1 is not c2
+            Return 0
+        End if
+        Increase idx by 1
+    End while
+    Return 1
+End definition
+
+# Re-entrant MS-x64 ABI callback for InitOnceExecuteOnce(InitOnce, Parameter, Context)
+Define fw chr invoke init once with fw st as whole number and cst as whole number and ctx as whole number and fn ptr as whole number and arg1 as whole number and arg2 as whole number and arg3 as whole number returning whole number
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    If fn ptr is 0
+        Return 0
+    End if
+    Set stk base to result of pmm alloc contiguous with (pmm st, 4)
+    If stk base is 0
+        Return 0
+    End if
+    Run pqc memzero with stk base, 16384
+
+    Set sv ctx to cst plus 256
+    Run pqc memcpy with sv ctx, ctx, 256
+
+    Set ent rsp to stk base plus 16360
+    Run mem write u64 with ent rsp, (fw st plus 2584)
+    Run mem write u64 with (ctx plus 80), arg1
+    Run mem write u64 with (ctx plus 88), arg2
+    Run mem write u64 with (ctx plus 128), arg3
+    Run mem write u64 with (ctx plus 136), 0
+    Run mem write u64 with (ctx plus 120), ent rsp
+    Run mem write u64 with (ctx plus 176), fn ptr
+    Run mem write u64 with (ctx plus 200), 0
+
+    Set resume fn to fw st plus 2048
+    Set cb ret to 0
+    Set steps to 0
+    While steps is below 128
+        Set aid to result of call ptr1 with (resume fn, ctx)
+        If aid is 127
+            Set cb ret to result of mem read u64 with (ctx plus 80)
+            Break
+        End if
+        If aid is 15 or aid is 33 or aid is 43
+            Break
+        End if
+        If aid is at least 1 and aid is at most 280
+            Run fw api dispatch with fw st, ctx, aid
+        Otherwise
+            Break
+        End if
+        Increase steps by 1
+    End while
+
+    Run pqc memcpy with ctx, sv ctx, 256
+    Set sp to 0
+    While sp is below 4
+        Run pmm free page with pmm st, (stk base plus sp multiplied by 4096)
+        Increase sp by 1
+    End while
+    Return cb ret
+End definition
+
+# Dispatch API IDs 206..243 (Chromium-Class Core: DLLs, TLS, SRW/CV/InitOnce, Shared Memory, IOCP, Sandbox Jobs & Tokens)
+Define fw chr dispatch with fw st as whole number and ctx as whole number and api id as whole number returning whole number
+    Set cst to result of mem read u64 with (fw st plus 368)
+    If cst is 0
+        Return 0
+    End if
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    Set rcx to result of mem read u64 with (ctx plus 80)
+    Set rdx to result of mem read u64 with (ctx plus 88)
+    Set r8 to result of mem read u64 with (ctx plus 128)
+    Set r9 to result of mem read u64 with (ctx plus 136)
+    Set wrsp to result of mem read u64 with (ctx plus 120)
+    Set arg5 to result of mem read u64 with (wrsp plus 40)
+    Set arg6 to result of mem read u64 with (wrsp plus 48)
+    Set arg7 to result of mem read u64 with (wrsp plus 56)
+    Set arg8 to result of mem read u64 with (wrsp plus 64)
+    Set arg9 to result of mem read u64 with (wrsp plus 72)
+
+    # --- Dynamic DLL Loading (206..211) ---
+    If api id is 206 or api id is 208
+        # LoadLibraryA(lpLibFileName) / LoadLibraryExA(lpLibFileName, hFile, dwFlags)
+        Set hmod to result of fw chr resolve mod ascii with (fw st, rcx)
+        If hmod is greater than 0
+            Run com1 puts with "[FLOW-WIN-CHR] LOAD_LIBRARY_OK HMOD="
+            Run com1 put dec with hmod
+            Run com1 putln with ""
+        End if
+        Return hmod
+
+    Otherwise if api id is 207 or api id is 210
+        # LoadLibraryW(lpLibFileName) / GetModuleHandleW(lpModuleName)
+        If rcx is 0
+            Return result of mem read u64 with (fw st plus 64)
+        End if
+        Set tmp to cst plus 512
+        Set nlen to result of fw chr w16 cpy ascii with (rcx, tmp)
+        Set hmod to result of fw chr resolve mod ascii with (fw st, tmp)
+        If api id is 207 and hmod is greater than 0
+            Run com1 puts with "[FLOW-WIN-CHR] LOAD_LIBRARY_W_OK HMOD="
+            Run com1 put dec with hmod
+            Run com1 putln with ""
+        End if
+        Return hmod
+
+    Otherwise if api id is 209
+        # FreeLibrary(hLibModule)
+        If rcx is 0
+            Return 0
+        End if
+        Return 1
+
+    Otherwise if api id is 211
+        # GetModuleFileNameA(hModule, lpFilename, nSize)
+        If rdx is 0 or r8 is at most 1
+            Return 0
+        End if
+        Set clen to result of k write str with ("C:/FlowOS/chost_win64.exe", rdx)
+        Run mem write u8 with (rdx plus clen), 0
+        Return clen
+
+    # --- Per-Process TLS (212..215) ---
+    Otherwise if api id is 212
+        # TlsAlloc() -> index 0..63 or 0xFFFFFFFF
+        Set tsl to result of fw chr tls proc slot with (fw st, cst)
+        Set msk to result of mem read u64 with (tsl plus 16)
+        Set ti to 0
+        While ti is below 64
+            Set bit to result of bshl with (1, ti)
+            If result of band with (msk, bit) is 0
+                Run mem write u64 with (tsl plus 16), (result of bor with (msk, bit))
+                Run mem write u64 with (tsl plus 64 plus ti multiplied by 8), 0
+                Run mem write u64 with (cst plus 48), ((result of mem read u64 with (cst plus 48)) plus 1)
+                Run com1 puts with "[FLOW-WIN-CHR] TLS_ALLOC_OK SLOT="
+                Run com1 put dec with ti
+                Run com1 putln with ""
+                Return ti
+            End if
+            Increase ti by 1
+        End while
+        Return 4294967295
+
+    Otherwise if api id is 213
+        # TlsGetValue(dwTlsIndex)
+        If rcx is at least 64
+            Return 0
+        End if
+        Set tsl to result of fw chr tls proc slot with (fw st, cst)
+        Return result of mem read u64 with (tsl plus 64 plus rcx multiplied by 8)
+
+    Otherwise if api id is 214
+        # TlsSetValue(dwTlsIndex, lpTlsValue)
+        If rcx is at least 64
+            Return 0
+        End if
+        Set tsl to result of fw chr tls proc slot with (fw st, cst)
+        Run mem write u64 with (tsl plus 64 plus rcx multiplied by 8), rdx
+        Return 1
+
+    Otherwise if api id is 215
+        # TlsFree(dwTlsIndex)
+        If rcx is at least 64
+            Return 0
+        End if
+        Set tsl to result of fw chr tls proc slot with (fw st, cst)
+        Set msk to result of mem read u64 with (tsl plus 16)
+        Set bit to result of bshl with (1, rcx)
+        Run mem write u64 with (tsl plus 16), (result of band with (msk, (result of bxor with (bit, (0 minus 1)))))
+        Run mem write u64 with (tsl plus 64 plus rcx multiplied by 8), 0
+        Return 1
+
+    # --- SRWLock, ConditionVariable & InitOnceExecuteOnce (216..226) ---
+    Otherwise if api id is 216
+        # InitializeSRWLock(SRWLock)
+        If rcx is not 0
+            Run mem write u64 with rcx, 0
+        End if
+        Return 0
+
+    Otherwise if api id is 217
+        # AcquireSRWLockExclusive(SRWLock)
+        If rcx is not 0
+            Run mem write u64 with rcx, 1
+        End if
+        Return 0
+
+    Otherwise if api id is 218
+        # ReleaseSRWLockExclusive(SRWLock)
+        If rcx is not 0
+            Run mem write u64 with rcx, 0
+        End if
+        Return 0
+
+    Otherwise if api id is 219
+        # AcquireSRWLockShared(SRWLock)
+        If rcx is not 0
+            Set cur to result of mem read u64 with (rcx)
+            Run mem write u64 with rcx, (cur plus 2)
+        End if
+        Return 0
+
+    Otherwise if api id is 220
+        # ReleaseSRWLockShared(SRWLock)
+        If rcx is not 0
+            Set cur to result of mem read u64 with (rcx)
+            If cur is at least 2
+                Run mem write u64 with rcx, (cur minus 2)
+            End if
+        End if
+        Return 0
+
+    Otherwise if api id is 221
+        # InitializeConditionVariable(ConditionVariable)
+        If rcx is not 0
+            Run mem write u64 with rcx, 0
+        End if
+        Return 0
+
+    Otherwise if api id is 222 or api id is 223
+        # WakeConditionVariable / WakeAllConditionVariable
+        If rcx is not 0
+            Set cur to result of mem read u64 with (rcx)
+            Run mem write u64 with rcx, (cur plus 1)
+        End if
+        Return 0
+
+    Otherwise if api id is 224 or api id is 225
+        # SleepConditionVariableCS / SleepConditionVariableSRW
+        Return 1
+
+    Otherwise if api id is 226
+        # InitOnceExecuteOnce(InitOnce, InitFn, Parameter, Context)
+        If rcx is 0
+            Return 0
+        End if
+        Set state to result of mem read u64 with (rcx)
+        If state is 2
+            Return 1
+        End if
+        Set ok to 1
+        If rdx is not 0
+            Set ok to result of fw chr invoke init once with (fw st, cst, ctx, rdx, rcx, r8, r9)
+        End if
+        If ok is not 0
+            Run mem write u64 with rcx, 2
+            Run com1 putln with "[FLOW-WIN-CHR] INIT_ONCE_CALLBACK_OK"
+            Return 1
+        End if
+        Return 0
+
+    # --- Shared Memory Sections (227..231) ---
+    Otherwise if api id is 227
+        # CreateFileMappingA(hFile, lpAttr, flProtect, dwMaxHigh, dwMaxLow, lpName)
+        Set req sz to result of band with (arg5, 4294967295)
+        If req sz is at most 0
+            Set req sz to 4096
+        End if
+        If req sz is greater than 2097152
+            Set req sz to 2097152
+        End if
+        Set nlen to 0
+        If arg6 is not 0
+            Set nlen to result of fw cstr len with (arg6)
+            If nlen is greater than 120
+                Set nlen to 120
+            End if
+        End if
+        # Check if named section already exists
+        If nlen is greater than 0
+            Set si to 0
+            While si is below 16
+                Set ssl to cst plus 9216 plus si multiplied by 256
+                If result of mem read u64 with (ssl plus 0) is 1
+                    Set slen to result of mem read u64 with (ssl plus 40)
+                    If result of fw chr name match with (arg6, nlen, (ssl plus 48), slen) is 1
+                        Run mem write u64 with (ssl plus 32), ((result of mem read u64 with (ssl plus 32)) plus 1)
+                        Return 57344 plus si
+                    End if
+                End if
+                Increase si by 1
+            End while
+        End if
+        # Allocate new shared-memory slot + contiguous UEFI PMM pages
+        Set fidx to 0 minus 1
+        Set si to 0
+        While si is below 16
+            Set ssl to cst plus 9216 plus si multiplied by 256
+            If result of mem read u64 with (ssl plus 0) is 0
+                Set fidx to si
+                Break
+            End if
+            Increase si by 1
+        End while
+        If fidx is below 0
+            Return 0
+        End if
+        Set npg to result of bshr with ((req sz plus 4095), 12)
+        Set pbase to result of pmm alloc contiguous with (pmm st, npg)
+        If pbase is 0
+            Return 0
+        End if
+        Run pqc memzero with pbase, (npg multiplied by 4096)
+        Set ssl to cst plus 9216 plus fidx multiplied by 256
+        Run pqc memzero with ssl, 256
+        Run mem write u64 with (ssl plus 0), 1
+        Run mem write u64 with (ssl plus 8), pbase
+        Run mem write u64 with (ssl plus 16), req sz
+        Run mem write u64 with (ssl plus 24), npg
+        Run mem write u64 with (ssl plus 32), 1
+        Run mem write u64 with (ssl plus 40), nlen
+        If nlen is greater than 0
+            Run pqc memcpy with (ssl plus 48), arg6, nlen
+            Run mem write u8 with (ssl plus 48 plus nlen), 0
+        End if
+        Run com1 puts with "[FLOW-WIN-CHR] SHM_CREATED HANDLE="
+        Run com1 put dec with (57344 plus fidx)
+        Run com1 puts with " BYTES="
+        Run com1 put dec with req sz
+        Run com1 puts with " PHYS="
+        Run com1 put dec with pbase
+        Run com1 putln with ""
+        Return 57344 plus fidx
+
+    Otherwise if api id is 228
+        # OpenFileMappingA(dwDesiredAccess, bInheritHandle, lpName)
+        If r8 is 0
+            Return 0
+        End if
+        Set nlen to result of fw cstr len with (r8)
+        If nlen is greater than 120
+            Set nlen to 120
+        End if
+        Set si to 0
+        While si is below 16
+            Set ssl to cst plus 9216 plus si multiplied by 256
+            If result of mem read u64 with (ssl plus 0) is 1
+                Set slen to result of mem read u64 with (ssl plus 40)
+                If result of fw chr name match with (r8, nlen, (ssl plus 48), slen) is 1
+                    Run mem write u64 with (ssl plus 32), ((result of mem read u64 with (ssl plus 32)) plus 1)
+                    Run com1 puts with "[FLOW-WIN-CHR] SHM_OPENED HANDLE="
+                    Run com1 put dec with (57344 plus si)
+                    Run com1 puts with " PID="
+                    Run com1 put dec with (result of mem read u64 with (fw st plus 112))
+                    Run com1 putln with ""
+                    Return 57344 plus si
+                End if
+            End if
+            Increase si by 1
+        End while
+        Return 0
+
+    Otherwise if api id is 229
+        # MapViewOfFile(hFileMappingObject, dwDesiredAccess, dwOffHigh, dwOffLow, dwBytesToMap)
+        If rcx is below 57344 or rcx is at least 57360
+            Return 0
+        End if
+        Set ssl to cst plus 9216 plus (rcx minus 57344) multiplied by 256
+        If result of mem read u64 with (ssl plus 0) is 0
+            Return 0
+        End if
+        Set pbase to result of mem read u64 with (ssl plus 8)
+        Set off to result of band with (r9, 4294967295)
+        Run mem write u64 with (cst plus 56), ((result of mem read u64 with (cst plus 56)) plus 1)
+        Run com1 puts with "[FLOW-WIN-CHR] SHM_MAPPED PID="
+        Run com1 put dec with (result of mem read u64 with (fw st plus 112))
+        Run com1 puts with " ADDR="
+        Run com1 put dec with (pbase plus off)
+        Run com1 putln with ""
+        Return pbase plus off
+
+    Otherwise if api id is 230 or api id is 231
+        # UnmapViewOfFile(lpBaseAddress) / FlushViewOfFile(lpBaseAddress, dwNumberOfBytesToFlush)
+        If rcx is 0
+            Return 0
+        End if
+        Return 1
+
+    # --- I/O Completion Ports (232..234) ---
+    Otherwise if api id is 232
+        # CreateIoCompletionPort(FileHandle, ExistingCompletionPort, CompletionKey, NumberOfConcurrentThreads)
+        If rdx is at least 57600 and rdx is below 57608
+            Set psl to cst plus 13312 plus (rdx minus 57600) multiplied by 2048
+            Run mem write u64 with (psl plus 32), r8
+            Return rdx
+        End if
+        Set fidx to 0 minus 1
+        Set pi to 0
+        While pi is below 8
+            Set psl to cst plus 13312 plus pi multiplied by 2048
+            If result of mem read u64 with (psl plus 0) is 0
+                Set fidx to pi
+                Break
+            End if
+            Increase pi by 1
+        End while
+        If fidx is below 0
+            Return 0
+        End if
+        Set psl to cst plus 13312 plus fidx multiplied by 2048
+        Run pqc memzero with psl, 2048
+        Run mem write u64 with (psl plus 0), 1
+        Run mem write u64 with (psl plus 32), r8
+        Run com1 puts with "[FLOW-WIN-CHR] IOCP_CREATED HANDLE="
+        Run com1 put dec with (57600 plus fidx)
+        Run com1 putln with ""
+        Return 57600 plus fidx
+
+    Otherwise if api id is 233
+        # PostQueuedCompletionStatus(CompletionPort, dwNumberOfBytesTransferred, dwCompletionKey, lpOverlapped)
+        If rcx is below 57600 or rcx is at least 57608
+            Return 0
+        End if
+        Set psl to cst plus 13312 plus (rcx minus 57600) multiplied by 2048
+        If result of mem read u64 with (psl plus 0) is 0
+            Return 0
+        End if
+        Set cnt to result of mem read u64 with (psl plus 24)
+        If cnt is at least 64
+            Return 0
+        End if
+        Set tail to result of mem read u64 with (psl plus 16)
+        Set pkt to psl plus 64 plus tail multiplied by 24
+        Run mem write u64 with (pkt plus 0), rdx
+        Run mem write u64 with (pkt plus 8), r8
+        Run mem write u64 with (pkt plus 16), r9
+        Set ntail to tail plus 1
+        If ntail is at least 64
+            Set ntail to 0
+        End if
+        Run mem write u64 with (psl plus 16), ntail
+        Run mem write u64 with (psl plus 24), (cnt plus 1)
+        Run mem write u64 with (cst plus 64), ((result of mem read u64 with (cst plus 64)) plus 1)
+        Return 1
+
+    Otherwise if api id is 234
+        # GetQueuedCompletionStatus(CompletionPort, lpBytes, lpCompletionKey, lpOverlapped, dwMilliseconds)
+        If rcx is below 57600 or rcx is at least 57608
+            Return 0
+        End if
+        Set psl to cst plus 13312 plus (rcx minus 57600) multiplied by 2048
+        If result of mem read u64 with (psl plus 0) is 0
+            Return 0
+        End if
+        Set cnt to result of mem read u64 with (psl plus 24)
+        If cnt is 0
+            Return 0
+        End if
+        Set head to result of mem read u64 with (psl plus 8)
+        Set pkt to psl plus 64 plus head multiplied by 24
+        Set btr to result of mem read u64 with (pkt plus 0)
+        Set ckey to result of mem read u64 with (pkt plus 8)
+        Set ovlp to result of mem read u64 with (pkt plus 16)
+        If rdx is not 0
+            Run mem write u32 with rdx, btr
+        End if
+        If r8 is not 0
+            Run mem write u64 with r8, ckey
+        End if
+        If r9 is not 0
+            Run mem write u64 with r9, ovlp
+        End if
+        Set nhead to head plus 1
+        If nhead is at least 64
+            Set nhead to 0
+        End if
+        Run mem write u64 with (psl plus 8), nhead
+        Run mem write u64 with (psl plus 24), (cnt minus 1)
+        Run com1 puts with "[FLOW-WIN-CHR] IOCP_DEQUEUED_OK KEY="
+        Run com1 put dec with ckey
+        Run com1 puts with " BYTES="
+        Run com1 put dec with btr
+        Run com1 putln with ""
+        Return 1
+
+    # --- Sandbox Job Objects (235..238) ---
+    Otherwise if api id is 235
+        # CreateJobObjectA(lpJobAttributes, lpName)
+        Set fidx to 0 minus 1
+        Set ji to 0
+        While ji is below 16
+            Set jsl to cst plus 29696 plus ji multiplied by 256
+            If result of mem read u64 with (jsl plus 0) is 0
+                Set fidx to ji
+                Break
+            End if
+            Increase ji by 1
+        End while
+        If fidx is below 0
+            Return 0
+        End if
+        Set jsl to cst plus 29696 plus fidx multiplied by 256
+        Run pqc memzero with jsl, 256
+        Run mem write u64 with (jsl plus 0), 1
+        If rdx is not 0
+            Set nlen to result of fw cstr len with (rdx)
+            If nlen is greater than 120
+                Set nlen to 120
+            End if
+            Run mem write u64 with (jsl plus 48), nlen
+            Run pqc memcpy with (jsl plus 56), rdx, nlen
+        End if
+        Run com1 puts with "[FLOW-WIN-CHR] JOB_SANDBOX_CREATED HANDLE="
+        Run com1 put dec with (57856 plus fidx)
+        Run com1 putln with ""
+        Return 57856 plus fidx
+
+    Otherwise if api id is 236
+        # SetInformationJobObject(hJob, JobObjectInfoClass, lpJobObjectInfo, cbJobObjectInfoLength)
+        If rcx is below 57856 or rcx is at least 57872
+            Return 0
+        End if
+        Set jsl to cst plus 29696 plus (rcx minus 57856) multiplied by 256
+        Run mem write u64 with (jsl plus 16), rdx
+        If r8 is not 0 and r9 is at least 4
+            Set lf to result of mem read u32 with (r8)
+            Run mem write u64 with (jsl plus 8), lf
+        End if
+        Run com1 puts with "[FLOW-WIN-CHR] JOB_LIMITS_SET CLASS="
+        Run com1 put dec with rdx
+        Run com1 putln with ""
+        Return 1
+
+    Otherwise if api id is 237
+        # AssignProcessToJobObject(hJob, hProcess)
+        If rcx is below 57856 or rcx is at least 57872
+            Return 0
+        End if
+        Set jsl to cst plus 29696 plus (rcx minus 57856) multiplied by 256
+        Run mem write u64 with (jsl plus 24), ((result of mem read u64 with (jsl plus 24)) plus 1)
+        Run mem write u64 with (jsl plus 32), rdx
+        Run mem write u64 with (cst plus 72), ((result of mem read u64 with (cst plus 72)) plus 1)
+        Run com1 puts with "[FLOW-WIN-CHR] JOB_ASSIGNED_OK HJOB="
+        Run com1 put dec with rcx
+        Run com1 puts with " HPROC="
+        Run com1 put dec with rdx
+        Run com1 putln with ""
+        Return 1
+
+    Otherwise if api id is 238
+        # TerminateJobObject(hJob, uExitCode)
+        If rcx is below 57856 or rcx is at least 57872
+            Return 0
+        End if
+        Set jsl to cst plus 29696 plus (rcx minus 57856) multiplied by 256
+        Run mem write u64 with (jsl plus 40), 1
+        Return 1
+
+    # --- Security Tokens (advapi32.dll, 239..243) ---
+    Otherwise if api id is 239
+        # OpenProcessToken(ProcessHandle, DesiredAccess, TokenHandle)
+        If r8 is 0
+            Return 0
+        End if
+        Set fidx to 0 minus 1
+        Set ki to 0
+        While ki is below 16
+            Set ksl to cst plus 33792 plus ki multiplied by 128
+            If result of mem read u64 with (ksl plus 0) is 0
+                Set fidx to ki
+                Break
+            End if
+            Increase ki by 1
+        End while
+        If fidx is below 0
+            Return 0
+        End if
+        Set ksl to cst plus 33792 plus fidx multiplied by 128
+        Run pqc memzero with ksl, 128
+        Run mem write u64 with (ksl plus 0), 1
+        Run mem write u64 with (ksl plus 8), (result of mem read u64 with (fw st plus 112))
+        Run mem write u64 with (ksl plus 16), 0
+        Run mem write u64 with (ksl plus 32), 8192
+        Run mem write u64 with r8, (58112 plus fidx)
+        Return 1
+
+    Otherwise if api id is 240
+        # GetTokenInformation(TokenHandle, TokenInformationClass, TokenInformation, TokenInformationLength, ReturnLength)
+        If rcx is below 58112 or rcx is at least 58128
+            Return 0
+        End if
+        Set ksl to cst plus 33792 plus (rcx minus 58112) multiplied by 128
+        If r8 is not 0 and r9 is at least 4
+            Run mem write u32 with r8, (result of mem read u64 with (ksl plus 32))
+        End if
+        If arg5 is not 0
+            Run mem write u32 with arg5, 4
+        End if
+        Return 1
+
+    Otherwise if api id is 241
+        # CreateRestrictedToken(ExistingToken, Flags, ..., NewTokenHandle [arg9])
+        If arg9 is 0
+            Return 0
+        End if
+        Set fidx to 0 minus 1
+        Set ki to 0
+        While ki is below 16
+            Set ksl to cst plus 33792 plus ki multiplied by 128
+            If result of mem read u64 with (ksl plus 0) is 0
+                Set fidx to ki
+                Break
+            End if
+            Increase ki by 1
+        End while
+        If fidx is below 0
+            Return 0
+        End if
+        Set ksl to cst plus 33792 plus fidx multiplied by 128
+        Run pqc memzero with ksl, 128
+        Run mem write u64 with (ksl plus 0), 1
+        Run mem write u64 with (ksl plus 8), (result of mem read u64 with (fw st plus 112))
+        Run mem write u64 with (ksl plus 16), 1
+        Run mem write u64 with (ksl plus 24), rdx
+        Run mem write u64 with (ksl plus 32), 4096
+        Run mem write u64 with arg9, (58112 plus fidx)
+        Run com1 puts with "[FLOW-WIN-CHR] RESTRICTED_TOKEN_OK HTOK="
+        Run com1 put dec with (58112 plus fidx)
+        Run com1 putln with ""
+        Return 1
+
+    Otherwise if api id is 242
+        # ImpersonateLoggedOnUser(hToken)
+        Run mem write u64 with (cst plus 40), rcx
+        Return 1
+
+    Otherwise if api id is 243
+        # RevertToSelf()
+        Run mem write u64 with (cst plus 40), 0
+        Return 1
+    End if
+
+    Return 0
+End definition

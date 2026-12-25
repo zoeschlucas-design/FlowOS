@@ -792,7 +792,7 @@ PYEOF
 wait "$QEMU_PID" 2>/dev/null || true
 QEMU_PID=""
 
-for m in     '[FLOW-WIN] SUBSYSTEM_READY APIS=185 DLLS=14'     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS='     '[FLOW-WIN] RELOCS_APPLIED COUNT='     '[FLOW-WIN] IAT_RESOLVED DLL=KERNEL32.dll FUNCS='     '[FLOW-WIN] TEB_PEB_READY GS_BASE='     '[FLOW-WIN-OUT] Hello from real Win64 PE32+ .exe on FlowOS!'     '[FLOW-WIN-OUT] [Win64] TEB/PEB + VirtualAlloc + Tick64 OK!'     '[FLOW-WIN] EXE_EXIT_OK CODE=0'
+for m in     '[FLOW-WIN] SUBSYSTEM_READY APIS=240 DLLS=19'     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS='     '[FLOW-WIN] RELOCS_APPLIED COUNT='     '[FLOW-WIN] IAT_RESOLVED DLL=KERNEL32.dll FUNCS='     '[FLOW-WIN] TEB_PEB_READY GS_BASE='     '[FLOW-WIN-OUT] Hello from real Win64 PE32+ .exe on FlowOS!'     '[FLOW-WIN-OUT] [Win64] TEB/PEB + VirtualAlloc + Tick64 OK!'     '[FLOW-WIN] EXE_EXIT_OK CODE=0'
 do
     grep -Fq "$m" "$SERIAL6" || { echo "FAIL: Suite 6 missing $m"; cat "$SERIAL6"; exit 1; }
 done
@@ -891,7 +891,7 @@ PYEOF
 wait "$QEMU_PID" 2>/dev/null || true
 QEMU_PID=""
 
-for m in     '[FLOW-WIN] SUBSYSTEM_READY APIS=185 DLLS=14'     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS='     '[FLOW-WIN] IAT_RESOLVED DLL=USER32.dll FUNCS='     '[FLOW-WIN] IAT_RESOLVED DLL=GDI32.dll FUNCS='     '[FLOW-WIN] IAT_RESOLVED DLL=ADVAPI32.dll FUNCS='     '[FLOW-WIN-REG] REG_WRITE_OK'     '[FLOW-WIN-REG] REG_READ_OK'     '[FLOW-WIN-REG] HIVE_PERSISTED_OK'     '[FLOW-WIN-GUI] CLASS_REGISTERED'     '[FLOW-WIN-GUI] WINDOW_CREATED HWND='     '[FLOW-WIN-GUI] WNDPROC_WM_CREATE_OK'     '[FLOW-WIN-GUI] WNDPROC_WM_PAINT_OK GDI_OPS='     '[FLOW-WIN-GUI] COMPOSITED_TO_DESKTOP_OK'     '[FLOW-WIN] EXE_EXIT_OK CODE=0'
+for m in     '[FLOW-WIN] SUBSYSTEM_READY APIS=240 DLLS=19'     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS='     '[FLOW-WIN] IAT_RESOLVED DLL=USER32.dll FUNCS='     '[FLOW-WIN] IAT_RESOLVED DLL=GDI32.dll FUNCS='     '[FLOW-WIN] IAT_RESOLVED DLL=ADVAPI32.dll FUNCS='     '[FLOW-WIN-REG] REG_WRITE_OK'     '[FLOW-WIN-REG] REG_READ_OK'     '[FLOW-WIN-REG] HIVE_PERSISTED_OK'     '[FLOW-WIN-GUI] CLASS_REGISTERED'     '[FLOW-WIN-GUI] WINDOW_CREATED HWND='     '[FLOW-WIN-GUI] WNDPROC_WM_CREATE_OK'     '[FLOW-WIN-GUI] WNDPROC_WM_PAINT_OK GDI_OPS='     '[FLOW-WIN-GUI] COMPOSITED_TO_DESKTOP_OK'     '[FLOW-WIN] EXE_EXIT_OK CODE=0'
 do
     grep -Fq "$m" "$SERIAL7" || { echo "FAIL: Suite 7 missing $m"; cat "$SERIAL7"; exit 1; }
 done
@@ -1162,7 +1162,7 @@ wait "$QEMU_PID" 2>/dev/null || true
 QEMU_PID=""
 
 for m in \
-    '[FLOW-WIN] SUBSYSTEM_READY APIS=185 DLLS=14' \
+    '[FLOW-WIN] SUBSYSTEM_READY APIS=240 DLLS=19' \
     '[FLOW-DX] SUBSYSTEM_READY D3D11=11_0 PMM_PAGES=16' \
     '[FLOW-WIN-NET] SUBSYSTEM_READY WS2_32=15 WINHTTP=8 BCRYPT=7' \
     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS=' \
@@ -1299,7 +1299,7 @@ wait "$QEMU_PID" 2>/dev/null || true
 QEMU_PID=""
 
 for m in \
-    '[FLOW-WIN] SUBSYSTEM_READY APIS=185 DLLS=14' \
+    '[FLOW-WIN] SUBSYSTEM_READY APIS=240 DLLS=19' \
     '[FLOW-WIN-MP] SUBSYSTEM_READY PROC=7 IPC=4 THR_SYNC=12 SEH=6' \
     '[FLOW-WIN-OLE] SUBSYSTEM_READY SHELL32=4 OLE32=6 UCRT_EXT=6' \
     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS=' \
@@ -1333,4 +1333,158 @@ echo "PASS: Suite 10 verified FlowWin v1.7.0 (Multi-Process + IPC Pipes + Thread
 echo "=== SUITE 10 (FLOWWIN MULTI-PROCESS & IPC) SERIAL LOG ==="
 grep -E '\[FLOW-WIN' "$SERIAL10"
 
-echo "ALL 10 PURE-FLOW FLOWOS v1.7.0 VERIFICATION SUITES PASSED!"
+# ==============================================================================
+# SUITE 11: FlowOS v2.0.0 Chromium/Chrome-Class Win32 Surface Area (Milestone 5)
+#           Real Multi-Process Browser Host (GUI) + Sandboxed Renderer (CUI)
+#           LoadLibrary/GetProcAddress, TLS, SRWLock, InitOnce, DPAPI XChaCha20,
+#           Shared Memory 680x420 Surface, IOCP, Sandbox Job + Restricted Token,
+#           DWM, DWrite, D2D1, WinMM, and Desktop Compositing!
+# ==============================================================================
+echo "=== [SUITE 11/11] Verifying FlowWin v2.0.0 Chromium-Class Win32 Surface (Host + Sandboxed Renderer) ==="
+test -f build/verify/chost_win64.exe -a -f build/verify/crend_win64.exe || python3 scripts/gen-chrome-win64.py build/verify/chost_win64.exe build/verify/crend_win64.exe
+FILE_CH_OUT="$(file build/verify/chost_win64.exe)"
+echo "Host file(1): $FILE_CH_OUT"
+echo "$FILE_CH_OUT" | grep -Fq "PE32+ executable" || { echo "FAIL: chost_win64.exe is not PE32+"; exit 1; }
+echo "$FILE_CH_OUT" | grep -Fq "(GUI)" || { echo "FAIL: chost_win64.exe is not Windows GUI subsystem"; exit 1; }
+echo "$FILE_CH_OUT" | grep -Fq "x86-64" || { echo "FAIL: chost_win64.exe is not x86-64"; exit 1; }
+echo "$FILE_CH_OUT" | grep -Fq "MS Windows" || { echo "FAIL: chost_win64.exe is not MS Windows"; exit 1; }
+
+FILE_CR_OUT="$(file build/verify/crend_win64.exe)"
+echo "Host file(1): $FILE_CR_OUT"
+echo "$FILE_CR_OUT" | grep -Fq "PE32+ executable" || { echo "FAIL: crend_win64.exe is not PE32+"; exit 1; }
+echo "$FILE_CR_OUT" | grep -Fq "(console)" || { echo "FAIL: crend_win64.exe is not Windows console subsystem"; exit 1; }
+echo "$FILE_CR_OUT" | grep -Fq "x86-64" || { echo "FAIL: crend_win64.exe is not x86-64"; exit 1; }
+echo "$FILE_CR_OUT" | grep -Fq "MS Windows" || { echo "FAIL: crend_win64.exe is not MS Windows"; exit 1; }
+
+SERIAL11="build/verify/serial-flowchrome.log"
+MON_SOCK11="/tmp/flowos-mon11-$.sock"
+rm -f "$SERIAL11" "$MON_SOCK11" build/verify/flow-win-chromium.ppm build/verify/flow-settings-v20.ppm
+cp "$OVMF_VARS_SRC" build/verify/OVMF_VARS_S11.fd
+
+qemu-system-x86_64 \
+    -machine q35 -cpu max -smp 4 -m 512M -display none -no-reboot -vga std \
+    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+    -drive if=pflash,format=raw,file=build/verify/OVMF_VARS_S11.fd \
+    -drive format=raw,file=build/flowos.img \
+    -serial "file:$SERIAL11" \
+    -monitor "unix:$MON_SOCK11,server,nowait" &
+QEMU_PID=$!
+
+python3 - "$MON_SOCK11" "$SERIAL11" <<'PYEOF'
+import os, socket, sys, time
+from PIL import Image
+
+mon_sock, serial_log = sys.argv[1], sys.argv[2]
+for _ in range(100):
+    if os.path.exists(mon_sock):
+        break
+    time.sleep(0.1)
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(mon_sock)
+s.settimeout(2.0)
+try:
+    s.recv(4096)
+except Exception:
+    pass
+
+def send_mon(cmd):
+    s.sendall((cmd + "\n").encode())
+    time.sleep(0.08)
+    try:
+        s.recv(4096)
+    except Exception:
+        pass
+
+keymap = {" ": "spc", "-": "minus", ".": "dot", "/": "slash"}
+def type_cmd(txt):
+    for ch in txt:
+        send_mon(f"sendkey {keymap.get(ch, ch)}")
+    send_mon("sendkey ret")
+
+def wait_marker(marker, timeout_s=90.0):
+    t = time.time()
+    while time.time() - t < timeout_s:
+        if os.path.exists(serial_log):
+            data = open(serial_log, errors="replace").read()
+            if marker in data:
+                return data
+        time.sleep(0.15)
+    cur = open(serial_log, errors="replace").read() if os.path.exists(serial_log) else "(no log)"
+    raise RuntimeError(f"Timed out waiting for {marker}. Log:\n" + cur)
+
+wait_marker("[FLOW-KERNEL] READY_INTERACTIVE", 90.0)
+time.sleep(0.4)
+for _ in range(4):
+    send_mon("sendkey ret")
+    time.sleep(0.25)
+wait_marker("[FLOW-UI] HOME_SCREEN_RENDERED", 20.0)
+time.sleep(0.3)
+
+type_cmd("run-chrome-exe")
+wait_marker("[FLOW-WIN-GUI] COMPOSITED_TO_DESKTOP_OK", 45.0)
+time.sleep(0.6)
+send_mon("screendump build/verify/flow-win-chromium.ppm")
+time.sleep(0.3)
+if os.path.exists("build/verify/flow-win-chromium.ppm"):
+    Image.open("build/verify/flow-win-chromium.ppm").save("docs/verification/flow-win-chromium.png")
+    print("Saved docs/verification/flow-win-chromium.png")
+
+type_cmd("open about")
+wait_marker("[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK", 15.0)
+time.sleep(0.5)
+send_mon("screendump build/verify/flow-settings-v20.ppm")
+time.sleep(0.3)
+if os.path.exists("build/verify/flow-settings-v20.ppm"):
+    Image.open("build/verify/flow-settings-v20.ppm").save("docs/verification/flow-settings-system-about.png")
+    print("Saved docs/verification/flow-settings-system-about.png")
+
+send_mon("quit")
+s.close()
+PYEOF
+
+wait "$QEMU_PID" 2>/dev/null || true
+QEMU_PID=""
+
+for m in \
+    '[FLOW-WIN] SUBSYSTEM_READY APIS=240 DLLS=19' \
+    '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS=' \
+    '[FLOW-WIN] IAT_RESOLVED DLL=CRYPT32.dll FUNCS=' \
+    '[FLOW-WIN] IAT_RESOLVED DLL=DWRITE.dll FUNCS=' \
+    '[FLOW-WIN] IAT_RESOLVED DLL=D2D1.dll FUNCS=' \
+    '[FLOW-WIN] IAT_RESOLVED DLL=WINMM.dll FUNCS=' \
+    '[FLOW-WIN-CHR] LOAD_LIBRARY_OK HMOD=15' \
+    '[FLOW-WIN-CHR] GET_PROC_ADDR_OK HMOD=15 ID=248' \
+    '[FLOW-WIN-CHR] DWM_COMPOSITION_ENABLED=1' \
+    '[FLOW-WIN-CHR] DWRITE_FACTORY_CREATED_OK' \
+    '[FLOW-WIN-CHR] D2D1_FACTORY_CREATED_OK' \
+    '[FLOW-WIN-CHR] TLS_ALLOC_OK SLOT=' \
+    '[FLOW-WIN-CHR] INIT_ONCE_CALLBACK_OK' \
+    '[FLOW-WIN-CHR] DPAPI_PROTECT_OK IN=31 OUT=79' \
+    '[FLOW-WIN-CHR] DPAPI_UNPROTECT_OK LEN=31' \
+    '[FLOW-WIN-CHR] JOB_SANDBOX_CREATED HANDLE=' \
+    '[FLOW-WIN-CHR] JOB_LIMITS_SET CLASS=9' \
+    '[FLOW-WIN-CHR] RESTRICTED_TOKEN_OK HTOK=' \
+    '[FLOW-WIN-CHR] IOCP_CREATED HANDLE=' \
+    '[FLOW-WIN-CHR] IOCP_DEQUEUED_OK KEY=8230 BYTES=680' \
+    '[FLOW-WIN-CHR] SHM_CREATED HANDLE=57344 BYTES=1142400 PHYS=' \
+    '[FLOW-WIN-MP] CREATE_PROCESS_OK CHILD=CREND64.EXE PID=' \
+    '[FLOW-WIN-CHR] SHM_OPENED HANDLE=57344 PID=' \
+    '[FLOW-WIN-CHR] SHM_MAPPED PID=' \
+    '[FLOW-WIN-MP] CHILD_EXIT_OK PID=' \
+    '[FLOW-WIN-CHR] JOB_ASSIGNED_OK HJOB=' \
+    '[FLOW-WIN-CHR] SHARED_SURFACE_BLIT_OK W=680 H=420' \
+    '[FLOW-WIN-OUT] [CHROME] Host + Sandboxed Renderer + ShMem(680x420) + DPAPI + IOCP + Job OK' \
+    '[FLOW-WIN-GUI] COMPOSITED_TO_DESKTOP_OK' \
+    '[FLOW-WIN] EXE_EXIT_OK CODE=0'
+do
+    grep -Fq "$m" "$SERIAL11" || { echo "FAIL: Suite 11 missing $m"; cat "$SERIAL11"; exit 1; }
+done
+test -s docs/verification/flow-win-chromium.png || { echo "FAIL: Suite 11 flow-win-chromium.png missing"; exit 1; }
+test -s docs/verification/flow-settings-system-about.png || { echo "FAIL: Suite 11 flow-settings-system-about.png missing"; exit 1; }
+
+echo "PASS: Suite 11 verified FlowWin v2.0.0 Chromium-Class Win32 Surface (Host + Sandboxed Renderer)!"
+echo "=== SUITE 11 (FLOWWIN CHROMIUM-CLASS) SERIAL LOG ==="
+grep -E '\[FLOW-WIN' "$SERIAL11"
+
+echo "ALL 11 PURE-FLOW FLOWOS v2.0.0 VERIFICATION SUITES PASSED!"

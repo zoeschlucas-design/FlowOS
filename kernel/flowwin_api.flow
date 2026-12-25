@@ -344,6 +344,11 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
     Set m bcr to 0
     Set m sh32 to 0
     Set m ole32 to 0
+    Set m cry32 to 0
+    Set m dwm to 0
+    Set m dwr to 0
+    Set m d2d to 0
+    Set m wmm to 0
     If dll ptr is 0
         Set m k32 to 1
         Set m ntdll to 1
@@ -358,6 +363,11 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
         Set m bcr to 1
         Set m sh32 to 1
         Set m ole32 to 1
+        Set m cry32 to 1
+        Set m dwm to 1
+        Set m dwr to 1
+        Set m d2d to 1
+        Set m wmm to 1
     Otherwise
         If result of fw cstr eq icase with (dll ptr, "kernel32.dll") is 1 or result of fw cstr eq icase with (dll ptr, "kernel32") is 1
             Set m k32 to 1
@@ -397,6 +407,21 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
         End if
         If result of fw cstr eq icase with (dll ptr, "ole32.dll") is 1 or result of fw cstr eq icase with (dll ptr, "ole32") is 1
             Set m ole32 to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "crypt32.dll") is 1 or result of fw cstr eq icase with (dll ptr, "crypt32") is 1
+            Set m cry32 to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "dwmapi.dll") is 1 or result of fw cstr eq icase with (dll ptr, "dwmapi") is 1
+            Set m dwm to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "dwrite.dll") is 1 or result of fw cstr eq icase with (dll ptr, "dwrite") is 1
+            Set m dwr to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "d2d1.dll") is 1 or result of fw cstr eq icase with (dll ptr, "d2d1") is 1
+            Set m d2d to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "winmm.dll") is 1 or result of fw cstr eq icase with (dll ptr, "winmm") is 1
+            Set m wmm to 1
         End if
     End if
 
@@ -455,6 +480,72 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
             Return 26
         Otherwise if result of fw cstr eq with (fn ptr, "GetProcAddress") is 1
             Return 27
+        Otherwise if result of fw cstr eq with (fn ptr, "LoadLibraryA") is 1
+            Return 206
+        Otherwise if result of fw cstr eq with (fn ptr, "LoadLibraryW") is 1
+            Return 207
+        Otherwise if result of fw cstr eq with (fn ptr, "LoadLibraryExA") is 1
+            Return 208
+        Otherwise if result of fw cstr eq with (fn ptr, "FreeLibrary") is 1
+            Return 209
+        Otherwise if result of fw cstr eq with (fn ptr, "GetModuleHandleW") is 1
+            Return 210
+        Otherwise if result of fw cstr eq with (fn ptr, "GetModuleFileNameA") is 1
+            Return 211
+        Otherwise if result of fw cstr eq with (fn ptr, "TlsAlloc") is 1
+            Return 212
+        Otherwise if result of fw cstr eq with (fn ptr, "TlsGetValue") is 1
+            Return 213
+        Otherwise if result of fw cstr eq with (fn ptr, "TlsSetValue") is 1
+            Return 214
+        Otherwise if result of fw cstr eq with (fn ptr, "TlsFree") is 1
+            Return 215
+        Otherwise if result of fw cstr eq with (fn ptr, "InitializeSRWLock") is 1
+            Return 216
+        Otherwise if result of fw cstr eq with (fn ptr, "AcquireSRWLockExclusive") is 1
+            Return 217
+        Otherwise if result of fw cstr eq with (fn ptr, "ReleaseSRWLockExclusive") is 1
+            Return 218
+        Otherwise if result of fw cstr eq with (fn ptr, "AcquireSRWLockShared") is 1
+            Return 219
+        Otherwise if result of fw cstr eq with (fn ptr, "ReleaseSRWLockShared") is 1
+            Return 220
+        Otherwise if result of fw cstr eq with (fn ptr, "InitializeConditionVariable") is 1
+            Return 221
+        Otherwise if result of fw cstr eq with (fn ptr, "WakeConditionVariable") is 1
+            Return 222
+        Otherwise if result of fw cstr eq with (fn ptr, "WakeAllConditionVariable") is 1
+            Return 223
+        Otherwise if result of fw cstr eq with (fn ptr, "SleepConditionVariableCS") is 1
+            Return 224
+        Otherwise if result of fw cstr eq with (fn ptr, "SleepConditionVariableSRW") is 1
+            Return 225
+        Otherwise if result of fw cstr eq with (fn ptr, "InitOnceExecuteOnce") is 1
+            Return 226
+        Otherwise if result of fw cstr eq with (fn ptr, "CreateFileMappingA") is 1
+            Return 227
+        Otherwise if result of fw cstr eq with (fn ptr, "OpenFileMappingA") is 1
+            Return 228
+        Otherwise if result of fw cstr eq with (fn ptr, "MapViewOfFile") is 1
+            Return 229
+        Otherwise if result of fw cstr eq with (fn ptr, "UnmapViewOfFile") is 1
+            Return 230
+        Otherwise if result of fw cstr eq with (fn ptr, "FlushViewOfFile") is 1
+            Return 231
+        Otherwise if result of fw cstr eq with (fn ptr, "CreateIoCompletionPort") is 1
+            Return 232
+        Otherwise if result of fw cstr eq with (fn ptr, "PostQueuedCompletionStatus") is 1
+            Return 233
+        Otherwise if result of fw cstr eq with (fn ptr, "GetQueuedCompletionStatus") is 1
+            Return 234
+        Otherwise if result of fw cstr eq with (fn ptr, "CreateJobObjectA") is 1
+            Return 235
+        Otherwise if result of fw cstr eq with (fn ptr, "SetInformationJobObject") is 1
+            Return 236
+        Otherwise if result of fw cstr eq with (fn ptr, "AssignProcessToJobObject") is 1
+            Return 237
+        Otherwise if result of fw cstr eq with (fn ptr, "TerminateJobObject") is 1
+            Return 238
         Otherwise if result of fw cstr eq with (fn ptr, "Sleep") is 1
             Return 28
         Otherwise if result of fw cstr eq with (fn ptr, "CreateProcessA") is 1
@@ -651,6 +742,8 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
             Return 77
         Otherwise if result of fw cstr eq with (fn ptr, "TextOutA") is 1
             Return 78
+        Otherwise if result of fw cstr eq with (fn ptr, "SetDIBitsToDevice") is 1
+            Return 257
         End if
     End if
 
@@ -667,6 +760,16 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
             Return 83
         Otherwise if result of fw cstr eq with (fn ptr, "RegCloseKey") is 1
             Return 84
+        Otherwise if result of fw cstr eq with (fn ptr, "OpenProcessToken") is 1
+            Return 239
+        Otherwise if result of fw cstr eq with (fn ptr, "GetTokenInformation") is 1
+            Return 240
+        Otherwise if result of fw cstr eq with (fn ptr, "CreateRestrictedToken") is 1
+            Return 241
+        Otherwise if result of fw cstr eq with (fn ptr, "ImpersonateLoggedOnUser") is 1
+            Return 242
+        Otherwise if result of fw cstr eq with (fn ptr, "RevertToSelf") is 1
+            Return 243
         End if
     End if
 
@@ -786,11 +889,57 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
         End if
     End if
 
+    If m cry32 is 1
+        If result of fw cstr eq with (fn ptr, "CryptProtectData") is 1
+            Return 244
+        Otherwise if result of fw cstr eq with (fn ptr, "CryptUnprotectData") is 1
+            Return 245
+        Otherwise if result of fw cstr eq with (fn ptr, "CertOpenSystemStoreA") is 1
+            Return 246
+        Otherwise if result of fw cstr eq with (fn ptr, "CertCloseStore") is 1
+            Return 247
+        End if
+    End if
+
+    If m dwm is 1
+        If result of fw cstr eq with (fn ptr, "DwmIsCompositionEnabled") is 1
+            Return 248
+        Otherwise if result of fw cstr eq with (fn ptr, "DwmExtendFrameIntoClientArea") is 1
+            Return 249
+        Otherwise if result of fw cstr eq with (fn ptr, "DwmSetWindowAttribute") is 1
+            Return 250
+        Otherwise if result of fw cstr eq with (fn ptr, "DwmFlush") is 1
+            Return 251
+        End if
+    End if
+
+    If m dwr is 1
+        If result of fw cstr eq with (fn ptr, "DWriteCreateFactory") is 1
+            Return 252
+        End if
+    End if
+
+    If m d2d is 1
+        If result of fw cstr eq with (fn ptr, "D2D1CreateFactory") is 1
+            Return 253
+        End if
+    End if
+
+    If m wmm is 1
+        If result of fw cstr eq with (fn ptr, "timeGetTime") is 1
+            Return 254
+        Otherwise if result of fw cstr eq with (fn ptr, "timeBeginPeriod") is 1
+            Return 255
+        Otherwise if result of fw cstr eq with (fn ptr, "timeEndPeriod") is 1
+            Return 256
+        End if
+    End if
+
     Return 0
 End definition
 
 Define fw api thunk addr with fw st as whole number and api id as whole number returning whole number
-    If api id is at most 0 or api id is greater than 240
+    If api id is at most 0 or api id is greater than 280
         Return 0
     End if
     Return fw st plus 28672 plus api id multiplied by 16
@@ -1152,23 +1301,12 @@ Define fw api dispatch with fw st as whole number and ctx as whole number and ap
         End if
 
     Otherwise if api id is 26
-        # GetModuleHandleA(lpModuleName)
-        If rcx is 0
-            Set ret to result of mem read u64 with (fw st plus 64)
-        Otherwise if result of fw cstr eq icase with (rcx, "kernel32.dll") is 1 or result of fw cstr eq icase with (rcx, "kernel32") is 1
-            Set ret to 1
-        Otherwise if result of fw cstr eq icase with (rcx, "ntdll.dll") is 1 or result of fw cstr eq icase with (rcx, "ntdll") is 1
-            Set ret to 2
-        Otherwise if result of fw cstr eq icase with (rcx, "msvcrt.dll") is 1 or result of fw cstr eq icase with (rcx, "ucrtbase.dll") is 1
-            Set ret to 3
-        End if
+        # GetModuleHandleA(lpModuleName) across all 19 FlowWin DLLs
+        Set ret to result of fw chr resolve mod ascii with (fw st, rcx)
 
     Otherwise if api id is 27
-        # GetProcAddress(hModule, lpProcName) -> returns callable thunk address!
-        Set pid to result of fw api lookup id with (0, rdx)
-        If pid is greater than 0
-            Set ret to result of fw api thunk addr with (fw st, pid)
-        End if
+        # GetProcAddress(hModule, lpProcName) -> returns live FlowWin IAT thunk address!
+        Set ret to result of fw chr lookup proc with (fw st, rcx, rdx)
 
     Otherwise if api id is 28
         # Sleep(dwMilliseconds) -> brief cpu pause loop
@@ -1259,6 +1397,12 @@ Define fw api dispatch with fw st as whole number and ctx as whole number and ap
 
     Otherwise if api id is at least 190 and api id is at most 205
         Set ret to result of fw shole dispatch with (fw st, ctx, api id)
+
+    Otherwise if api id is at least 206 and api id is at most 243
+        Set ret to result of fw chr dispatch with (fw st, ctx, api id)
+
+    Otherwise if api id is at least 244 and api id is at most 260
+        Set ret to result of fw chrui dispatch with (fw st, ctx, api id)
     End if
 
     # Write return value to ctx->win_rax and simulate x86-64 'ret' (pop win_rip from [win_rsp])

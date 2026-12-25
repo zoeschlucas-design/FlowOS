@@ -1,7 +1,7 @@
 # FlowOS — 100% Pure-Flow Post-Quantum Operating System
 
 **Founder & Vision:** Lucas John Zoesch — Zoesch Technologies  
-**Status:** v1.7.0 (`FlowWin Multi-Process` — `CreateProcessA` + IPC Pipes + Threads/Sync + VEH/SEH + `shell32`/`ole32`/`ucrtbase` + `FlowDX` — **185 APIs across 14 DLLs**) — **100% Pure Flow** (**ZERO C, ZERO Rust, ZERO external ASM**)  
+**Status:** v2.0.0 (`FlowWin Chromium-Class` — Dynamic DLLs + TLS/SRW/InitOnce + Shared Memory + IOCP + Job Sandbox + DPAPI XChaCha20 + `dwmapi`/`dwrite`/`d2d1`/`winmm` + `FlowDX` — **240 APIs across 19 DLLs**) — **100% Pure Flow** (**ZERO C, ZERO Rust, ZERO external ASM**)  
 **Compiler:** `flowc_bare` & `flowc_native` from [`zoeschlucas-design/Flow`](https://github.com/zoeschlucas-design/Flow) (`90cf4f2`, CI green)
 
 FlowOS is an original x86-64 UEFI operating system engineered from first principles in the **Flow** programming language with **Post-Quantum Cryptography (PQC)**, **x86-64 GDT/IDT/CR3 CPU isolation**, **PQC-Hybrid TLS 1.3 HTTPS + UDP DNS**, **FlowGuard** native antivirus & runtime integrity, **persistent encrypted ATA PIO storage**, and a **macOS-inspired First-Time Setup (OOBE), Lock Screen, Home Screen & Desktop UI**.
@@ -10,10 +10,10 @@ FlowOS is an original x86-64 UEFI operating system engineered from first princip
 
 ## Verified Screenshots (1024x768 UEFI GOP, QEMU/OVMF)
 
-### 0. FlowOS v1.7.0 — Native Multi-Process Win32 + IPC Pipes + Threads + VEH (`FlowWin`) & `FlowDX` (185 APIs / 14 DLLs)
-![FlowWin v1.7.0 Multi-Process & IPC Pipes](docs/verification/flow-win-mp.png)
+### 0. FlowOS v2.0.0 — Chromium-Class Multi-Process Win32 Browser Host + Sandboxed Renderer (`FlowWin` + `FlowDX`, 240 APIs / 19 DLLs)
+![FlowWin v2.0.0 Chromium-Class Host + Sandboxed Renderer](docs/verification/flow-win-chromium.png)
 ![FlowDX Direct3D 11 Native Win64 App](docs/verification/flow-dx11.png)
-![FlowOS v1.7.0 System & About](docs/verification/flow-settings-system-about.png)
+![FlowOS v2.0.0 System & About](docs/verification/flow-settings-system-about.png)
 
 ### 1. First-Time Setup Assistant (OOBE — Persisted to Encrypted VaultFS)
 ![FlowOS First-Time Setup Assistant](docs/verification/flow-oobe-setup.png)
