@@ -1,5 +1,5 @@
-# Pure-Flow Smooth Anti-Aliased Proportional Sans-Serif Font (Pretendard Medium 13px + SemiBold 18px)
-# 100% Pure Flow — 4-bit smooth alpha (16 anti-aliasing levels).
+# FlowOS Smooth Anti-Aliased Proportional Sans-Serif Font (Pretendard Medium 13px + SemiBold 18px)
+# FlowOS Native — 4-bit smooth alpha (16 anti-aliasing levels).
 
 Define flow font unpack chunk with dst as whole number and off as whole number and s as text
     Set n to length of s

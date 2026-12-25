@@ -1,11 +1,11 @@
-# Pure-Flow FlowOS Kernel v0.3 (KERNEL.ELF)
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS Kernel v0.3 (KERNEL.ELF)
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # Subsystems:
 #   - FlowBootInfo v2 + SLH-DSA-SHAKE-128f PQC Boot Attestation
 #   - RDRAND64 / RDSEED64 Hardware Entropy CSPRNG + Boot PQC Self-Tests (SHA3, ChaCha20-Poly1305, ML-KEM-768)
-#   - Persistent Encrypted VaultFS over Pure-Flow ATA PIO Disk Driver (build/vault.img)
+#   - Persistent Encrypted VaultFS over FlowOS ATA PIO Disk Driver (build/vault.img)
 #   - Full FlowGuard Antivirus & Runtime Integrity Suite (SHA3-256 EICAR DB, Heuristics, PQC Quarantine, Pre-Exec Guard, Net Filter)
-#   - Pure-Flow PCI Intel e1000 NIC + ARP/IPv4/TCP + Live HTTP/1.1 FlowBrowser v0.2
+#   - FlowOS PCI Intel e1000 NIC + ARP/IPv4/TCP + Live HTTP/1.1 FlowBrowser v0.2
 #   - PS/2 Keyboard + PS/2 Mouse Cursor + COM1 Serial + Multi-View Dock App Switcher
 
 Define k write str with s as text and dst as whole number returning whole number
@@ -313,7 +313,7 @@ Define ui render right panel with ctx as whole number and ks as whole number
         Run gfx stroke rrect with ctx, 538, 98, 450, 96, green
         Run gfx fill circle with ctx, 566, 130, 10, green
         Run gfx draw str2x with ctx, 588, 114, "FlowGuard", green
-        Run gfx draw str with ctx, 588, 150, "Native Pure-Flow Antivirus & Runtime Guard", white
+        Run gfx draw str with ctx, 588, 150, "Native Antivirus & Runtime Guard", white
         Run gfx draw str with ctx, 558, 172, "SHA3-256 Threat DB  |  Heuristics  |  PQC Quarantine", muted
 
         # 4 metric cards (2x2)
@@ -424,16 +424,16 @@ Define ui render right panel with ctx as whole number and ks as whole number
         Run ui draw macos window with ctx, 520, 44, 486, 642, "System Settings", "FlowOS v0.4"
         Run gfx fill rrect with ctx, 538, 90, 450, 140, card bg
         Run gfx stroke rrect with ctx, 538, 90, 450, 140, cyan
-        Run gfx draw str with ctx, 554, 102, "x86-64 Hardware Isolation (Pure Flow)", cyan
+        Run gfx draw str with ctx, 554, 102, "x86-64 Hardware Isolation", cyan
         Run gfx draw str with ctx, 554, 128, "GDT : 5 Descriptors (Ring-0 + Ring-3)", green
-        Run gfx draw str with ctx, 554, 152, "IDT : 256 Gates -> Pure-Flow ISR", green
+        Run gfx draw str with ctx, 554, 152, "IDT : 256 Gates -> Native ISR", green
         Run gfx draw str with ctx, 554, 176, "CR3 : 0x", muted
         Run gfx draw hex64 with ctx, 618, 176, (result of mem read u64 with (cpu st plus 264)), cyan
         Run gfx draw str with ctx, 554, 200, "Paging: 4-Level PML4 Active (PAE+PG)", white
 
         Run gfx fill rrect with ctx, 538, 244, 450, 196, card bg
         Run gfx stroke rrect with ctx, 538, 244, 450, 196, bdr
-        Run gfx draw str with ctx, 554, 256, "Kernel Task Scheduler (Pure Flow)", white
+        Run gfx draw str with ctx, 554, 256, "Kernel Task Scheduler", white
         Set ti to 0
         Set tcnt to result of mem read u64 with (cpu st plus 320)
         While ti is below tcnt and ti is below 5
@@ -482,7 +482,7 @@ Define ui render right panel with ctx as whole number and ks as whole number
         Run gfx draw str with ctx, 554, 312, "- SLH-DSA-SHAKE-128f Signed Boot: ENFORCED", white
         Run gfx draw str with ctx, 554, 338, "- FlowGuard Pre-Exec Signature Check: ON", white
         Run gfx draw str with ctx, 554, 364, "- VaultFS Persistent Disk AEAD: ON", white
-        Run gfx draw str with ctx, 554, 390, "- Compiler: 100% Pure Flow (Zero C/Rust)", cyan
+        Run gfx draw str with ctx, 554, 390, "- Architecture: FlowOS Native x86-64", cyan
         Return
     End if
 
@@ -538,13 +538,13 @@ Define ui render right panel with ctx as whole number and ks as whole number
         Run gfx fill rrect with ctx, 538, 142, 450, 106, card bg
         Run gfx stroke rrect with ctx, 538, 142, 450, 106, cyan
         Run gfx draw str2x with ctx, 558, 158, "FlowOS", cyan
-        Run gfx draw str with ctx, 670, 168, "Pure-Flow Operating System", white
+        Run gfx draw str with ctx, 670, 168, "FlowOS Operating System", white
         Run gfx draw str with ctx, 558, 200, "Post-Quantum Security Built Into Every Layer", muted
         Run gfx draw str with ctx, 558, 222, "Zero C  |  Zero Rust  |  100% Compiled from .flow", green
 
         Run gfx fill rrect with ctx, 538, 264, 218, 104, card bg
         Run gfx stroke rrect with ctx, 538, 264, 218, 104, bdr
-        Run gfx draw str with ctx, 554, 278, "Pure-Flow Stack", cyan
+        Run gfx draw str with ctx, 554, 278, "FlowOS System Stack", cyan
         Run gfx draw str with ctx, 554, 304, "BOOTX64.EFI + KERNEL.ELF", white
         Run gfx draw str with ctx, 554, 326, "emitted by flowc_bare", muted
         Run gfx draw str with ctx, 554, 346, "direct x86-64 codegen", muted
@@ -714,6 +714,65 @@ Define ps2 decode with sc as whole number returning whole number
     Return 0
 End definition
 
+Define k boot stage with ctx as whole number and pct as whole number and label as text
+    Set w to result of mem read u64 with (ctx plus 16)
+    Set h to result of mem read u64 with (ctx plus 24)
+    Set white to result of gfx rgb with (241, 245, 249)
+    Set green to result of gfx rgb with (74, 222, 128)
+    Set rem to pct multiplied by 320
+    Set fillw to 0
+    While rem is at least 100
+        Decrease rem by 100
+        Increase fillw by 1
+    End while
+    If fillw is below 12
+        Set fillw to 12
+    End if
+    If fillw is greater than 320
+        Set fillw to 320
+    End if
+
+    # Luminous Liquid Glass boot splash backdrop
+    Run gfx fill vgrad with ctx, 0, 0, w, h, 36, 96, 206, 64, 104, 214
+    Run gfx fill circle alpha with ctx, 150, 640, 300, (result of gfx rgb with (56, 200, 245)), 40
+    Run gfx fill circle alpha with ctx, 880, 150, 320, (result of gfx rgb with (120, 170, 255)), 46
+    Run gfx fill circle alpha with ctx, 760, 720, 280, (result of gfx rgb with (244, 130, 190)), 44
+    Run gfx fill circle alpha with ctx, 300, 80, 240, (result of gfx rgb with (140, 130, 250)), 40
+    Run gfx fill circle alpha with ctx, 512, 316, 170, (result of gfx rgb with (190, 225, 255)), 46
+    Run gfx fill circle alpha with ctx, 512, 316, 120, (result of gfx rgb with (225, 240, 255)), 60
+    Run gfx fill circle alpha with ctx, 512, 316, 76, (result of gfx rgb with (255, 255, 255)), 70
+
+    # Glowing 3D FlowOS Emblem Squircle
+    Run gfx draw shadow rrect with ctx, 464, 268, 96, 96
+    Run gfx draw squircle3d with ctx, 464, 268, 96, 36, 132, 248, 14, 56, 168
+    Run gfx fill rrect with ctx, 492, 288, 12, 56, white
+    Run gfx fill rrect with ctx, 492, 288, 42, 12, white
+    Run gfx fill rrect with ctx, 492, 312, 32, 11, (result of gfx rgb with (186, 234, 255))
+    Run gfx fill circle alpha with ctx, 534, 336, 7, (result of gfx rgb with (125, 211, 252)), 230
+
+    # Wordmark & live boot step status
+    Run gfx draw heading with ctx, 462, 386, "FlowOS", white
+    Run gfx draw str with ctx, 412, 420, "Starting your secure workspace...", (result of gfx rgb with (236, 244, 255))
+    Run gfx draw str with ctx, 380, 442, label, (result of gfx rgb with (186, 234, 255))
+
+    # Volumetric progress bar
+    Run gfx draw shadow small with ctx, 352, 472, 320, 12
+    Run gfx fill rrect alpha with ctx, 352, 472, 320, 12, (result of gfx rgb with (255, 255, 255)), 110
+    Run gfx fill rrect vgrad alpha with ctx, 352, 472, fillw, 12, 120, 205, 255, 0, 122, 255, 255
+    If fillw is greater than 12
+        Run gfx hline alpha with ctx, 356, 473, (fillw minus 8), white, 115
+    End if
+
+    # Clean consumer bottom badge
+    Run gfx fill circle with ctx, 404, 718, 4, green
+    Run gfx draw str with ctx, 416, 711, "PQC Verified  |  v2.2.1  |  Zoesch Technologies", (result of gfx rgb with (240, 246, 255))
+    Run gfx present with ctx
+    Run com1 puts with "[FLOW-BOOT] STAGE "
+    Run com1 put dec with pct
+    Run com1 puts with "% "
+    Run com1 putln with label
+End definition
+
 Define kernel main with boot info as whole number
     Set boot start tsc to result of cpu rdtsc
     Run com1 putln with "[FLOW-KERNEL] PURE_FLOW_KERNEL_START"
@@ -796,19 +855,21 @@ Define kernel main with boot info as whole number
     Set fk st to bss plus 8257536
     Set wpm st to bss plus 8323072
     Set pmm ok to result of pmm init with (pmm st, boot info)
+    Run gfx init with gfx ctx, bbuf, (result of mem read u64 with (boot info plus 16)), (result of mem read u64 with (boot info plus 24)), (result of mem read u64 with (boot info plus 32)), (result of mem read u64 with (boot info plus 40)), font ptr
+    Run k boot stage with gfx ctx, 80, "Initializing memory & 64-bit paging..."
+    Set dyn cr3 to result of pmm install dynamic paging with (pmm st)
+    Run k boot stage with gfx ctx, 84, "Probing USB, NVMe & SATA storage..."
     Set xhci ok to result of xhci init with (xhci st)
     Set nvme ok to result of nvme init with (nvme st)
     Set ahci ok to result of ahci probe with (nvme st, pmm st)
+    Run k boot stage with gfx ctx, 88, "Starting multicore & PQC security..."
     Set r3 ok to result of ring3 multitask init with (cpu st, r3 base)
-    Set dyn cr3 to result of pmm install dynamic paging with (pmm st)
     Set smp ok to result of smp init with (smp st, boot info, pmm st)
     Set pwr ok to result of power thermal init with (pwr st)
     If result of x509 kernel selftest with (x509 base, boot info plus 128, scr) is 1
         Run com1 putln with "[FLOW-X509] CERT_CHAIN_VERIFIED (ASN.1 DER v3 + SLH-DSA-SHAKE-128f Root->Leaf)"
         Run com1 putln with "[FLOW-X509] TAMPER_CERT_REJECTED (1-bit TBS flip rejected)"
     End if
-
-    Run gfx init with gfx ctx, bbuf, (result of mem read u64 with (boot info plus 16)), (result of mem read u64 with (boot info plus 24)), (result of mem read u64 with (boot info plus 32)), (result of mem read u64 with (boot info plus 40)), font ptr
     Set uist to bss plus 7602176
     Run ui state init with uist, wall buf
     Run ui wm init with uist
@@ -847,6 +908,7 @@ Define kernel main with boot info as whole number
     Run shake256 with dec tmp, (32 plus qlen), qkey, 32, scr
 
     # 4. Mount persistent ATA PIO VaultFS (or initialize fresh encrypted disk)
+    Run k boot stage with gfx ctx, 92, "Mounting encrypted VaultFS..."
     Set disk ok to result of vault blk ready with (nvme st)
     Set loaded to 0
     If disk ok is 1
@@ -863,7 +925,7 @@ Define kernel main with boot info as whole number
     Otherwise
         Run vaultfs write file with vfs base, 0, vkey, "/sys/attestation.txt", "SLH-DSA-SHAKE-128f Signed Boot Verified", dec tmp, scr
         Run vaultfs write file with vfs base, 1, vkey, "/sys/pqc-status.txt", "FIPS 202/203/205 + RFC 8439 Self-Test PASS", dec tmp, scr
-        Run vaultfs write file with vfs base, 2, vkey, "/home/welcome.txt", "Welcome Lucas! FlowOS v0.3 is 100% pure Flow.", dec tmp, scr
+        Run vaultfs write file with vfs base, 2, vkey, "/home/welcome.txt", "Welcome Lucas! FlowOS is ready.", dec tmp, scr
         Run vaultfs write file with vfs base, 3, vkey, "/browser/start.flow", "flow://start | FlowBrowser v0.2 e1000 Engine", dec tmp, scr
         If disk ok is 1
             If result of vault disk store any with (nvme st, vfs base, dkey, dbuf, scr) is 1
@@ -873,6 +935,7 @@ Define kernel main with boot info as whole number
     End if
     Run com1 putln with "[FLOW-KERNEL] VAULTFS_MOUNTED"
     # 5a. Start Intel e1000 NIC early so link autonegotiation finishes in parallel with subsystem init (eliminates ARP retry stall!)
+    Run k boot stage with gfx ctx, 96, "Starting network & security services..."
     Set nic ok to result of e1000 init with (net base)
     Set fpack ok to result of fpack boot selftest with (bss plus 7667712, bss plus 7733248, bss plus 7864320, scr)
     Run ui media init with (bss plus 7864320)
@@ -886,7 +949,7 @@ Define kernel main with boot info as whole number
     # 5b. Initial FlowGuard scan
     Set init th to result of fg scan vaultfs with (fg state, dec tmp, scr)
 
-    # 6. Initialize Pure-Flow iPhone USB Hotspot (ipheth/CDC-ECM) + DHCPv4
+    # 6. Initialize FlowOS iPhone USB Hotspot (ipheth/CDC-ECM) + DHCPv4
     Set pnic ok to result of pixel nic init with (pnet st, pmm st, nic ok)
     Set usb net ok to result of usb ipheth init with (usb net st, xhci st, net base)
     Run pqc memzero with oobe st, 512
@@ -933,7 +996,7 @@ Define kernel main with boot info as whole number
 
     # 7. Populate initial Flow Terminal scrollback
     Run pqc memzero with term base, 768
-    Run term push line with term base, "FlowOS v0.4 (100% Pure Flow, x86-64)"
+    Run term push line with term base, "FlowOS v2.2.1 (x86-64)"
     Run term push line with term base, "[OK] SLH-DSA Signed Boot + ML-KEM-768 + AEAD"
     If loaded is 1
         Run term push line with term base, "[OK] VaultFS loaded from persistent ATA disk!"
@@ -994,6 +1057,7 @@ Define kernel main with boot info as whole number
         Run mem write u64 with (fw st plus 304), rx tmp
     End if
     Run mem write u64 with (ks plus 184), fw st
+    Run k boot stage with gfx ctx, 100, "Launching desktop..."
     Run ui render desktop with gfx ctx, ks
     Run com1 putln with "[FLOW-KERNEL] DESKTOP_RENDERED"
     Run com1 putln with "[FLOW-KERNEL] READY_INTERACTIVE"
@@ -1537,7 +1601,7 @@ Define kernel main with boot info as whole number
                     End if
                     Set view id to 0
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "ui-verify-95") is 1
-                    # Exercise & verify all 95 pure-Flow UI subsystems in QEMU!
+                    # Exercise & verify all 95 FlowOS UI subsystems in QEMU!
                     Run ui animate minimize with gfx ctx, uist, 120, 80, 640, 420
                     Run ui switch space with gfx ctx, uist, 1
                     Run ui switch space with gfx ctx, uist, 0

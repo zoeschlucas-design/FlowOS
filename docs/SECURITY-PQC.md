@@ -1,8 +1,8 @@
 # FlowOS Post-Quantum Security & FlowGuard Architecture
 
-FlowOS integrates NIST-standardized Post-Quantum Cryptography, x86-64 CPU isolation, PQC-Hybrid TLS 1.3, and native runtime antivirus protection directly into its 100% pure-Flow firmware and kernel.
+FlowOS integrates NIST-standardized Post-Quantum Cryptography, x86-64 CPU isolation, PQC-Hybrid TLS 1.3, and native runtime antivirus protection directly into its FlowOS Native firmware and kernel.
 
-## 1. Cryptographic Primitives (100% Pure Flow, 12/12 NIST/RFC Tests Passing)
+## 1. Cryptographic Primitives (FlowOS Native, 12/12 NIST/RFC Tests Passing)
 
 | Standard | Algorithm | Source | Role in FlowOS |
 |---|---|---|---|
@@ -20,8 +20,8 @@ FlowOS integrates NIST-standardized Post-Quantum Cryptography, x86-64 CPU isolat
 
 ## 3. x86-64 CPU Isolation (`kernel/cpu_isolation.flow`)
 
-- **GDT (`GDT_LOADED_OK`):** 5-descriptor table with Ring-0 kernel code/data and Ring-3 user code/data segments loaded via pure-Flow `lgdt`.
-- **IDT (`IDT_LOADED_OK`):** 256 interrupt gates pointing to a pure-Flow ISR stub loaded via `lidt`.
+- **GDT (`GDT_LOADED_OK`):** 5-descriptor table with Ring-0 kernel code/data and Ring-3 user code/data segments loaded via FlowOS `lgdt`.
+- **IDT (`IDT_LOADED_OK`):** 256 interrupt gates pointing to a FlowOS ISR stub loaded via `lidt`.
 - **4-Level CR3 Paging (`PAGING_CR3_VERIFIED`):** Verifies active PML4 root in `CR3` and present page-table entries.
 - **Task Isolation Table (`SCHEDULER_TASKS_READY`):** Tracks 5 kernel/system/UI tasks (`flow-kernel`, `flowguard-av`, `vaultfs-aead`, `net-e1000-tls`, `ui`).
 

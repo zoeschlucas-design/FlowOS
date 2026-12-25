@@ -1,7 +1,7 @@
-# Pure-Flow PQC-Hybrid TLS 1.3 Client (FlowTLS-PQC)
-# 100% Pure Flow — zero C, zero Rust, zero external libraries.
+# FlowOS PQC-Hybrid TLS 1.3 Client (FlowTLS-PQC)
+# FlowOS Native — zero C, zero Rust, zero external libraries.
 # Protocol:
-#   - Transport: Pure-Flow TCP over Intel e1000 (10.0.2.2:18443)
+#   - Transport: FlowOS TCP over Intel e1000 (10.0.2.2:18443)
 #   - Key Exchange: NIST FIPS 203 ML-KEM-768 (1184B ek -> 1088B ct -> 32B ss)
 #   - Transcript & Key Schedule: NIST FIPS 180-4 SHA-256 + RFC 5869 HKDF-SHA256
 #   - Record AEAD: RFC 8439 ChaCha20-Poly1305 (TLS 1.3 record header as AAD, iv XOR seq)
@@ -319,7 +319,7 @@ End definition
 
 # ==============================================================================
 # Standard RFC 8446 TLS 1.3 Client (X25519 + TLS_CHACHA20_POLY1305_SHA256)
-# Connects over Pure-Flow e1000 TCP to real public-internet HTTPS servers (port 443).
+# Connects over FlowOS e1000 TCP to real public-internet HTTPS servers (port 443).
 # Uses dedicated 64 KiB workspace at tls_live (bss + 720896):
 #   +0..31       : c_priv (32 B)
 #   +32..63      : c_pub (32 B)

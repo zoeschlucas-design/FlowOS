@@ -54,7 +54,7 @@ FlowOS `KERNEL.ELF` is compiled by `flowc_bare` (`bare-elf64`) with a fixed **8 
 | `7929856` | `0x790000` | `0x79FFFF` | 64 KiB | 4 KiB | `nvme_st` | Bare-metal NVMe Admin/IO queues + AHCI probe state (4 KiB aligned) |
 | `7995392` | `0x7A0000` | `0x7AFFFF` | 64 KiB | 4 KiB | `wst` | FlowWord rich document editor state |
 | `8060928` | `0x7B0000` | `0x7CFFFF` | 128 KiB | 4 KiB | `x509_base` | X.509 v3 ASN.1 DER + SLH-DSA-SHAKE-128f certificate chain verifier |
-| `8192000` | `0x7D0000` | `0x7DFFFF` | 64 KiB | 4 KiB | `fc_st` | FlowCode IDE workspace & embedded pure-Flow compiler/VM |
+| `8192000` | `0x7D0000` | `0x7DFFFF` | 64 KiB | 4 KiB | `fc_st` | FlowCode IDE workspace & embedded FlowOS compiler/VM |
 | `8257536` | `0x7E0000` | `0x7EFFFF` | 64 KiB | 4 KiB | `fk_st` | Fort Knox 5-pillar security, SLH-DSA dev signer & audit chain |
 | `8323072` | `0x7F0000` | `0x7FFFFF` | 64 KiB | 4 KiB | `wpm_st` | Custom Wallpaper Manager (160x100 RGB + FlowIMG decode/encode) |
 

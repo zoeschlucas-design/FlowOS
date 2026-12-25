@@ -1,5 +1,5 @@
-# Pure-Flow PS/2 Mouse Driver (0x60/0x64 AUX) & Crisp Desktop Arrow Pointer
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS PS/2 Mouse Driver (0x60/0x64 AUX) & Crisp Desktop Arrow Pointer
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # Mouse state struct (48 bytes at mstate):
 #   +0  : x (0..1023)
 #   +8  : y (0..767)
@@ -9,20 +9,30 @@
 
 Define ps2 wait write
     Set t to 0
-    While t is below 10000
-        If result of band with (result of port inb with (100), 2) is 0
+    While t is below 5000
+        Set st to result of port inb with (100)
+        If st is 255
             Return
         End if
+        If result of band with (st, 2) is 0
+            Return
+        End if
+        Run cpu pause
         Increase t by 1
     End while
 End definition
 
 Define ps2 wait read
     Set t to 0
-    While t is below 10000
-        If result of band with (result of port inb with (100), 1) is not 0
+    While t is below 5000
+        Set st to result of port inb with (100)
+        If st is 255
             Return
         End if
+        If result of band with (st, 1) is not 0
+            Return
+        End if
+        Run cpu pause
         Increase t by 1
     End while
 End definition
@@ -32,6 +42,10 @@ Define ps2 mouse init with mstate as whole number
     Run mem write u64 with (mstate plus 8), 384
     Run mem write u64 with (mstate plus 16), 0
     Run mem write u64 with (mstate plus 24), 0
+    # Skip immediately on servers without legacy 8042 PS/2 controller (floating 0xFF)
+    If result of port inb with (100) is 255
+        Return
+    End if
     # Enable AUX device (0xA8)
     Run ps2 wait write
     Run port outb with 100, 168

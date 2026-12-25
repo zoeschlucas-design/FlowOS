@@ -1,5 +1,5 @@
-# Pure-Flow NIST FIPS 203 ML-KEM-768 (Kyber-768)
-# 100% freestanding pure Flow (zero C, zero Rust, zero heap allocation).
+# FlowOS NIST FIPS 203 ML-KEM-768 (Kyber-768)
+# Freestanding FlowOS native (zero C, zero Rust, zero heap allocation).
 # Parameters: n=256, k=3, q=3329, eta1=2, eta2=2, du=10, dv=4
 # Sizes: ek=1184 B, dk=2400 B, ct=1088 B, ss=32 B
 # Scratch layout (32768 bytes at scratch ptr):

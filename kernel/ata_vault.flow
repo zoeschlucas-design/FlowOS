@@ -1,13 +1,13 @@
-# Pure-Flow ATA PIO Disk Driver (0x1F0 Primary Master) & Persistent Encrypted VaultFS
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS ATA PIO Disk Driver (0x1F0 Primary Master) & Persistent Encrypted VaultFS
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # Persists 6 encrypted VaultFS slots (6144 B) + header (64 B) across QEMU reboots on build/vault.img
 # authenticated and encrypted at rest with IETF XChaCha20-Poly1305 (192-bit hardware nonce).
 
 Define ata wait bsy returning whole number
     Set tries to 0
-    While tries is below 200000
+    While tries is below 50000
         Set st to result of port inb with (503)
-        If st is 255
+        If st is 255 or st is 0
             Return 0
         End if
         If result of band with (st, 128) is 0
@@ -21,8 +21,11 @@ End definition
 
 Define ata wait drq returning whole number
     Set tries to 0
-    While tries is below 200000
+    While tries is below 50000
         Set st to result of port inb with (503)
+        If st is 255 or st is 0
+            Return 0
+        End if
         If result of band with (st, 1) is not 0
             Return 0
         End if

@@ -1,6 +1,6 @@
 # ==============================================================================
-# FlowOS v0.6 — Reusable Pure-Flow Glass Widget Toolkit (Elements #53 - #74)
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS v0.6 — Reusable FlowOS Glass Widget Toolkit (Elements #53 - #74)
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # ==============================================================================
 
 # Element #53: Animated Toggle Switch

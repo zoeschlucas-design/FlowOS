@@ -1,6 +1,6 @@
 # ==============================================================================
 # FlowOS v2.1.0 — FlowJS v2 Runtime & Real DOM Bindings
-# 100% Pure Flow — zero C, zero Rust, 100% PMM-backed inside fb2 + 249856 (64 KiB).
+# FlowOS Native — zero C, zero Rust, 100% PMM-backed inside fb2 + 249856 (64 KiB).
 # Supports:
 #   - let / const / var, numbers, strings, booleans, arrays, objects, functions
 #   - if / else, while, for loops, arithmetic & comparison operators

@@ -1,5 +1,5 @@
-# Pure-Flow PCI Enumeration, Intel e1000 NIC Driver, ARP/IPv4/TCP & HTTP/1.1 Client
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS PCI Enumeration, Intel e1000 NIC Driver, ARP/IPv4/TCP & HTTP/1.1 Client
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # Net state layout (40960 bytes at net_base, must be 16-byte aligned in .bss):
 #   +0..255     : RX descriptor ring (16 x 16 B)
 #   +256..383   : TX descriptor ring (8 x 16 B)

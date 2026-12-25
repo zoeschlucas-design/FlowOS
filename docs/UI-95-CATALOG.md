@@ -1,10 +1,10 @@
-# FlowOS v0.6 — Complete 95-Element Pure-Flow UI Catalog
+# FlowOS v0.6 — Complete 95-Element FlowOS UI Catalog
 
-Every UI element below is implemented in **100% pure Flow** (zero C, zero Rust, zero external assembly), compiled natively via `flowc_bare` (`uefi-pe64` & `bare-elf64`), wired into the live desktop/window/input loop, and verified in QEMU/OVMF with `[FLOW-UI95] ALL_95_ELEMENTS_VERIFIED`.
+Every UI element below is implemented in **FlowOS Native** (zero C, zero Rust, zero external assembly), compiled natively via `flowc_bare` (`uefi-pe64` & `bare-elf64`), wired into the live desktop/window/input loop, and verified in QEMU/OVMF with `[FLOW-UI95] ALL_95_ELEMENTS_VERIFIED`.
 
 ## A. Core Desktop, Dock & Shell Overlays (1–24)
 
-| # | UI Element | Pure-Flow File | Pure-Flow Function(s) |
+| # | UI Element | FlowOS File | FlowOS Function(s) |
 |---:|---|---|---|
 | 1 | Consumer Boot Splash (glowing FlowOS emblem + progress bar) | `bios/flow_bios.flow` | `bios render ui` (`[FLOW-BIOS] BOOT_SPLASH_RENDERED`) |
 | 2 | 3D Glass Lock Screen (frosted card, avatar orb, PIN, clock) | `kernel/ui_shell.flow` | `ui render lockscreen` |
@@ -33,7 +33,7 @@ Every UI element below is implemented in **100% pure Flow** (zero C, zero Rust, 
 
 ## B. Desktop Widgets & System HUDs (25–34)
 
-| # | UI Element | Pure-Flow File | Pure-Flow Function(s) |
+| # | UI Element | FlowOS File | FlowOS Function(s) |
 |---:|---|---|---|
 | 25 | Quick Look File Preview (`Space` -> frosted preview card) | `kernel/ui_overlays.flow` | `ui draw quicklook` |
 | 26 | Glass Clock & Date Widget (right-side Home Screen) | `kernel/ui_overlays.flow` | `ui draw desktop widgets` |
@@ -48,7 +48,7 @@ Every UI element below is implemented in **100% pure Flow** (zero C, zero Rust, 
 
 ## C. Visual Engine, Themes, Motion & Input (35–52)
 
-| # | UI Element | Pure-Flow File | Pure-Flow Function(s) |
+| # | UI Element | FlowOS File | FlowOS Function(s) |
 |---:|---|---|---|
 | 35 | Real Frosted-Glass Backdrop Blur (fast 2×2 wide-radius backbuffer blur) | `shared/flow_gfx.flow` | `gfx blur rect`, `gfx draw frosted card` |
 | 36 | 4-Layer Feathered Drop Shadows | `shared/flow_gfx.flow` | `gfx draw shadow rrect`, `gfx draw shadow small` |
@@ -69,9 +69,9 @@ Every UI element below is implemented in **100% pure Flow** (zero C, zero Rust, 
 | 51 | Minimize-to-Dock Animation | `kernel/ui_wm.flow` | `ui animate minimize` |
 | 52 | Focus Glow & Active Ring | `shared/flow_gfx.flow` | `gfx draw focus ring` |
 
-## D. Reusable Pure-Flow Glass Widget Toolkit (53–74)
+## D. Reusable FlowOS Glass Widget Toolkit (53–74)
 
-| # | UI Element | Pure-Flow File | Pure-Flow Function(s) |
+| # | UI Element | FlowOS File | FlowOS Function(s) |
 |---:|---|---|---|
 | 53 | Animated Toggle Switch | `kernel/ui_widgets.flow` | `ui w toggle` |
 | 54 | 3D Glass Checkbox | `kernel/ui_widgets.flow` | `ui w checkbox` |
@@ -98,7 +98,7 @@ Every UI element below is implemented in **100% pure Flow** (zero C, zero Rust, 
 
 ## E. Window Manager & Built-In Consumer Apps (75–95)
 
-| # | UI Element | Pure-Flow File | Pure-Flow Function(s) |
+| # | UI Element | FlowOS File | FlowOS Function(s) |
 |---:|---|---|---|
 | 75 | Overlapping Z-Order Window Manager | `kernel/ui_wm.flow` | `ui wm init`, `ui wm bring front`, `ui wm draw frame` |
 | 76 | Active vs. Inactive Window Dimming | `kernel/ui_wm.flow` | `ui wm draw frame` |

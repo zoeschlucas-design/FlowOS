@@ -1,5 +1,5 @@
-# Pure-Flow Bare-Metal Disk Enumerator, GPT Partition Engine, IEEE 802.3 CRC32 & FAT32 ESP Formatter
-# 100% Pure Flow - zero C, zero Rust, zero external ASM.
+# FlowOS Bare-Metal Disk Enumerator, GPT Partition Engine, IEEE 802.3 CRC32 & FAT32 ESP Formatter
+# FlowOS Native - zero C, zero Rust, zero external ASM.
 #
 # Dynamically allocated from UEFI PMM (32 contiguous 4 KiB pages = 128 KiB, 0 bytes static .bss!):
 #   +0      : ready (1)
@@ -664,7 +664,7 @@ Define inst create partition with inst st as whole number returning whole number
 End definition
 
 # ----------------------------------------------------------------------------
-# Pure-Flow Standards-Compliant FAT32 ESP Formatter + 5-File Boot Payload Copy
+# FlowOS Standards-Compliant FAT32 ESP Formatter + 5-File Boot Payload Copy
 # ----------------------------------------------------------------------------
 Define inst fat32 write dirent with dst as whole number and name11 as text and attr as whole number and clus as whole number and fsize as whole number
     Run pqc memzero with dst, 32

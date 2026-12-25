@@ -1,9 +1,9 @@
 # ==============================================================================
-# FlowOS v0.7 — Pure-Flow Storage Compression Engine
+# FlowOS v0.7 — FlowOS Storage Compression Engine
 #   1. FlowPack : SHA-3-256 Chunk Deduplication + Fast LZ77/RLE Compressor
 #   2. FlowIMG  : Lossless Reversible YCoCg-R + Spatial Delta + RLE Photo Codec
 #   3. FlowVID  : Multi-Frame Keyframe + Inter-Frame XOR Delta Video Codec
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # ==============================================================================
 # fpack_st layout at bss + 7667712 (0x750000, 64 KiB):
 #   +0   : fp_raw          (FlowPack benchmark raw bytes)

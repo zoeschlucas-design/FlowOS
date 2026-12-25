@@ -1,6 +1,6 @@
 # ==============================================================================
 # FlowOS v2.1.0 — FlowBrowser v2 HTML5 + CSS3 Box-Model Layout & Renderer
-# 100% Pure Flow — zero C, zero Rust, 100% PMM-backed inside fb2 state.
+# FlowOS Native — zero C, zero Rust, 100% PMM-backed inside fb2 state.
 # ==============================================================================
 
 # Metadata offsets inside fb2 header (+688..+759):

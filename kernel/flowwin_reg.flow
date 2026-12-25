@@ -1,6 +1,6 @@
 # ==============================================================================
-# Pure-Flow FlowWin GUI v1.5.0 — advapi32.dll Persistent Windows Registry Hive
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS FlowWin GUI v1.5.0 — advapi32.dll Persistent Windows Registry Hive
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # Zero static .bss growth: 64 KiB (16 PMM pages) allocated dynamically via PMM.
 # Encrypted at rest in VaultFS (base_lba + 64..96) with XChaCha20-Poly1305.
 #

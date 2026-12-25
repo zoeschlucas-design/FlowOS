@@ -7,7 +7,7 @@
 #   - Centered Paginated Pure-White Paper Sheet with 3D drop shadow, Headings,
 #     inline highlights, Bulleted List, Multi-Column Bordered Table, Callout & Cursor
 #   - Bottom Status Bar (Page 1 of 1, Words/Chars, FlowPack saved badge, Zoom)
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # ==============================================================================
 # FlowWord state at fword_st (bss + 7995392):
 #   +0  : active_tab   (0=Home, 1=Insert, 2=Layout, 3=Review, 4=View)
@@ -266,7 +266,7 @@ Define ui render word app with ctx as whole number and ks as whole number
     # Rich Multi-Style Document Content inside Paper Sheet (margins x=186..838)
     Set lx to 186
     Run gfx draw heading with ctx, lx, (py plus 18), "FlowOS v0.7 Architecture Proposal", (result of gfx rgb with (18, 24, 38))
-    Run gfx draw str with ctx, lx, (py plus 46), "Prepared by Lucas Zoesch  |  Pure-Flow Encrypted Document (.fdoc)", muted
+    Run gfx draw str with ctx, lx, (py plus 46), "Prepared by Lucas Zoesch  |  Encrypted Flow Document (.fdoc)", muted
     Run gfx fill rect with ctx, lx, (py plus 66), 652, 1, (result of gfx rgb with (228, 232, 242))
 
     # Heading 1 (Apple Blue)
@@ -312,7 +312,7 @@ Define ui render word app with ctx as whole number and ks as whole number
 
     # Table Header Row
     Run gfx draw str with ctx, (lx plus 12), (tby plus 6), "Subsystem", deepblue
-    Run gfx draw str with ctx, (lx plus 204), (tby plus 6), "Pure-Flow Algorithm", deepblue
+    Run gfx draw str with ctx, (lx plus 204), (tby plus 6), "Native Algorithm", deepblue
     Run gfx draw str with ctx, (lx plus 512), (tby plus 6), "Measured Saved", deepblue
 
     # Table Row 1: FlowPack
@@ -351,7 +351,7 @@ Define ui render word app with ctx as whole number and ks as whole number
     Run gfx fill rect with ctx, (curx plus 2), (edy minus 1), 2, 16, blue
 
     # Subtle Paper Footer
-    Run gfx draw str with ctx, lx, (py plus 430), "FlowOS v0.7  —  100% Pure Flow", (result of gfx rgb with (152, 160, 176))
+    Run gfx draw str with ctx, lx, (py plus 430), "FlowOS v2.2.1  —  Zoesch Technologies", (result of gfx rgb with (152, 160, 176))
     Run gfx draw str with ctx, 796, (py plus 430), "Page 1", (result of gfx rgb with (152, 160, 176))
 
     # 6. Bottom Status Bar (y=652..684)

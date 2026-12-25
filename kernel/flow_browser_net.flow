@@ -1,6 +1,6 @@
 # ==============================================================================
 # FlowOS v2.1.0 — FlowBrowser v2 Networking, Protocol & Multi-Tab Core
-# 100% Pure Flow — zero C, zero Rust, zero static .bss growth (PMM-backed).
+# FlowOS Native — zero C, zero Rust, zero static .bss growth (PMM-backed).
 # Features:
 #   - 384 KiB PMM state (96 contiguous 4 KiB pages)
 #   - Multi-tab manager (up to 6 tabs) with per-tab URL, title, HTML & history
@@ -8,7 +8,7 @@
 #   - In-memory Cookie Jar (Set-Cookie parsing + Cookie: header generation)
 #   - HTTP/1.x status & header parser + 301/302/307/308 redirect follower (5 hops)
 #   - HTTP Transfer-Encoding: chunked decoder
-#   - Pure-Flow RFC 1952 gzip + RFC 1951 DEFLATE decompressor (stored + static + dynamic Huffman + CRC32)
+#   - FlowOS RFC 1952 gzip + RFC 1951 DEFLATE decompressor (stored + static + dynamic Huffman + CRC32)
 #   - File Downloads (Content-Disposition: attachment -> FlowOS storage + toast)
 # ==============================================================================
 
@@ -723,7 +723,7 @@ Define fb2 decode chunked with src as whole number and slen as whole number and 
 End definition
 
 # ==============================================================================
-# Pure-Flow RFC 1952 gzip + RFC 1951 DEFLATE Decompressor
+# FlowOS RFC 1952 gzip + RFC 1951 DEFLATE Decompressor
 # Supports: Stored blocks (BTYPE=0), Fixed Huffman (BTYPE=1), Dynamic Huffman (BTYPE=2),
 # LZ77 back-references, and IEEE 802.3 CRC32 + ISIZE verification!
 # Scratch layout at fb2 + 143360 (8192 B):

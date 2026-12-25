@@ -1,6 +1,6 @@
 # ==============================================================================
 # FlowOS v0.6 — Interactive Shell Overlays, Desktop Widgets & System HUDs
-# Elements #6-#11, #17-#22, #24-#34 | 100% Pure Flow
+# Elements #6-#11, #17-#22, #24-#34 | FlowOS Native
 # ==============================================================================
 
 # Element #6: FlowOS System Menu Dropdown (top-left emblem menu)
@@ -58,7 +58,7 @@ Define ui draw app menu with ctx as whole number and uist as whole number
         Run gfx draw str with ctx, (mx plus 14), 43, "FlowOS v0.6 Guide", white
         Run gfx draw str with ctx, (mx plus 14), 71, "95 UI Element Catalog", white
         Run gfx draw str with ctx, (mx plus 14), 99, "PQC Security Attestation", white
-        Run gfx draw str with ctx, (mx plus 14), 127, "Pure Flow Compiler Info", muted
+        Run gfx draw str with ctx, (mx plus 14), 127, "Flow Compiler Info", muted
     End if
 End definition
 
@@ -440,7 +440,7 @@ Define ui draw quicklook with ctx as whole number and uist as whole number
     Run ui w pill badge with ctx, 636, 187, "ChaCha20", (result of gfx rgb with (214, 244, 224)), (result of gfx rgb with (28, 128, 62))
     Run gfx hline alpha with ctx, 288, 220, 448, (result of gfx rgb with (68, 92, 128)), 150
     Run gfx fill rrect alpha with ctx, 294, 236, 436, 182, (result of gfx rgb with (255, 255, 255)), 220
-    Run gfx draw str with ctx, 312, 256, "Welcome Lucas! FlowOS v0.6 is 100% pure Flow.", white
+    Run gfx draw str with ctx, 312, 256, "Welcome Lucas! FlowOS is ready.", white
     Run gfx draw str with ctx, 312, 286, "Storage: ATA PIO Encrypted VaultFS (Slot 2)", muted
     Run gfx draw str with ctx, 312, 314, "Signature: SLH-DSA-SHAKE-128f Root of Trust", muted
     Run gfx draw str with ctx, 312, 342, "Status: Verified clean by FlowGuard Antivirus", (result of gfx rgb with (30, 140, 62))

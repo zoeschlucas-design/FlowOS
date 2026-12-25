@@ -1,5 +1,5 @@
-# Pure-Flow RFC 8439 ChaCha20-Poly1305 AEAD
-# 100% freestanding pure Flow (zero C, zero Rust, zero heap allocation).
+# FlowOS RFC 8439 ChaCha20-Poly1305 AEAD
+# Freestanding FlowOS native (zero C, zero Rust, zero heap allocation).
 # Poly1305 uses exact five 26-bit limb arithmetic mod (2^130 - 5), zero 64-bit overflow.
 # Scratch layout (512 bytes at scratch ptr):
 #   +0..63    : ChaCha20 initial state (16 x u32)
@@ -312,7 +312,7 @@ Define aead chacha20 poly1305 open with key as whole number and nonce as whole n
 End definition
 
 # ==============================================================================
-# Pure-Flow IETF XChaCha20-Poly1305 AEAD (draft-irtf-cfrg-xchacha)
+# FlowOS IETF XChaCha20-Poly1305 AEAD (draft-irtf-cfrg-xchacha)
 # 192-bit (24-byte) nonce via HChaCha20 subkey derivation; uses scratch+448..495
 # ==============================================================================
 

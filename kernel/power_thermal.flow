@@ -1,5 +1,5 @@
-# Pure-Flow Xeon D Thermal & Power Efficiency Driver (HLT Idle + CPUID 0x06 DTS/HWP)
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS Xeon D Thermal & Power Efficiency Driver (HLT Idle + CPUID 0x06 DTS/HWP)
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 #
 # State at pwr_st (bss + 0x73E000 = 7593984, 8 KiB):
 #   +0   : pwr_ready (1)
@@ -28,13 +28,47 @@ Define power emit rdmsr thunk with dst as whole number
     Set p to result of r3 emit u8 with (dst, p, 195)
 End definition
 
-# Real CPU C1 HLT idle cycle (unmasks PIT IRQ0 only, executes STI+HLT+CLI, re-masks PIC)
+# Safe CPU C1 HLT idle cycle: only runs STI+HLT when legacy 8259 PIC + PIT0 are active and x2APIC is off.
+# On bare-metal UEFI servers (e.g. Lenovo ThinkSystem SE350) where APIC/x2APIC owns IRQs, STI+HLT on PIC IRQ0 hangs forever.
 Define power idle hlt with pwr st as whole number
-    Run port outb with 33, 254
-    Run cpu sti
-    Run cpu hlt
-    Run cpu cli
-    Run port outb with 33, 255
+    Set thk to pwr st plus 256
+    Set apic msr to result of call ptr1 with (thk, 27)
+    Set x2apic to result of band with (result of bshr with (apic msr, 10), 1)
+    Set pic mask to result of port inb with (33)
+    Set can hlt to 0
+    If x2apic is 0 and pic mask is not 255
+        # Verify PIT Channel 0 counter is actively ticking before trusting IRQ0 to wake HLT
+        Run port outb with 67, 0
+        Set p1 lo to result of port inb with (64)
+        Set p1 hi to result of port inb with (64)
+        Set p1 to result of bor with (p1 lo, result of bshl with (p1 hi, 8))
+        Set sp to 0
+        While sp is below 20000
+            Run cpu pause
+            Increase sp by 1
+        End while
+        Run port outb with 67, 0
+        Set p2 lo to result of port inb with (64)
+        Set p2 hi to result of port inb with (64)
+        Set p2 to result of bor with (p2 lo, result of bshl with (p2 hi, 8))
+        # Also require QEMU/legacy PIC unmasked or non-GenuineIntel-server quirk: check IMR writeback
+        If p1 is not p2 and p1 is not 65535 and p2 is not 65535
+            # Check CPUID hypervisor bit (leaf 1 ECX bit 31) — on bare metal UEFI, PIC IRQ0 may be unrouted even if PIT0 ticks
+            Set hv to result of band with (result of bshr with (result of cpu cpuid ecx with (1), 31), 1)
+            If hv is 1
+                Set can hlt to 1
+            End if
+        End if
+    End if
+    If can hlt is 1
+        Run port outb with 33, 254
+        Run cpu sti
+        Run cpu hlt
+        Run cpu cli
+        Run port outb with 33, 255
+    Otherwise
+        Run cpu pause
+    End if
     Run mem write u64 with (pwr st plus 40), ((result of mem read u64 with (pwr st plus 40)) plus 1)
 End definition
 

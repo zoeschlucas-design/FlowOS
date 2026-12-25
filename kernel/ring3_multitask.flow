@@ -1,5 +1,5 @@
-# Pure-Flow Preemptive Ring-3 ELF64 Multitasking, TSS, PIT Timer IRQ0 & INT 0x80 Syscall Gate
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS Preemptive Ring-3 ELF64 Multitasking, TSS, PIT Timer IRQ0 & INT 0x80 Syscall Gate
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 #
 # Memory layout at r3_base (64 KiB, 4096-byte aligned):
 #   +0      : ring3_ok
@@ -37,7 +37,7 @@ Define r3 emit u64 with ptr as whole number and pos as whole number and v as who
     Return pos plus 8
 End definition
 
-# Build a pure-Flow 4-level x86-64 Page Table (PML4 + PDPT + 4x 2MiB PDs = 4 GiB identity map, U/S=1, NX=0)
+# Build a FlowOS 4-level x86-64 Page Table (PML4 + PDPT + 4x 2MiB PDs = 4 GiB identity map, U/S=1, NX=0)
 # Uses 24 KiB at r3_base + 32768..57343 (4096-byte aligned)
 Define r3 install user cr3 with r3 base as whole number returning whole number
     Set pml4 to r3 base plus 32768
@@ -162,7 +162,7 @@ Define r3 build user elf64 with elf img as whole number and u code as whole numb
     Set slen to result of k write str with ("Ring3-ELF64-OK", cb plus 64)
 End definition
 
-# Pure-Flow ELF64 Loader: validates header, loads PT_LOAD segments, returns ent rip RIP
+# FlowOS ELF64 Loader: validates header, loads PT_LOAD segments, returns ent rip RIP
 Define r3 load elf64 with elf img as whole number returning whole number
     If result of mem read u8 with (elf img plus 0) is not 127 or result of mem read u8 with (elf img plus 1) is not 69 or result of mem read u8 with (elf img plus 2) is not 76 or result of mem read u8 with (elf img plus 3) is not 70
         Return 0
@@ -549,7 +549,7 @@ Define ring3 multitask init with cpu st as whole number and r3 base as whole num
     Set p to result of r3 emit u8 with (enter, p, 72)
     Set p to result of r3 emit u8 with (enter, p, 207)
 
-    # 5. Install pure-Flow 4-level User/Kernel CR3, load ELF64, execute in real hardware Ring-3 (CPL=3)!
+    # 5. Install FlowOS 4-level User/Kernel CR3, load ELF64, execute in real hardware Ring-3 (CPL=3)!
     Set orig cr3 to result of cpu read cr3
     Set u code to r3 base plus 24576
     Set u stack to r3 base plus 28672

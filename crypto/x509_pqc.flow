@@ -1,5 +1,5 @@
-# Pure-Flow ASN.1 DER X.509 v3 Certificate Parser & PQC (SLH-DSA-SHAKE-128f) Chain Verifier
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS ASN.1 DER X.509 v3 Certificate Parser & PQC (SLH-DSA-SHAKE-128f) Chain Verifier
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 #
 # Parsed X.509 Certificate struct (cert_out, 512 bytes):
 #   +0      : valid (1 if DER parsed cleanly)

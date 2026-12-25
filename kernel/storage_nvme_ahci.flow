@@ -1,5 +1,5 @@
-# Pure-Flow Bare-Metal NVMe & AHCI Storage Drivers
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS Bare-Metal NVMe & AHCI Storage Drivers
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 #
 # Memory layout at nvme_base (64 KiB, 4096-byte aligned):
 #   +0      : nvme_ok (1 if NVMe controller + IO queues ready)
@@ -217,6 +217,9 @@ Define nvme init with nst as whole number returning whole number
     End if
 
     Set cap to result of nvme read64 with (bar0)
+    If cap is 0 or cap is 0 minus 1
+        Return 0
+    End if
     Set dstrd to result of band with (result of bshr with (cap, 32), 15)
     Set stride to result of bshl with (4, dstrd)
     Run mem write u64 with (nst plus 8), bar0
@@ -234,6 +237,9 @@ Define nvme init with nst as whole number returning whole number
         Run cpu pause
         Increase w by 1
     End while
+    If w is at least 300000
+        Return 0
+    End if
 
     # 2. Configure Admin Queue Attributes (AQA: ACQS=15 << 16 | ASQS=15 -> 983055)
     Run mem write u32 with (bar0 plus 36), 983055
@@ -590,10 +596,17 @@ Define ahci probe with nst as whole number and pmm st as whole number returning 
                         Set pcmd to result of pci read32 with (bus, dev, fn, 4)
                         Run pci write32 with bus, dev, fn, 4, (result of bor with (pcmd, 6))
                         Set abar to result of band with (result of pci read32 with (bus, dev, fn, 36), 4294967280)
-                        If abar is not 0
+                        If abar is not 0 and abar is not 4294967280
                             Set ghc to result of mem read u32 with (abar plus 4)
-                            Run mem write u32 with (abar plus 4), (result of bor with (ghc, 2147483648))
-                            Set pi to result of mem read u32 with (abar plus 12)
+                            If ghc is 4294967295
+                                Set pi to 0
+                            Otherwise
+                                Run mem write u32 with (abar plus 4), (result of bor with (ghc, 2147483648))
+                                Set pi to result of mem read u32 with (abar plus 12)
+                                If pi is 4294967295
+                                    Set pi to 0
+                                End if
+                            End if
                             Set act to 0
                             Set p to 0
                             While p is below 32

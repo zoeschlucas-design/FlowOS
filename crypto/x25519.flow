@@ -1,5 +1,5 @@
-# Pure-Flow RFC 7748 X25519 Elliptic Curve Diffie-Hellman over GF(2^255 - 19)
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS RFC 7748 X25519 Elliptic Curve Diffie-Hellman over GF(2^255 - 19)
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # Field element representation: 16 non-negative i64 limbs (128 bytes), radix 2^16.
 
 Define x25519 fe clr with po as whole number

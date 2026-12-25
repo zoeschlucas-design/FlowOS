@@ -1,6 +1,6 @@
 # ==============================================================================
-# Pure-Flow FlowWin Network & Crypto v1.6.0 — ws2_32.dll, winhttp.dll, bcrypt.dll
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS FlowWin Network & Crypto v1.6.0 — ws2_32.dll, winhttp.dll, bcrypt.dll
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # Zero static .bss growth: 64 KiB PMM state block at fw_st + 288.
 #
 # fw_nc_st layout (65536 bytes = 16 x 4 KiB PMM pages):
@@ -189,7 +189,7 @@ Define fw nc dispatch with fw st as whole number and ctx as whole number and api
             Run pqc memzero with rdx, 408
             Run mem write u16 with (rdx plus 0), 514
             Run mem write u16 with (rdx plus 2), 514
-            Set dl to result of k write str with ("FlowOS Pure-Flow Winsock 2.2", (rdx plus 4))
+            Set dl to result of k write str with ("FlowOS Native Winsock 2.2", (rdx plus 4))
             Run mem write u8 with (rdx plus 4 plus dl), 0
         End if
         Run com1 putln with "[FLOW-WIN-NET] WSA_STARTUP_OK VER=2.2"

@@ -1,11 +1,11 @@
 # ==============================================================================
-# FlowOS v0.8 — Bundled Embedded Pure-Flow Compiler, Lexer, Bytecode Emitter & VM
+# FlowOS v0.8 — Bundled Embedded FlowOS Compiler, Lexer, Bytecode Emitter & VM
 #   - Compiles real .flow source code stored in VaultFS / FlowCode workspace
-#   - Phase 1: Pure-Flow Lexer (counts tokens, keywords, strings, comments, ints)
+#   - Phase 1: FlowOS Lexer (counts tokens, keywords, strings, comments, ints)
 #   - Phase 2: Bytecode Emitter -> compact FlowVM instruction stream
 #   - Phase 3: Fort Knox SLH-DSA-SHAKE-128f Developer Signing (SHA3-256 of bytecode)
 #   - Phase 4: Fetch-Decode-Execute VM streaming real stdout to FlowCode Terminal
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # ==============================================================================
 # fc_st layout at bss + 8192000 (64 KiB):
 #   +0    : active_tab (0=hello.flow, 1=math_demo.flow, 2=stdlib/core.flow)
@@ -143,7 +143,7 @@ Define fc init workspace with fc st as whole number
     # File 0: hello.flow
     Set s0 to fc st plus 1024
     Set p to 0
-    Set p to result of fc src push line with (s0, p, "# FlowOS v0.8 - Native Pure-Flow App (VaultFS)")
+    Set p to result of fc src push line with (s0, p, "# FlowOS - Native Flow App (VaultFS)")
     Set p to result of fc src push line with (s0, p, "# Compiled & SLH-DSA Signed inside FlowCode IDE")
     Set p to result of fc src push line with (s0, p, "Use stdlib/core")
     Set p to result of fc src push line with (s0, p, "")
@@ -156,7 +156,7 @@ Define fc init workspace with fc st as whole number
     Set p to result of fc src push line with (s0, p, "Set bonus to 45")
     Set p to result of fc src push line with (s0, p, "Increase total by bonus")
     Set p to result of fc src push line with (s0, p, "")
-    Set p to result of fc src push quoted with (s0, p, "Say ", "FlowCode Pure-Flow Compiler v1.0 Online!", "")
+    Set p to result of fc src push quoted with (s0, p, "Say ", "FlowCode Native Compiler v1.0 Online!", "")
     Set p to result of fc src push quoted with (s0, p, "Say ", "Computed Result (1..10 + 45) = ", " followed by total")
     Set p to result of fc src push quoted with (s0, p, "Say ", "Fort Knox SLH-DSA Dev Signature: VERIFIED", "")
     Run mem write u64 with (fc st plus 80), p
@@ -177,7 +177,7 @@ Define fc init workspace with fc st as whole number
     Set r to 0
     Set r to result of fc src push line with (s2, r, "# FlowOS Standard Library - stdlib/core.flow")
     Set r to result of fc src push line with (s2, r, "Export Define flow version returning text")
-    Set r to result of fc src push quoted with (s2, r, "    Return ", "FlowOS v0.8 Pure-Flow Runtime", "")
+    Set r to result of fc src push quoted with (s2, r, "    Return ", "FlowOS Native Runtime", "")
     Set r to result of fc src push line with (s2, r, "End definition")
     Run mem write u64 with (fc st plus 96), r
 End definition
@@ -252,7 +252,7 @@ Define fc parse int with ptr as whole number and pos as whole number and endp as
     Return v
 End definition
 
-# Real Pure-Flow Lexer + Bytecode Compiler + Fort Knox SLH-DSA Signer + FlowVM Executor!
+# Real FlowOS Lexer + Bytecode Compiler + Fort Knox SLH-DSA Signer + FlowVM Executor!
 # Compiles active .flow file, emits FlowVM bytecode, signs with SLH-DSA Dev Key, executes & captures stdout.
 Define fc compile exec with fc st as whole number and fk st as whole number and scr as whole number returning whole number
     Set tab to result of mem read u64 with (fc st plus 0)
@@ -271,7 +271,7 @@ Define fc compile exec with fc st as whole number and fk st as whole number and 
     Set bc to fc st plus 24576
     Run pqc memzero with bc, 2048
 
-    # Phase 1: Pure-Flow Lexer — count real tokens across source buffer
+    # Phase 1: FlowOS Lexer — count real tokens across source buffer
     Set toks to 0
     Set in tok to 0
     Set in str to 0
@@ -428,7 +428,7 @@ Define fc compile exec with fc st as whole number and fk st as whole number and 
     End if
     Run mem write u64 with (fc st plus 56), sig ok
 
-    Run fc term push str num with fc st, "[flowc] Lexed Pure-Flow tokens: ", toks
+    Run fc term push str num with fc st, "[flowc] Lexed Flow tokens: ", toks
     Run fc term push str num with fc st, "[flowc] Emitted FlowVM bytecode (bytes): ", bc bytes
     If sig ok is 1
         Run fc term push str with fc st, "[fort-knox] SLH-DSA-SHAKE-128f Dev Key: AUTHORIZED (fc-sign for full sig)"

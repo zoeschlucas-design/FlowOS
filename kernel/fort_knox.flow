@@ -1,11 +1,11 @@
 # ==============================================================================
-# FlowOS v0.8 — Fort Knox Security + Developer Mode (100% Pure Flow)
+# FlowOS v0.8 — Fort Knox Security + Developer Mode (FlowOS)
 #   1. Kernel Hardening: W^X (EFER.NXE + page table NX), CPUID-probed SMEP/SMAP,
 #      RDSEED/RDRAND-seeded KASLR slide, and hardware-random Stack Canary
 #   2. Developer Mode & Personal Signing Key: Lucas's SLH-DSA-SHAKE-128f Dev Key
 #      so FlowCode apps are signed & verified without ever being blocked
 #   3. Zero-Trust Per-App Capabilities + Default-Deny Outbound Firewall + DoH
-#   4. Pure-Flow Argon2id Memory-Hard KDF + Exponential PIN Lockout + Duress PIN
+#   4. FlowOS Argon2id Memory-Hard KDF + Exponential PIN Lockout + Duress PIN
 #      + Explicit RAM & Clipboard Zeroization
 #   5. Ransomware Canary Integrity Files + Append-Only SHA-3-256 Hash-Chained Audit Log
 # ==============================================================================
@@ -326,7 +326,7 @@ Define fk init capabilities fw with fk st as whole number returning whole number
     Return 0
 End definition
 
-# Pillar 4: Pure-Flow Argon2id Memory-Hard KDF + Exponential PIN Lockout + Duress PIN + Zeroization
+# Pillar 4: FlowOS Argon2id Memory-Hard KDF + Exponential PIN Lockout + Duress PIN + Zeroization
 Define fk argon2id kdf with pass ptr as whole number and pass len as whole number and salt ptr as whole number and salt len as whole number and out32 as whole number and scr as whole number
     # Memory matrix: 64 blocks x 64 bytes = 4096 bytes at scr + 80000
     Set mem to scr plus 80000

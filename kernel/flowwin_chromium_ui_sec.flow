@@ -1,6 +1,6 @@
 # ==============================================================================
-# Pure-Flow FlowWin Chromium-Class UI, Media & DPAPI Security Subsystem (v2.0.0)
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS FlowWin Chromium-Class UI, Media & DPAPI Security Subsystem (v2.0.0)
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # Zero static .bss growth: 32 KiB (8 PMM pages) allocated dynamically via PMM.
 #
 # Provides 5 new DLLs + GDI32 DIB blit:

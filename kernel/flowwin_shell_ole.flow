@@ -1,5 +1,5 @@
-# Pure-Flow FlowWin Shell32, OLE32 & Expanded UCRTBASE/MSVCRT Subsystem (v1.7.0)
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS FlowWin Shell32, OLE32 & Expanded UCRTBASE/MSVCRT Subsystem (v1.7.0)
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # Zero static .bss growth: all state lives in PMM-allocated shole_st (16 KiB = 4 pages).
 #
 # shole_st memory layout (16384 bytes = 4 x 4 KiB PMM pages):

@@ -1,5 +1,5 @@
-# Pure-Flow FlowWin Multi-Process, IPC Pipes, Threads/Sync & SEH/VEH Subsystem (v1.7.0)
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS FlowWin Multi-Process, IPC Pipes, Threads/Sync & SEH/VEH Subsystem (v1.7.0)
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # Zero static .bss growth: all state lives in PMM-allocated proc_st (128 KiB = 32 pages).
 #
 # proc_st memory layout (131072 bytes = 32 x 4 KiB PMM pages):

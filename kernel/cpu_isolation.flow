@@ -1,5 +1,5 @@
-# Pure-Flow x86-64 Hardware Isolation: GDT, 256-Entry IDT, 4-Level Paging (CR3) & Task Scheduler
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS x86-64 Hardware Isolation: GDT, 256-Entry IDT, 4-Level Paging (CR3) & Task Scheduler
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 #
 # cpu_state layout (16384 bytes at cpu_state in .bss):
 #   +0..63      : GDT (5 x 8-byte descriptors: Null, KCode64 0x08, KData64 0x10, UData64 0x18, UCode64 0x20)
@@ -83,7 +83,7 @@ Define cpu isolation init with cpu st as whole number returning whole number
     Run mem write u64 with (cpu st plus 296), 1
     Run com1 putln with "[FLOW-KERNEL] GDT_LOADED_OK (5 descriptors: Ring-0 + Ring-3)"
 
-    # 2. Build 256-entry x86-64 IDT pointing to pure-Flow iretq ISR stub
+    # 2. Build 256-entry x86-64 IDT pointing to FlowOS iretq ISR stub
     Set isr to result of cpu isr stub
     Run mem write u64 with (cpu st plus 288), isr
     Set idt base to cpu st plus 4096
@@ -107,7 +107,7 @@ Define cpu isolation init with cpu st as whole number returning whole number
     Run mem write u64 with (cpu st plus 130), idt base
     Run cpu lidt with (cpu st plus 128)
     Run mem write u64 with (cpu st plus 304), 1
-    Run com1 putln with "[FLOW-KERNEL] IDT_LOADED_OK (256 gates -> pure-Flow ISR)"
+    Run com1 putln with "[FLOW-KERNEL] IDT_LOADED_OK (256 gates -> FlowOS ISR)"
 
     # 3. Inspect and verify 4-level x86-64 Page Tables (CR0, CR3, CR4)
     Set cr0 to result of cpu read cr0
@@ -116,7 +116,7 @@ Define cpu isolation init with cpu st as whole number returning whole number
     Run mem write u64 with (cpu st plus 256), cr0
     Run mem write u64 with (cpu st plus 264), cr3
     Run mem write u64 with (cpu st plus 272), cr4
-    Set pml4 to result of band with (cr3, 4294963200)
+    Set pml4 to result of band with (cr3, 4503599627366400)
     Set pcnt to 0
     If pml4 is greater than 0
         Set pi to 0
@@ -142,7 +142,7 @@ Define cpu isolation init with cpu st as whole number returning whole number
         Run com1 putln with ""
     End if
 
-    # 4. Initialize Pure-Flow Scheduler Task Table
+    # 4. Initialize FlowOS Scheduler Task Table
     Run cpu proc reg with cpu st, 1, 0, 1, cr3, "flow-kernel"
     Run cpu proc reg with cpu st, 2, 0, 1, cr3, "flowguard-av"
     Run cpu proc reg with cpu st, 3, 0, 1, cr3, "vaultfs-aead"

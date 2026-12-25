@@ -1,5 +1,5 @@
 # ==============================================================================
-# FlowOS v1.0 — Pure-Flow iPhone USB Hotspot (ipheth + CDC-ECM) & DHCPv4 Driver
+# FlowOS v1.0 — FlowOS iPhone USB Hotspot (ipheth + CDC-ECM) & DHCPv4 Driver
 #   - Scans xHCI USB devices for:
 #       1) Apple iPhone USB Tethering (ipheth): VID=0x05AC, Class=0xFF, Subclass=0xFD, Proto=0x01
 #       2) Standard USB CDC-ECM Ethernet: Class=0x02, Subclass=0x06 (+ Data Class=0x0A)
@@ -8,9 +8,9 @@
 #       * IPHETH_CMD_GET_MACADDR (0x00) -> 6-byte hardware MAC
 #       * IPHETH_CMD_CARRIER_CHECK (0x45) -> link state (0x04 = IPHETH_CARRIER_ON)
 #   - Bulk IN/OUT Ethernet frame encapsulation & decapsulation (strips 2-byte ipheth RX header)
-#   - Pure-Flow RFC 2131 DHCPv4 client (DISCOVER -> OFFER -> REQUEST -> ACK over UDP 68/67)
+#   - FlowOS RFC 2131 DHCPv4 client (DISCOVER -> OFFER -> REQUEST -> ACK over UDP 68/67)
 #   - Clean coexistence with Intel e1000 NIC in QEMU and automatic fallback
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # ==============================================================================
 #
 # Memory layout at ust (64 KiB, 4096-byte aligned at bss + 7503872 / 0x728000):
@@ -580,7 +580,7 @@ Define dhcpv4 bind baremetal with ust as whole number and net base as whole numb
     End if
 End definition
 
-# Full initialization, xHCI scan & pure-Flow end-to-end verification of:
+# Full initialization, xHCI scan & FlowOS end-to-end verification of:
 #   1) Apple iPhone USB Tethering (VID=0x05AC, Class 0xFF, SubClass 0xFD, Protocol 0x01)
 #   2) USB CDC-ECM (Class 0x02, SubClass 0x06) descriptor matcher
 #   3) Apple ipheth control transfers (SET_INTERFACE, GET_MACADDR=0x00, CARRIER_CHECK=0x45)

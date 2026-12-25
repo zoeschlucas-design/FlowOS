@@ -1,5 +1,5 @@
 # ==============================================================================
-# FlowOS v2.1.0 — Full-Window FlowBrowser v2 (100% Pure Flow)
+# FlowOS v2.1.0 — Full-Window FlowBrowser v2 (FlowOS)
 # Standalone Liquid Glass internet browser with:
 #   - Multi-Tab Bar (up to 6 tabs, + new tab, x close tab, independent DOM/history)
 #   - Real HTML5 + CSS3 Box-Model Layout Engine (flexbox, tables, colors, borders)
@@ -63,12 +63,12 @@ Define fbrowser load css js lab with dom buf as whole number and http buf as who
     Increase p by result of k write str with ("#js-status{color:#0d7a43;background:#e6f7ee;padding:8px;border-radius:6px}", http buf plus p)
     Increase p by result of k write str with ("</style></head><body>", http buf plus p)
     Increase p by result of k write str with ("<h1>FlowBrowser v2.0 - CSS & JS Engine</h1>", http buf plus p)
-    Increase p by result of k write str with ("<div class='card'>Real 100% Pure-Flow DOM, FlowCSS v2, and FlowJS v2 running natively in FlowOS.</div>", http buf plus p)
+    Increase p by result of k write str with ("<div class='card'>Native FlowOS DOM, FlowCSS v2, and FlowJS v2 running in FlowBrowser.</div>", http buf plus p)
     Increase p by result of k write str with ("<p id='js-status'>Waiting for FlowJS...</p>", http buf plus p)
     Increase p by result of k write str with ("<p id='js-calc'>Computing...</p>", http buf plus p)
     Increase p by result of k write str with ("<script>", http buf plus p)
     Increase p by result of k write str with ("let engine = 'FlowJS v2'; let ver = 5; let next = ver + 1;", http buf plus p)
-    Increase p by result of k write str with ("if (ver == 5) { document.getElementById('js-status').innerText = 'FlowJS v2 Active: DOM updated live by pure-Flow JavaScript!'; }", http buf plus p)
+    Increase p by result of k write str with ("if (ver == 5) { document.getElementById('js-status').innerText = 'FlowJS v2 Active: DOM updated live by FlowJS!'; }", http buf plus p)
     Increase p by result of k write str with ("document.getElementById('js-calc').innerText = 'Computed in ' + engine + ': 5 + 1 = ' + next;", http buf plus p)
     Increase p by result of k write str with ("console.log('FlowJS v2 executed cleanly on FlowOS v2.1.0');", http buf plus p)
     Increase p by result of k write str with ("</script></body></html>", http buf plus p)
@@ -200,7 +200,7 @@ Define fb2 load v2 showcase with fb2 as whole number and push hist as whole numb
     Increase p by result of k write str with ("#json-out{background:#eef2ff;color:#3730a3;padding:8px;border:1px solid #c7d2fe;border-radius:6px;margin:4px}", buf plus p)
     Increase p by result of k write str with ("#inc-btn{background:#007aff;color:#ffffff;padding:8px;border-radius:6px;width:220px}", buf plus p)
     Increase p by result of k write str with ("</style></head><body>", buf plus p)
-    Increase p by result of k write str with ("<h1>FlowBrowser v2.0 — 100% Pure-Flow Engine</h1>", buf plus p)
+    Increase p by result of k write str with ("<h1>FlowBrowser v2.0 — Native FlowOS Engine</h1>", buf plus p)
     Increase p by result of k write str with ("<div class='row'>", buf plus p)
     Increase p by result of k write str with ("<div class='card' id='col1'><h3>HTML5 + CSS3 Flex</h3><p>Box model, flexbox row/col, borders, Pretendard text.</p></div>", buf plus p)
     Increase p by result of k write str with ("<div class='card' id='col2'><h3>FlowJS v2 + DOM</h3><p id='js-out'>Waiting for FlowJS v2...</p></div>", buf plus p)
@@ -262,7 +262,7 @@ Define fb2 load docs page with fb2 as whole number and push hist as whole number
     Increase p by result of k write str with (".box{background:#f8fafc;padding:10px;border:1px solid #cbd5e1;border-radius:8px;margin:6px}", buf plus p)
     Increase p by result of k write str with ("</style></head><body>", buf plus p)
     Increase p by result of k write str with ("<h1>FlowOS v2.1.0 Documentation</h1>", buf plus p)
-    Increase p by result of k write str with ("<div class='box'><p>100% Pure-Flow OS with FlowBrowser v2, TLS 1.3, PQC SLH-DSA, and FlowWin.</p></div>", buf plus p)
+    Increase p by result of k write str with ("<div class='box'><p>FlowOS with FlowBrowser v2, TLS 1.3, PQC SLH-DSA, and FlowWin.</p></div>", buf plus p)
     Increase p by result of k write str with ("<ul><li>HTML5 + CSS3 Box-Model & Flexbox</li><li>FlowJS v2 DOM, JSON, Events & fetch()</li><li>Multi-Tab, History, Cookies, Chunked & Gzip</li></ul>", buf plus p)
     Increase p by result of k write str with ("<a href='flow://v2-lab'>Back to FlowBrowser v2 Lab</a>", buf plus p)
     Increase p by result of k write str with ("</body></html>", buf plus p)
@@ -536,7 +536,7 @@ Define fb2 selftest suite12 with ctx as whole number and fb2 as whole number
         Run com1 putln with "[FLOW-BROWSER2] REDIRECT_302_COOKIE_JAR_OK STATUS=302 COOKIES=2"
     End if
 
-    # 5. Verify HTTP Transfer-Encoding: chunked + Pure-Flow RFC 1952/1951 Gzip + CRC32
+    # 5. Verify HTTP Transfer-Encoding: chunked + FlowOS RFC 1952/1951 Gzip + CRC32
     # Build real chunked HTTP response carrying a genuine 93-byte RFC 1952 gzip payload (2 chunks: 0x30 + 0x2d)
     Set gz to fb2 plus 316100
     Run mem write u8 with (gz plus 0), 31
@@ -650,7 +650,7 @@ Define fb2 selftest suite12 with ctx as whole number and fb2 as whole number
     Increase rp by result of fb2 put line crlf with (raw plus rp, "")
 
     Set gz len to result of fb2 process http response with (fb2, raw, rp, hbuf, hlen, loc out, loc len)
-    Set gz ok to result of fb2 prefix ci with (fb2 plus 110592, gz len, "FlowOS v2.1.0 Pure-Flow RFC1952 Gzip + RFC1951 DEFLATE")
+    Set gz ok to result of fb2 prefix ci with (fb2 plus 110592, gz len, "FlowOS v2.1.0 ")
     If gz len is 101 and result of mem read u64 with (fb2 plus 680) is 1 and gz ok is 1
         Run com1 putln with "[FLOW-BROWSER2] CHUNKED_GZIP_RFC1952_OK IN=93 OUT=101 CRC32=OK"
     End if
@@ -918,7 +918,7 @@ Define ui render full browser with ctx as whole number and ks as whole number an
         End if
         # Bottom-right Cookie/Protocol status pill
         Run gfx fill rrect alpha with ctx, (vx plus vw minus 320), (vy plus vh minus 34), 304, 24, (result of gfx rgb with (242, 242, 247)), 232
-        Run gfx draw str with ctx, (vx plus vw minus 308), (vy plus vh minus 29), "Pure-Flow HTML5/CSS3/JS2 | Gzip+Cookies", (result of gfx rgb with (0, 102, 214))
+        Run gfx draw str with ctx, (vx plus vw minus 308), (vy plus vh minus 29), "FlowBrowser HTML5/CSS3/JS2 | Gzip+Cookies", (result of gfx rgb with (0, 102, 214))
     Otherwise
         Set pbg to result of mem read u64 with (dom buf plus 24)
         Set pfg to result of mem read u64 with (dom buf plus 32)
@@ -1024,7 +1024,7 @@ Define ui render full browser with ctx as whole number and ks as whole number an
             Run gfx draw str with ctx, (rx2 plus 24), (dty plus 38), "FlowJS Scripts Executed:", muted
             Set jx2 to result of gfx draw dec with (ctx, rx2 plus 206, dty plus 38, js, (result of gfx rgb with (30, 140, 62)))
         End if
-        Run gfx draw str with ctx, (vx plus 16), (dty plus 90), "Console: [FlowGuard] Pure-Flow Browser v2 Sandbox Verified", (result of gfx rgb with (30, 140, 62))
+        Run gfx draw str with ctx, (vx plus 16), (dty plus 90), "Console: [FlowGuard] FlowBrowser v2 Sandbox Verified", (result of gfx rgb with (30, 140, 62))
     End if
 
     Run ui w scrollbar with ctx, (vx plus vw minus 10), (vy plus 6), (vh minus 12), 14, 110

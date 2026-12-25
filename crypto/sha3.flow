@@ -1,5 +1,5 @@
-# Pure-Flow NIST FIPS 202: Keccak-f[1600], SHA3-256, SHA3-512, SHAKE128, SHAKE256
-# 100% freestanding pure Flow (zero C, zero Rust, zero heap allocation).
+# FlowOS NIST FIPS 202: Keccak-f[1600], SHA3-256, SHA3-512, SHAKE128, SHAKE256
+# Freestanding FlowOS native (zero C, zero Rust, zero heap allocation).
 # Scratch layout (512 bytes at scratch ptr):
 #   +0..199   : 25 x u64 Keccak state (200 bytes)
 #   +200..239 : 5 x u64 C[5] / B[5] temp (40 bytes)

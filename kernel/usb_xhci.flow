@@ -1,5 +1,5 @@
-# Pure-Flow Bare-Metal USB xHCI Host Controller & HID Boot-Protocol Driver
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS Bare-Metal USB xHCI Host Controller & HID Boot-Protocol Driver
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 #
 # Memory layout at xhci_base (64 KiB, 4096-byte aligned):
 #   +0      : xhci_ok (1 if controller initialized)
@@ -143,8 +143,51 @@ Define xhci init with xst as whole number returning whole number
     End if
 
     Set caplen to result of mem read u8 with (mmio)
+    If caplen is 0 or caplen is 255
+        Return 0
+    End if
     Set hcs1 to result of mem read u32 with (mmio plus 4)
     Set hcs2 to result of mem read u32 with (mmio plus 8)
+    If hcs1 is 4294967295
+        Return 0
+    End if
+    # Perform Intel xHCI USBLEGSUP BIOS-to-OS handoff if extended capabilities present
+    Set hcc1 to result of mem read u32 with (mmio plus 16)
+    Set xecp to result of bshl with (result of bshr with (hcc1, 16), 2)
+    If xecp is not 0
+        Set eoff to xecp
+        Set ecnt to 0
+        While ecnt is below 16 and eoff is not 0
+            Set ecap to result of mem read u32 with (mmio plus eoff)
+            If ecap is 4294967295
+                Break
+            End if
+            Set cid to result of band with (ecap, 255)
+            If cid is 1
+                If result of band with (ecap, 65536) is not 0
+                    Run mem write u32 with (mmio plus eoff), (result of bor with (ecap, 16777216))
+                    Set hw to 0
+                    While hw is below 50000
+                        If result of band with (result of mem read u32 with (mmio plus eoff), 65536) is 0
+                            Break
+                        End if
+                        Run cpu pause
+                        Increase hw by 1
+                    End while
+                    If result of band with (result of mem read u32 with (mmio plus eoff), 65536) is not 0
+                        Return 0
+                    End if
+                End if
+                Break
+            End if
+            Set nxt to result of bshl with (result of band with (result of bshr with (ecap, 8), 255), 2)
+            If nxt is 0
+                Break
+            End if
+            Increase eoff by nxt
+            Increase ecnt by 1
+        End while
+    End if
     Set max slots to result of band with (hcs1, 255)
     Set max ports to result of band with (result of bshr with (hcs1, 24), 255)
     If max slots is greater than 16
@@ -173,6 +216,9 @@ Define xhci init with xst as whole number returning whole number
         Run cpu pause
         Increase w by 1
     End while
+    If w is at least 200000
+        Return 0
+    End if
 
     # 2. Halt controller (USBCMD.RS = 0) & wait for USBSTS.HCH (bit 0 = 1)
     Set ucmd to result of mem read u32 with (op base)
@@ -185,6 +231,9 @@ Define xhci init with xst as whole number returning whole number
         Run cpu pause
         Increase w by 1
     End while
+    If w is at least 200000
+        Return 0
+    End if
 
     # 3. Reset controller (USBCMD.HCRST = bit 1 = 2)
     Run mem write u32 with op base, 2
@@ -198,16 +247,19 @@ Define xhci init with xst as whole number returning whole number
         Run cpu pause
         Increase w by 1
     End while
+    If w is at least 300000
+        Return 0
+    End if
 
     # 4. Program CONFIG (MaxSlotsEn) & DCBAAP
     Run mem write u32 with (op base plus 56), max slots
     Set dcbaa to xst plus 4096
-    # Setup Scratchpad Buffers if HCSPARAMS2 requests them
+    # Setup Scratchpad Buffers if HCSPARAMS2 requests them (bail safely if >12 pages exceed 64 KiB xst buffer)
     Set sp lo to result of band with (result of bshr with (hcs2, 27), 31)
     Set sp hi to result of band with (result of bshr with (hcs2, 21), 31)
     Set max sp to result of bor with (result of bshl with (sp hi, 5), sp lo)
-    If max sp is greater than 8
-        Set max sp to 8
+    If max sp is greater than 12
+        Return 0
     End if
     If max sp is greater than 0
         Set sp arr to xst plus 6144

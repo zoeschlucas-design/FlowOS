@@ -9,8 +9,8 @@ FACES = [
 OUT_PATH = "/workspace/flowos/shared/flow_font.flow"
 
 lines = []
-lines.append("# Pure-Flow Smooth Anti-Aliased Proportional Sans-Serif Font (Pretendard Medium 13px + SemiBold 18px)")
-lines.append("# 100% Pure Flow — 4-bit smooth alpha (16 anti-aliasing levels).")
+lines.append("# FlowOS Smooth Anti-Aliased Proportional Sans-Serif Font (Pretendard Medium 13px + SemiBold 18px)")
+lines.append("# FlowOS Native — 4-bit smooth alpha (16 anti-aliasing levels).")
 lines.append("")
 lines.append("Define flow font unpack chunk with dst as whole number and off as whole number and s as text")
 lines.append("    Set n to length of s")

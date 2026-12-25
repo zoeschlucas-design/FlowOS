@@ -5,7 +5,7 @@
 #   - Lossless FlowIMG compression + XChaCha20-Poly1305 encryption in VaultFS
 #     (persisted across cold reboots at VaultFS disk LBA 256..279)
 #   - Integrated with Settings -> Appearance (Upload/Import modal) & FlowMedia
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # ==============================================================================
 # wpm_st layout at bss + 8323072 (64 KiB):
 #   +0    : has_custom      (0 or 1)
@@ -240,7 +240,7 @@ Define wpm gen sample photo with rgb as whole number and idx as whole number
     End while
 End definition
 
-# Real Pure-Flow 24-bit Uncompressed BMP Decoder -> 160x100 RGB buffer
+# Real FlowOS 24-bit Uncompressed BMP Decoder -> 160x100 RGB buffer
 Define wpm decode bmp with src as whole number and slen as whole number and rgb out as whole number returning whole number
     If slen is below 54
         Return 0
@@ -280,7 +280,7 @@ Define wpm decode bmp with src as whole number and slen as whole number and rgb 
     Return 1
 End definition
 
-# Real Pure-Flow Binary PPM (P6) Decoder -> 160x100 RGB buffer
+# Real FlowOS Binary PPM (P6) Decoder -> 160x100 RGB buffer
 Define wpm decode ppm with src as whole number and slen as whole number and rgb out as whole number returning whole number
     If slen is below 16
         Return 0

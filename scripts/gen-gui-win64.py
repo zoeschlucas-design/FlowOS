@@ -151,11 +151,11 @@ def build_rdata():
         "reg_subkey": b"Software\\FlowOS\\Demo\x00",
         "reg_val_engine": b"Engine\x00",
         "reg_val_build": b"Build\x00",
-        "reg_data_engine": b"FlowWin GUI v1.5.0 (Pure Flow)\x00",
+        "reg_data_engine": b"FlowWin GUI v1.5.0 (FlowOS)\x00",
         "cls_name": b"FlowWinGuiDemoClass\x00",
         "win_title": b"FlowWin GUI - Native Win32 App\x00",
         "hdr_title": b"FlowWin GUI v1.5.0  |  Native Windows x86-64 PE32+ App\x00",
-        "line1": b"Win32 Subsystem: USER32.dll + GDI32.dll + ADVAPI32.dll (100% Pure Flow)\x00",
+        "line1": b"Win32 Subsystem: USER32.dll + GDI32.dll + ADVAPI32.dll (FlowWin)\x00",
         "line2": b"Window Callback: WndProc(WM_CREATE, WM_PAINT) via MS-x64 ABI Thunks\x00",
         "line3": b"Registry Key: HKCU\\Software\\FlowOS\\Demo -> Engine (Live Readback):\x00",
         "line4": b"Encrypted Hive: VaultFS XChaCha20-Poly1305 Persistent Storage Active\x00",
@@ -340,7 +340,7 @@ def build_text(iat_rvas, str_rvas, str_lens):
     mov_stack_rax(0x40)                   # lpdwDisposition = &dwDisp
     a.call_iat("RegCreateKeyExA")
 
-    # 3. RegSetValueExA(hKey, "Engine", 0, REG_SZ(1), "FlowWin GUI v1.5.0 (Pure Flow)", len+1)
+    # 3. RegSetValueExA(hKey, "Engine", 0, REG_SZ(1), "FlowWin GUI v1.5.0 (FlowOS)", len+1)
     mov_rcx_stack(0x80)
     a.lea_rva(0x15, 0x48, str_rvas["reg_val_engine"])  # rdx
     xor_r8d_r8d()

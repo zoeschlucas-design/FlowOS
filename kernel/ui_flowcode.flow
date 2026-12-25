@@ -1,5 +1,5 @@
 # ==============================================================================
-# FlowOS v0.8 — FlowCode Native Pure-Flow VS Code-Style IDE
+# FlowOS v0.8 — FlowCode Native FlowOS VS Code-Style IDE
 #   - Crystal Liquid Glass title bar + crisp dark obsidian editor pane
 #   - Left Activity Bar (Explorer, Search, Flow Compiler, Fort Knox Signer, Stdlib)
 #   - VaultFS .flow File Explorer Sidebar (hello.flow, math_demo.flow, stdlib/core.flow)
@@ -7,7 +7,7 @@
 #     token-by-token Flow Syntax Highlighting (keywords, strings, comments, numbers)
 #   - Bottom Integrated Terminal / Problems / Output showing live compiler stdout
 #   - Command Palette (Cmd+Shift+P) overlay + One-Click Compile & Run / Sign & Run
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # ==============================================================================
 
 # Check if word [ptr..ptr+len) is a Flow keyword
@@ -265,7 +265,7 @@ Define ui render flowcode app with ctx as whole number and ks as whole number
     Run gfx draw str with ctx, (ex plus 14), (ty plus 6), "TERMINAL", white
     Run gfx draw str with ctx, (ex plus 114), (ty plus 6), "PROBLEMS (0)", muted
     Run gfx draw str with ctx, (ex plus 236), (ty plus 6), "OUTPUT", muted
-    Run gfx draw str with ctx, (ex plus 318), (ty plus 6), "FLOWC PURE-FLOW COMPILER", green
+    Run gfx draw str with ctx, (ex plus 318), (ty plus 6), "FLOWC NATIVE COMPILER", green
 
     # Render real captured stdout lines from FlowVM!
     Set oi to 0
@@ -289,7 +289,7 @@ Define ui render flowcode app with ctx as whole number and ks as whole number
     # Bottom IDE Status Bar (22px)
     Set sby to wy plus wh minus 22
     Run gfx fill rect with ctx, wx, sby, ww, 22, (result of gfx rgb with (32, 82, 198))
-    Run gfx draw str with ctx, (wx plus 14), (sby plus 3), "main*  |  0 Errors, 0 Warnings  |  FlowVM Pure-Flow Embedded Compiler", white
+    Run gfx draw str with ctx, (wx plus 14), (sby plus 3), "main*  |  0 Errors, 0 Warnings  |  FlowVM Embedded Compiler", white
     Run gfx draw str with ctx, (wx plus ww minus 270), (sby plus 3), "Flow v1.0  |  UTF-8  |  SLH-DSA Dev Key", white
 
     # Optional Command Palette (Cmd+Shift+P) Overlay

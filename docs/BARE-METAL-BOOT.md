@@ -6,7 +6,7 @@ FlowOS `build/flowos.img` is a **genuine GPT-partitioned UEFI bootable disk imag
 - **Partition Table:** Standard GUID Partition Table (GPT) with Protective MBR
 - **Partition 1:** EFI System Partition (`C12A7328-F81F-11D2-BA4B-00A0C93EC93B`), FAT32, 62 MiB
 - **Boot Files:**
-  - `/EFI/BOOT/BOOTX64.EFI` — 100% Pure-Flow UEFI Bootloader (verifies SLH-DSA-SHAKE-128f signature before booting)
+  - `/EFI/BOOT/BOOTX64.EFI` — FlowOS Native UEFI Bootloader (verifies SLH-DSA-SHAKE-128f signature before booting)
   - `/EFI/FLOWOS/KERNEL.ELF` & `/EFI/FLOWOS/KERNEL.SIG` (plus root copies `/KERNEL.ELF` & `/KERNEL.SIG`)
 
 ---
@@ -68,7 +68,7 @@ You will see the **Flow BIOS Portable** screen verify the SLH-DSA-SHAKE-128f ker
 
 ## Step 4: Connect Your iPhone USB Hotspot
 
-FlowOS v1.0 includes a built-in pure-Flow **Apple iPhone USB Tethering (`ipheth`, VID `0x05AC`) + USB CDC-ECM + RFC 2131 DHCPv4** driver:
+FlowOS v1.0 includes a built-in FlowOS **Apple iPhone USB Tethering (`ipheth`, VID `0x05AC`) + USB CDC-ECM + RFC 2131 DHCPv4** driver:
 
 1. Connect your iPhone to a USB port on the computer with a Lightning or USB-C cable.
 2. Unlock your iPhone and tap **"Trust This Computer"** if prompted.
@@ -116,7 +116,7 @@ Target: Intel Xeon D-2143IT (8 cores / 16 threads), 64 GB DDR4 ECC, 960 GB M.2 S
 
 ## Installing FlowOS v1.3.0 Permanently onto an Internal SSD (Unplugged USB)
 
-FlowOS v1.3.0 includes a 100% pure-Flow **Bare-Metal Disk Installer & GPT Partition Manager** (`kernel/gpt_installer.flow` + `kernel/ui_installer.flow`):
+FlowOS v1.3.0 includes a FlowOS Native **Bare-Metal Disk Installer & GPT Partition Manager** (`kernel/gpt_installer.flow` + `kernel/ui_installer.flow`):
 
 1. **Boot the Live USB:** Flash `flowos.img` onto a USB drive and boot via UEFI (on Lenovo ThinkSystem SE350 / Pixel, press **F12** at POST and select the UEFI USB device).
 2. **Open the Disk Installer:**
@@ -130,6 +130,6 @@ FlowOS v1.3.0 includes a 100% pure-Flow **Bare-Metal Disk Installer & GPT Partit
    - Use **Delete Partition** or **New Partition** to manage individual GPT entries (Primary & Backup GPT headers and IEEE 802.3 CRC32 checksums are updated automatically).
    - Click **Install FlowOS** to open the mandatory destructive-write confirmation modal, then click **Confirm Erase** to:
      - Write a standards-compliant **Protective MBR + Primary/Backup GPT** with valid IEEE 802.3 CRC32 checksums:
-       - **Partition 1 (`EF00` `FlowOS ESP`, 64 MiB, LBA 2048):** Formatted in pure Flow as **FAT32** containing `/EFI/BOOT/BOOTX64.EFI`, `/EFI/FLOWOS/KERNEL.ELF`, `/EFI/FLOWOS/KERNEL.SIG`, `/KERNEL.ELF`, and `/KERNEL.SIG`.
+       - **Partition 1 (`EF00` `FlowOS ESP`, 64 MiB, LBA 2048):** Formatted in FlowOS as **FAT32** containing `/EFI/BOOT/BOOTX64.EFI`, `/EFI/FLOWOS/KERNEL.ELF`, `/EFI/FLOWOS/KERNEL.SIG`, `/KERNEL.ELF`, and `/KERNEL.SIG`.
        - **Partition 2 (`FlowOS VaultFS`, remaining disk space):** Initialized with an encrypted **XChaCha20-Poly1305 VaultFS v3** superblock.
 5. **Unplug USB & Cold-Boot Standalone:** When **Installation Complete - Remove USB drive and restart** appears at 100%, power off, unplug the USB stick, and boot directly from the internal SSD!

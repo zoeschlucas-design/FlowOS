@@ -1,4 +1,4 @@
-# Pure-Flow Post-Quantum Cryptography Verification & Kernel Signing Tool
+# FlowOS Post-Quantum Cryptography Verification & Kernel Signing Tool
 # Compiled natively with flowc_native (zero C, zero Rust, zero Python).
 # Modes (stdin line 1):
 #   "test" -> runs NIST FIPS 202, RFC 8439, NIST FIPS 203, NIST FIPS 205 test suite

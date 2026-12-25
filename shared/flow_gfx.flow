@@ -1,4 +1,4 @@
-# Pure-Flow Freestanding Serial & 32-bit BGRA Graphics Engine
+# FlowOS Freestanding Serial & 32-bit BGRA Graphics Engine
 # Shared by both BOOTX64.EFI (Flow BIOS Portable) and KERNEL.ELF (FlowOS Kernel).
 # Context struct (64 bytes at ctx):
 #   +0  : draw_buf (backbuffer or direct fb)
@@ -11,8 +11,11 @@
 
 Define com1 putc with ch as whole number
     Set tries to 0
-    While tries is below 100000
+    While tries is below 4000
         Set lsr to result of port inb with (1021)
+        If lsr is 0 or lsr is 255
+            Return
+        End if
         If result of band with (lsr, 32) is not 0
             Break
         End if
@@ -701,7 +704,7 @@ End definition
 Define gfx present with ctx as whole number
     Set src to result of mem read u64 with (ctx plus 0)
     Set dst to result of mem read u64 with (ctx plus 8)
-    If src is dst
+    If dst is 0 or src is dst
         Return
     End if
     Set w to result of mem read u64 with (ctx plus 16)

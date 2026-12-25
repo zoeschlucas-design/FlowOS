@@ -420,7 +420,7 @@ def build_host_exe(out_path):
         "tab_txt": b"FlowOS v2.0.0 - Chromium",
         "url_txt": b"https://flowos.local/chromium-sandbox  [DPAPI + ShMem + IOCP]",
         "hero_t1": b"FlowWin v2.0.0  -  Chromium-Class Win32 Architecture",
-        "hero_t2": b"Multi-Process Browser Host + Sandboxed Renderer (100% Pure Flow)",
+        "hero_t2": b"Multi-Process Browser Host + Sandboxed Renderer (FlowWin)",
         "hero_t3": b"240 Win32 APIs across 19 DLLs  |  0 Static .bss Growth",
         "c1_h": b"Sandbox Job + Token",
         "c1_b": b"CREND64.EXE isolated",

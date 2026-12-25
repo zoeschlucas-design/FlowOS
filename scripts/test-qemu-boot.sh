@@ -25,7 +25,7 @@ import hashlib, hmac, http.server, os, socket, socketserver, struct, subprocess,
 # --- 1. Local HTTP/1.1 Server (127.0.0.1:18080) ---
 HTML_HTTP = b"""<html><head><title>FlowOS Live Web</title></head><body>
 <h1>FlowOS Live Web Page (HTTP 200 OK)</h1>
-<p>Fetched directly over 100% Pure-Flow Intel e1000 NIC!</p>
+<p>Fetched directly over FlowOS Native Intel e1000 NIC!</p>
 <p>Stack: PCI -> Intel e1000 -> ARP -> IPv4 -> TCP -> HTTP</p>
 <p>FlowGuard Net Filter: CLEAN (0 scripts, 0 threats)</p>
 <h2>Zoesch Technologies - FlowBrowser v0.3</h2>
@@ -71,7 +71,7 @@ def run_dns():
         sock.sendto(hdr + question + ans, addr)
 
 # --- 3. Local PQC-Hybrid TLS 1.3 Server (127.0.0.1:18443) ---
-# Exact RFC 8439 ChaCha20-Poly1305 + RFC 5869 HKDF-SHA256 + NIST FIPS 203 ML-KEM-768 (via pure-Flow pqc_tool)
+# Exact RFC 8439 ChaCha20-Poly1305 + RFC 5869 HKDF-SHA256 + NIST FIPS 203 ML-KEM-768 (via FlowOS pqc_tool)
 def rotl32(v, c):
     return ((v << c) & 0xffffffff) | (v >> (32 - c))
 
@@ -152,7 +152,7 @@ HTML_HTTPS = (
     b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n"
     b"<html><head><title>FlowOS PQC-TLS 1.3</title></head><body>"
     b"<h1>FlowOS Quantum-Safe Web (HTTPS 200 OK)</h1>"
-    b"<p>Encrypted end-to-end with 100% Pure-Flow PQC-TLS 1.3!</p>"
+    b"<p>Encrypted end-to-end with FlowOS Native PQC-TLS 1.3!</p>"
     b"<p>Key Exchange: NIST FIPS 203 ML-KEM-768 (1184B ek / 1088B ct)</p>"
     b"<p>Key Schedule: NIST SHA-256 + RFC 5869 HKDF-SHA256</p>"
     b"<p>Record AEAD: RFC 8439 ChaCha20-Poly1305 (Authenticated)</p>"
@@ -640,7 +640,7 @@ if os.path.exists("build/verify/flow-settings-v13.ppm"):
     Image.open("build/verify/flow-settings-v13.ppm").save("docs/verification/flow-settings-system-about.png")
     print("Saved docs/verification/flow-settings-system-about.png")
 
-# Run real pure-Flow Bare-Metal Disk Installer onto blank 128 MiB AHCI SATA SSD
+# Run real FlowOS Bare-Metal Disk Installer onto blank 128 MiB AHCI SATA SSD
 type_cmd("install-disk auto confirm")
 wait_marker("[FLOW-INSTALL] DISK_INSTALL_OK", 120.0)
 time.sleep(0.5)
@@ -696,7 +696,7 @@ for m in \
 do
     grep -Fq "$m" "$SERIAL5B" || { echo "FAIL: Suite 5B (USB-detached SSD boot) missing $m"; cat "$SERIAL5B"; exit 1; }
 done
-echo "PASS: Suite 5 verified Pure-Flow GPT + FAT32 ESP install, sgdisk -v zero errors, and USB-DETACHED standalone AHCI SSD cold boot!"
+echo "PASS: Suite 5 verified FlowOS GPT + FAT32 ESP install, sgdisk -v zero errors, and USB-DETACHED standalone AHCI SSD cold boot!"
 echo "=== SUITE 5B (USB-DETACHED INSTALLED SSD BOOT) SERIAL LOG ==="
 cat "$SERIAL5B"
 
@@ -1488,7 +1488,7 @@ echo "=== SUITE 11 (FLOWWIN CHROMIUM-CLASS) SERIAL LOG ==="
 grep -E '\[FLOW-WIN' "$SERIAL11"
 
 # ==============================================================================
-# SUITE 12: FlowOS v2.1.0 FlowBrowser v2 (100% Pure Flow)
+# SUITE 12: FlowOS v2.1.0 FlowBrowser v2 (FlowOS)
 #           HTML5/CSS3 box-model + flex layout, DOM + FlowJS v2 mutation,
 #           multi-tab / back-forward history / bookmarks, HTTP 302 redirect +
 #           cookie jar, chunked transfer + RFC 1952/1951 gzip + CRC32,
@@ -1610,14 +1610,14 @@ echo "=== SUITE 12 (FLOWBROWSER v2) SERIAL LOG ==="
 grep -E '\[FLOW-BROWSER2\]|SETTINGS_SYSTEM_ABOUT' "$SERIAL12"
 
 # ==============================================================================
-# SUITE 13: FlowOS v2.2.0 FlowBench (100% Pure Flow OS Benchmark Suite)
+# SUITE 13: FlowOS v2.2.1 FlowBench (FlowOS Native OS Benchmark Suite)
 #           Calibrated PIT Ch2 TSC, Cold Boot Time, CPU Integer (Sieve 1M + 50M ALU),
 #           SHA-256, SHA3-256, XChaCha20-Poly1305, Memory BW & Pointer-Chase Latency,
 #           Strictly Read-Only Storage (AHCI), 2D Fill + 3D FlowDX Gouraud,
 #           Composite Score & flowbench-flowos.json. Screenshots: flow-bench.png
-#           and Settings -> System -> About (v2.2.0).
+#           and Settings -> System -> About (v2.2.1).
 # ==============================================================================
-echo "=== [SUITE 13/13] Verifying FlowBench v2.2.0 (Calibrated TSC + 7 Benchmark Workloads + JSON + Liquid Glass UI) ==="
+echo "=== [SUITE 13/13] Verifying FlowBench v2.2.1 (Calibrated TSC + 7 Benchmark Workloads + JSON + Liquid Glass UI) ==="
 SERIAL13="build/verify/serial-bench.log"
 MON_SOCK13="/tmp/flowos-mon13-$$.sock"
 rm -f "$SERIAL13" "$MON_SOCK13" build/verify/flow-bench.ppm build/verify/flow-settings-v22.ppm build/verify/bench-sata.img
@@ -1736,9 +1736,9 @@ done
 test -s docs/verification/flow-bench.png || { echo "FAIL: Suite 13 flow-bench.png missing"; exit 1; }
 test -s docs/verification/flow-settings-system-about.png || { echo "FAIL: Suite 13 flow-settings-system-about.png missing"; exit 1; }
 
-echo "PASS: Suite 13 verified FlowBench v2.2.0 (Calibrated TSC + 7 Real Workloads + JSON + Liquid Glass UI)!"
+echo "PASS: Suite 13 verified FlowBench v2.2.1 (Calibrated TSC + 7 Real Workloads + JSON + Liquid Glass UI)!"
 echo "=== SUITE 13 (FLOWBENCH) SERIAL LOG ==="
 grep -E '\[FLOW-BENCH\]|SETTINGS_SYSTEM_ABOUT' "$SERIAL13"
 
-echo "ALL 13 PURE-FLOW FLOWOS v2.2.0 VERIFICATION SUITES PASSED!"
+echo "ALL 13 FLOWOS v2.2.1 VERIFICATION SUITES PASSED!"
 

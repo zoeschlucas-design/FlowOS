@@ -1,5 +1,5 @@
-# Pure-Flow FlowWin Core v1.4.0 — Win32 / NTDLL / MSVCRT / UCRTBASE API Subsystem
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS FlowWin Core v1.4.0 — Win32 / NTDLL / MSVCRT / UCRTBASE API Subsystem
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # Zero static .bss growth: all state lives in PMM-allocated fw_st (256 KiB = 64 pages).
 #
 # fw_st memory layout (262144 bytes = 64 x 4 KiB PMM pages):
@@ -1022,7 +1022,7 @@ Define fw api printf with fw st as whole number and ctx as whole number returnin
     Return olen
 End definition
 
-# Main pure-Flow Win32 API dispatcher (reads MS-x64 args from ctx, writes return value to ctx->win_rax)
+# Main FlowOS Win32 API dispatcher (reads MS-x64 args from ctx, writes return value to ctx->win_rax)
 Define fw api dispatch with fw st as whole number and ctx as whole number and api id as whole number
     Set rcx to result of mem read u64 with (ctx plus 80)
     Set rdx to result of mem read u64 with (ctx plus 88)

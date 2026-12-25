@@ -1,6 +1,6 @@
 # ==============================================================================
-# Pure-Flow FlowDX v1.6.0 — Direct3D 11 (d3d11.dll) + DXGI (dxgi.dll)
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS FlowDX v1.6.0 — Direct3D 11 (d3d11.dll) + DXGI (dxgi.dll)
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # Zero static .bss growth: 64 KiB control/COM state + SwapChain backbuffer
 # allocated dynamically via UEFI PMM.
 #

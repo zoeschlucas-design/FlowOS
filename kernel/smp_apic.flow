@@ -1,5 +1,5 @@
-# Pure-Flow ACPI MADT + Local APIC + Multicore SMP Driver
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS ACPI MADT + Local APIC + Multicore SMP Driver
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 #
 # Discovers all CPU cores via ACPI MADT (APIC table), enables BSP Local APIC,
 # installs a real 16-bit -> 32-bit -> 64-bit AP trampoline at 0x8000 (SIPI vector 0x08),
@@ -31,6 +31,34 @@ Define smp delay spin with loops as whole number
     While i is below loops
         Run cpu pause
         Increase i by 1
+    End while
+End definition
+
+Define smp emit rdmsr thunk with dst as whole number
+    # mov ecx, edi (89 F9); rdmsr (0F 32); shl rdx, 32 (48 C1 E2 20); or rax, rdx (48 09 D0); ret (C3)
+    Set p to 0
+    Set p to result of r3 emit u8 with (dst, p, 137)
+    Set p to result of r3 emit u8 with (dst, p, 249)
+    Set p to result of r3 emit u8 with (dst, p, 15)
+    Set p to result of r3 emit u8 with (dst, p, 50)
+    Set p to result of r3 emit u8 with (dst, p, 72)
+    Set p to result of r3 emit u8 with (dst, p, 193)
+    Set p to result of r3 emit u8 with (dst, p, 226)
+    Set p to result of r3 emit u8 with (dst, p, 32)
+    Set p to result of r3 emit u8 with (dst, p, 72)
+    Set p to result of r3 emit u8 with (dst, p, 9)
+    Set p to result of r3 emit u8 with (dst, p, 208)
+    Set p to result of r3 emit u8 with (dst, p, 195)
+End definition
+
+Define smp wait icr with lapic as whole number
+    Set w to 0
+    While w is below 50000
+        If result of band with (result of mem read u32 with (lapic plus 768), 4096) is 0
+            Return
+        End if
+        Run cpu pause
+        Increase w by 1
     End while
 End definition
 
@@ -267,6 +295,36 @@ Define smp init with smp st as whole number and boot info as whole number and pm
         Run mem write u32 with (smp st plus 64), 0
     End if
 
+    # Check IA32_APIC_BASE MSR (0x1B = 27): bit 11 = APIC Global Enable, bit 10 = x2APIC Mode.
+    # On Xeon D servers booted in x2APIC mode, touching xAPIC MMIO (0xFEE00000) triggers #GP!
+    Set thk to smp st plus 512
+    Run smp emit rdmsr thunk with thk
+    Set apic msr to result of call ptr1 with (thk, 27)
+    Set apic en to result of band with (result of bshr with (apic msr, 11), 1)
+    Set x2apic to result of band with (result of bshr with (apic msr, 10), 1)
+    If apic en is 0 or x2apic is 1
+        Run mem write u64 with (smp st plus 0), 1
+        Run mem write u64 with (smp st plus 8), lapic
+        Run mem write u64 with (smp st plus 16), ncpus
+        Run mem write u64 with (smp st plus 24), 1
+        Run mem write u64 with (smp st plus 32), 0
+        Run com1 puts with "[FLOW-SMP] X2APIC_ACTIVE_SKIP_MMIO CPUS_DETECTED="
+        Run com1 put dec with ncpus
+        Run com1 putln with ""
+        Run com1 puts with "[FLOW-SMP] ACPI_MADT_OK CPUS_DETECTED="
+        Run com1 put dec with ncpus
+        Run com1 puts with " LAPIC="
+        Run smp put hex32 with lapic
+        Run com1 putln with ""
+        Run com1 puts with "[FLOW-SMP] CORES_ONLINE=1/"
+        Run com1 put dec with ncpus
+        Run com1 putln with " SMP_ACTIVE_OK"
+        Return 1
+    End if
+
+    # Ensure LAPIC MMIO page is identity-mapped before accessing
+    Set lapic ok to result of pmm map huge with (pmm st, lapic)
+
     # Enable BSP Local APIC: SVR (+0xF0 = 240) = 0x1FF (511)
     Run mem write u32 with (lapic plus 240), 511
     Set bsp id to result of band with (result of bshr with (result of mem read u32 with (lapic plus 32), 24), 255)
@@ -299,11 +357,13 @@ Define smp init with smp st as whole number and boot info as whole number and pm
                     Run mem write u64 with 36640, 0
 
                     # Send INIT IPI (Level Assert = 0x00004500 = 17664)
+                    Run smp wait icr with lapic
                     Run mem write u32 with (lapic plus 784), (result of bshl with (target id, 24))
                     Run mem write u32 with (lapic plus 768), 17664
                     Run smp delay spin with 50000
 
                     # Send SIPI #1 (Vector 0x08 -> 0x8000: 0x00004608 = 17928)
+                    Run smp wait icr with lapic
                     Run mem write u32 with (lapic plus 784), (result of bshl with (target id, 24))
                     Run mem write u32 with (lapic plus 768), 17928
                     Set w1 to 0

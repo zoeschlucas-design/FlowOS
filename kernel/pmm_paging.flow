@@ -1,5 +1,5 @@
-# Pure-Flow Dynamic UEFI Physical Memory Manager (PMM) & >4 GiB 4-Level Paging
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS Dynamic UEFI Physical Memory Manager (PMM) & >4 GiB 4-Level Paging
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 #
 # Supports 512 MiB QEMU up to 64 GiB+ ECC RAM on Lenovo ThinkSystem SE350 (Pixel).
 # State at pmm_st (bss + 0x738000 = 7569408, 8 KiB):
@@ -135,12 +135,16 @@ Define pmm install dynamic paging with pmm st as whole number returning whole nu
 
     Run mem write u64 with (pmm st plus 48), pml4
 
-    # Map GOP framebuffer (if above the RAM ceiling) and every PCI memory BAR
+    # Map GOP framebuffer (clamped <= 32 MiB), Local APIC (0xFEE00000), and high 64-bit PCI MMIO BARs
     Set fb b to result of mem read u64 with (pmm st plus 88)
     Set fb n to result of mem read u64 with (pmm st plus 96)
+    If fb n is greater than 33554432
+        Set fb n to 33554432
+    End if
     If fb b is not 0 and fb n is not 0
         Set fb mapped to result of pmm map range with (pmm st, fb b, fb n)
     End if
+    Set lapic mapped to result of pmm map huge with (pmm st, 4276092928)
     Set bars to result of pmm map all pci bars with (pmm st)
     Run mem write u64 with (pmm st plus 104), bars
 
@@ -177,7 +181,7 @@ Define pmm map huge with pmm st as whole number and phys as whole number returni
     Set i2 to result of band with (result of bshr with (base2m, 21), 511)
     Set e4 to result of mem read u64 with (pml4 plus i4 multiplied by 8)
     If result of band with (e4, 1) is 0
-        Set npdpt to result of pmm alloc page with (pmm st)
+        Set npdpt to result of pmm alloc contiguous with (pmm st, 1)
         If npdpt is 0
             Return 0
         End if
@@ -187,7 +191,7 @@ Define pmm map huge with pmm st as whole number and phys as whole number returni
     Set pdpt to result of band with (e4, 4503599627366400)
     Set e3 to result of mem read u64 with (pdpt plus i3 multiplied by 8)
     If result of band with (e3, 1) is 0
-        Set npd to result of pmm alloc page with (pmm st)
+        Set npd to result of pmm alloc contiguous with (pmm st, 1)
         If npd is 0
             Return 0
         End if
@@ -225,49 +229,35 @@ Define pmm map range with pmm st as whole number and base as whole number and le
     Return n
 End definition
 
-# Probe a PCI memory BAR size (write all-ones, read back, restore) and identity-map it.
-# is64 = 1 for 64-bit BARs. Returns 1 if a BAR was mapped.
+# Safely identity-map a PCI memory BAR without writing 0xFFFFFFFF to live hardware BARs.
+# Devices below the RAM ceiling are already identity-mapped; high 64-bit MMIO BARs get a safe 16 MiB window.
 Define pmm map pci bar with pmm st as whole number and bus as whole number and dev as whole number and fn as whole number and off as whole number and wide as whole number returning whole number
     Set lo to result of pci read32 with (bus, dev, fn, off)
-    If result of band with (lo, 1) is 1
+    If lo is 4294967295 or result of band with (lo, 1) is 1
         Return 0
     End if
     Set hi to 0
     If wide is 1
         Set hi to result of pci read32 with (bus, dev, fn, (off plus 4))
+        If hi is 4294967295
+            Return 0
+        End if
     End if
     Set base to result of bor with (result of band with (lo, 4294967280), result of bshl with (hi, 32))
-    Run pci write32 with bus, dev, fn, off, 4294967295
-    Set slo to result of pci read32 with (bus, dev, fn, off)
-    Set shi to 4294967295
-    If wide is 1
-        Run pci write32 with bus, dev, fn, (off plus 4), 4294967295
-        Set shi to result of pci read32 with (bus, dev, fn, (off plus 4))
-        Run pci write32 with bus, dev, fn, (off plus 4), hi
-    End if
-    Run pci write32 with bus, dev, fn, off, lo
-    If base is 0
+    If base is 0 or base is below 0
         Return 0
     End if
-    Set sz to 0
-    If wide is 1
-        Set mask to result of bor with (result of band with (slo, 4294967280), result of bshl with (shi, 32))
-        If mask is not 0
-            Set sz to (result of bxor with (mask, 18446744073709551615)) plus 1
-        End if
-    Otherwise
-        Set mask to result of band with (slo, 4294967280)
-        If mask is not 0
-            Set sz to (result of bxor with (mask, 4294967295)) plus 1
-        End if
-    End if
-    If sz is below 4096
-        Set sz to 4096
-    End if
-    # Guard against absurd sizes (> 16 GiB)
-    If sz is greater than 17179869184
+    # Skip addresses above canonical 48-bit physical ceiling (128 TiB)
+    If base is at least 140737488355328
         Return 0
     End if
+    Set max gb to result of mem read u64 with (pmm st plus 40)
+    Set ceil to result of bshl with (max gb, 30)
+    If base is below ceil
+        Return 1
+    End if
+    # High 64-bit PCIe MMIO BAR above RAM ceiling: map a safe 16 MiB window (8 x 2 MiB pages)
+    Set sz to 16777216
     Set mapped to result of pmm map range with (pmm st, base, sz)
     If base is at least 4294967296
         Run com1 puts with "[FLOW-PMM] MMIO_BAR64_MAPPED BUS="
@@ -295,34 +285,42 @@ Define pmm map all pci bars with pmm st as whole number returning whole number
         Set dev to 0
         While dev is below 32
             Set fn to 0
+            Set mfn to 1
             While fn is below 8
                 Set id to result of pci read32 with (bus, dev, fn, 0)
-                If id is not 4294967295 and id is not 0
-                    Set hdr to result of band with (result of bshr with (result of pci read32 with (bus, dev, fn, 12), 16), 127)
-                    Set nbars to 6
-                    If hdr is 1
-                        Set nbars to 2
-                    Otherwise if hdr is 2
-                        Set nbars to 2
+                If id is 4294967295 or id is 0
+                    If fn is 0
+                        Break
                     End if
-                    Set bi to 0
-                    While bi is below nbars
-                        Set off to 16 plus bi multiplied by 4
-                        Set bv to result of pci read32 with (bus, dev, fn, off)
-                        If result of band with (bv, 1) is 0
-                            Set wide to 0
-                            If result of band with (bv, 6) is 4
-                                Set wide to 1
+                Otherwise
+                    Set hdr raw to result of band with (result of bshr with (result of pci read32 with (bus, dev, fn, 12), 16), 255)
+                    If fn is 0 and result of band with (hdr raw, 128) is 0
+                        Set mfn to 0
+                    End if
+                    Set hdr to result of band with (hdr raw, 127)
+                    If hdr is 0
+                        Set bi to 0
+                        While bi is below 6
+                            Set off to 16 plus bi multiplied by 4
+                            Set bv to result of pci read32 with (bus, dev, fn, off)
+                            If result of band with (bv, 1) is 0
+                                Set wide to 0
+                                If result of band with (bv, 6) is 4
+                                    Set wide to 1
+                                End if
+                                If result of pmm map pci bar with (pmm st, bus, dev, fn, off, wide) is 1
+                                    Increase cnt by 1
+                                End if
+                                If wide is 1
+                                    Increase bi by 1
+                                End if
                             End if
-                            If result of pmm map pci bar with (pmm st, bus, dev, fn, off, wide) is 1
-                                Increase cnt by 1
-                            End if
-                            If wide is 1
-                                Increase bi by 1
-                            End if
-                        End if
-                        Increase bi by 1
-                    End while
+                            Increase bi by 1
+                        End while
+                    End if
+                End if
+                If mfn is 0
+                    Break
                 End if
                 Increase fn by 1
             End while

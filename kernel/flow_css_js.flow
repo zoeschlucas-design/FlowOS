@@ -1,6 +1,6 @@
 # ==============================================================================
-# FlowOS v0.5 — Pure-Flow HTML/DOM + FlowCSS v1 + FlowJS v1 Engine
-# 100% Pure Flow — zero C, zero Rust, zero external libraries.
+# FlowOS v0.5 — FlowOS HTML/DOM + FlowCSS v1 + FlowJS v1 Engine
+# FlowOS Native — zero C, zero Rust, zero external libraries.
 # ==============================================================================
 
 Define fweb lower with ch as whole number returning whole number
@@ -417,7 +417,7 @@ Define fcss apply all with dom buf as whole number
 End definition
 
 # ==============================================================================
-# FlowJS v1 — Pure-Flow JavaScript Interpreter
+# FlowJS v1 — FlowOS JavaScript Interpreter
 # Supports: let/const/var, string & int expressions (+, -, *), if/else,
 #           document.getElementById("...").innerText / .textContent / .style.color / .style.backgroundColor,
 #           console.log(...)

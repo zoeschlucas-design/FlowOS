@@ -1,5 +1,5 @@
-# Pure-Flow Flow BIOS Portable v0.2 (BOOTX64.EFI)
-# 100% Pure Flow — compiled directly by flowc_bare (uefi-pe64), zero C, zero Rust, zero external ASM.
+# FlowOS Flow BIOS Portable v0.2 (BOOTX64.EFI)
+# FlowOS Native — compiled directly by flowc_bare (uefi-pe64), zero C, zero Rust, zero external ASM.
 # Responsibilities:
 #   1. Locate UEFI GOP and set 1024x768 32-bit BGRA framebuffer
 #   2. Read live CPUID vendor, hardware RDRAND/RDSEED entropy, and UEFI memory map
@@ -100,8 +100,8 @@ Define bios render ui with ctx as whole number and ram mb as whole number and ks
         Run gfx hline alpha with ctx, 356, 465, 248, white, 115
 
         # Minimal bottom security badge (clean, consumer-friendly)
-        Run gfx fill circle with ctx, 356, 718, 4, green
-        Run gfx draw str with ctx, 368, 711, "PQC Verified  |  100% Pure Flow  |  Zoesch Technologies", (result of gfx rgb with (240, 246, 255))
+        Run gfx fill circle with ctx, 400, 718, 4, green
+        Run gfx draw str with ctx, 412, 711, "PQC Verified  |  v2.2.1  |  Zoesch Technologies", (result of gfx rgb with (240, 246, 255))
         Run com1 putln with "[FLOW-BIOS] BOOT_SPLASH_RENDERED"
         Run gfx present with ctx
         Return
@@ -509,7 +509,7 @@ Define efi main with image handle as whole number and system table as whole numb
     # Boot attestation: SHA3-256(KERNEL.ELF) + verified SLH-DSA PK
     Run pqc memcpy with (boot info plus 96), ksha, 32
     Run pqc memcpy with (boot info plus 128), pk32, 32
-    # v1.3.0 Boot payload handoff for pure-Flow Bare-Metal Disk Installer
+    # v1.3.0 Boot payload handoff for FlowOS Bare-Metal Disk Installer
     Run mem write u64 with (boot info plus 960), efi buf
     Run mem write u64 with (boot info plus 968), efi size
     Run mem write u64 with (boot info plus 976), kern buf

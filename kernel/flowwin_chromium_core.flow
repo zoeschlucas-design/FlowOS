@@ -1,6 +1,6 @@
 # ==============================================================================
-# Pure-Flow FlowWin Chromium-Class Core Subsystem (v2.0.0 — Milestone 5)
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS FlowWin Chromium-Class Core Subsystem (v2.0.0 — Milestone 5)
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # Zero static .bss growth: 128 KiB (32 PMM pages) allocated dynamically via PMM.
 #
 # Provides:

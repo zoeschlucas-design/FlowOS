@@ -1,7 +1,7 @@
 # ==============================================================================
 # FlowOS v0.6 — Frosted 3D Glass Desktop Shell, Top Menu Bar, Clean Dock w/
 # Hover Tooltips & 3D Trash, OOBE, Lock Screen & Home Screen
-# Elements #2, #4, #5, #12-#16, #23, #39, #50 | 100% Pure Flow
+# Elements #2, #4, #5, #12-#16, #23, #39, #50 | FlowOS Native
 # ==============================================================================
 
 Define ui init wallpaper with wall buf as whole number
@@ -474,7 +474,7 @@ Define ui render oobe with ctx as whole number and ks as whole number and oobe s
     Run ui w progress bar with ctx, 272, 276, 480, 6, (step multiplied by 25), acc id
 
     If step is 1
-        Run gfx draw str with ctx, 272, 304, "Step 1 of 4  —  Pure-Flow Personal OS", (result of ui accent rgb with (acc id))
+        Run gfx draw str with ctx, 272, 304, "Step 1 of 4  —  FlowOS Personal OS", (result of ui accent rgb with (acc id))
         Run gfx draw str with ctx, 272, 336, "Your device is verified with post-quantum SLH-DSA Secure Boot.", white
         Run gfx draw str with ctx, 272, 364, "95 frosted-glass UI components, encrypted VaultFS & live TLS 1.3.", muted
     Otherwise if step is 2

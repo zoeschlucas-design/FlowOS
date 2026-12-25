@@ -5,7 +5,7 @@
 #   - Variables: set/export NAME=VALUE, env, $NAME expansion
 #   - Utilities: echo, cat, grep, wc, head, ls, rm, clear
 #   - Scripts: sh <script.fsh>
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # All shell state lives in ONE dynamic UEFI PMM allocation (24 pages = 96 KiB);
 # zero static .bss growth.
 # ==============================================================================
@@ -991,7 +991,7 @@ Define fsh legacy cmd with sh st as whole number and cp as whole number and cl a
         Return 1
     End if
     If result of fsh bytes match lit with (cp, cl, "win-info") is 1
-        Run fsh out lit with sh st, "FlowWin Core v1.4.0 (100% Pure-Flow Win64 PE32+)"
+        Run fsh out lit with sh st, "FlowWin Core v1.4.0 (Win64 PE32+)"
         Run fsh out lit with sh st, "DLLs: kernel32, ntdll, msvcrt, ucrtbase (43 APIs)"
         Return 1
     End if

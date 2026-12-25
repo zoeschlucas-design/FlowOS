@@ -1,5 +1,5 @@
-# Pure-Flow Lenovo ThinkSystem SE350 (Pixel) Onboard Intel NIC Drivers
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS Lenovo ThinkSystem SE350 (Pixel) Onboard Intel NIC Drivers
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 #
 # Supports:
 #   - Intel I210 / 82576 (igb): PCI 8086:1533, 8086:1536, 8086:1537, 8086:157B, 8086:10C9
@@ -37,6 +37,9 @@ Define igb init hw with pnet st as whole number and pmm st as whole number and b
 
     # Reset controller (CTRL +0x0000 bit 26 RST = 67108864)
     Set ctrl to result of mem read u32 with (bar0 plus 0)
+    If ctrl is 4294967295
+        Return 0
+    End if
     Run mem write u32 with (bar0 plus 0), (result of bor with (ctrl, 67108864))
     Set w to 0
     While w is below 100000

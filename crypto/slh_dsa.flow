@@ -1,5 +1,5 @@
-# Pure-Flow NIST FIPS 205 SLH-DSA-SHAKE-128f (SPHINCS+-SHAKE-128f-simple)
-# 100% freestanding pure Flow (zero C, zero Rust, zero heap allocation).
+# FlowOS NIST FIPS 205 SLH-DSA-SHAKE-128f (SPHINCS+-SHAKE-128f-simple)
+# Freestanding FlowOS native (zero C, zero Rust, zero heap allocation).
 # Parameters: n=16, h=66, d=22, h'=3, a=6, k=33, w=16, len=35, m=34
 # Sizes: PK=32 B, SK=64 B, SIG=17088 B (HashSLH-DSA over 32-byte SHA3-256 message digest)
 # Scratch layout (16384 bytes at scratch ptr):

@@ -1,5 +1,5 @@
 # ==============================================================================
-# FlowOS v0.7 — FlowMedia Native Photo & Video Player (100% Pure Flow)
+# FlowOS v0.7 — FlowMedia Native Photo & Video Player (FlowOS)
 #   - macOS 26 Tahoe Crystal Liquid Glass aesthetic (#FFFFFF canvas + glass HUD)
 #   - Photo Mode: FlowIMG lossless YCoCg-R photos, Zoom (50%-200%), Rotate 90, Fit
 #   - Video Mode: FlowVID inter-frame delta playback + floating Liquid Glass HUD
@@ -343,6 +343,6 @@ Define ui render media app with ctx as whole number and ks as whole number
     Run gfx stroke rrect with ctx, (sx plus 14), (sy plus 468), (sw minus 28), 114, border
     Run gfx fill rrect with ctx, (sx plus 26), (sy plus 482), 220, 32, blue
     Run gfx draw str with ctx, (sx plus 58), (sy plus 490), "Bit-Exact Verified OK", white
-    Run gfx draw str with ctx, (sx plus 26), (sy plus 526), "100% Pure-Flow Decoder", dark
+    Run gfx draw str with ctx, (sx plus 26), (sy plus 526), "Native FlowOS Decoder", dark
     Run gfx draw str with ctx, (sx plus 26), (sy plus 548), "Zero C / Zero Rust / Zero FFMPEG", muted
 End definition

@@ -1,6 +1,6 @@
 # ==============================================================================
-# Pure-Flow FlowWin GUI v1.5.0 — user32.dll + gdi32.dll + Desktop Compositor
-# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# FlowOS FlowWin GUI v1.5.0 — user32.dll + gdi32.dll + Desktop Compositor
+# FlowOS Native — zero C, zero Rust, zero external ASM.
 # Zero static .bss growth: 64 KiB control state + per-HWND ARGB32 framebuffers
 # allocated dynamically via UEFI PMM.
 #
@@ -944,7 +944,7 @@ Define ui render flowwin gui with ctx as whole number and ks as whole number
     End if
 
     # Draw FlowOS Crystal Liquid Glass window chrome
-    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "", "Win32 PE32+ GUI  |  Pure Flow", 1
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "", "Win32 PE32+ GUI  |  FlowWin", 1
 
     # Draw dynamic Win32 window title from CreateWindowExA / SetWindowTextA in title bar
     Set tptr to ws plus 192

@@ -1,6 +1,6 @@
 # ==============================================================================
 # FlowOS v0.6 — Theme, Accent Palette, 4 Procedural Wallpapers & Live Aurora
-# Elements #40, #41, #42, #43 | 100% Pure Flow
+# Elements #40, #41, #42, #43 | FlowOS Native
 # ==============================================================================
 
 Define ui write str with dst as whole number and maxn as whole number and s as text returning whole number
@@ -458,7 +458,7 @@ Define ui wall bloom with idx as whole number and slot as whole number returning
     End if
 End definition
 
-# macOS 26 Tahoe Golden-Hour Coastal Sunset Wallpaper (pure Flow procedural scenic renderer)
+# macOS 26 Tahoe Golden-Hour Coastal Sunset Wallpaper (FlowOS procedural scenic renderer)
 Define ui render tahoe sunset with wall buf as whole number
     Set y to 0
     While y is below 768
