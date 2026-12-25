@@ -673,6 +673,7 @@ Define ui render desktop with ctx as whole number and ks as whole number
         Run ui render flowcode app with ctx, ks
     Otherwise if view id is 10
         Run ui render installer app with ctx, ks, 72, 46, 880, 618, 1
+        Run ui draw usb diag strip with ctx, (result of mem read u64 with (ks plus 224)), 684
     Otherwise if view id is 11
         Run ui render terminal app with ctx, ks, 54, 46, 916, 618, 1
     Otherwise if view id is 12
@@ -788,7 +789,7 @@ Define k boot stage with ctx as whole number and pct as whole number and label a
 
     # Clean consumer bottom badge
     Run gfx fill circle with ctx, 404, 718, 4, green
-    Run gfx draw str with ctx, 416, 711, "PQC Verified  |  v2.3.1  |  Zoesch Technologies", (result of gfx rgb with (240, 246, 255))
+    Run gfx draw str with ctx, 416, 711, "PQC Verified  |  v2.3.2  |  Zoesch Technologies", (result of gfx rgb with (240, 246, 255))
     Run gfx cfg origin with ctx, 0, 0
     Run gfx present with ctx
     Run com1 puts with "[FLOW-BOOT] STAGE "
@@ -908,11 +909,20 @@ Define kernel main with boot info as whole number
     Run gfx cfg pf with gfx ctx, fb pf
     Run k boot stage with gfx ctx, 80, "Initializing memory & 64-bit paging..."
     Set dyn cr3 to result of pmm install dynamic paging with (pmm st)
+    Run ui render driver init with gfx ctx, 1, xhci st, 0
     Run k boot stage with gfx ctx, 84, "Probing USB, NVMe & SATA storage..."
-    Set xhci ok to result of xhci init with (xhci st, pmm st)
     Set nvme ok to result of nvme init with (nvme st)
     Set ahci ok to result of ahci probe with (nvme st, pmm st)
-    Run k boot stage with gfx ctx, 88, "Starting multicore & PQC security..."
+    Run ui render driver init with gfx ctx, 2, xhci st, 0
+    Set xhci ok to result of xhci init with (xhci st, pmm st)
+    Run ui render driver init with gfx ctx, 3, xhci st, 0
+    Set ps2 st0 to result of port inb with (100)
+    If ps2 st0 is not 255
+        Run mem write u64 with (xhci st plus 416), 1
+    Otherwise
+        Run mem write u64 with (xhci st plus 416), 0
+    End if
+    Run ui render driver init with gfx ctx, 4, xhci st, 0
     Set r3 ok to result of ring3 multitask init with (cpu st, r3 base)
     Set smp ok to result of smp init with (smp st, boot info, pmm st)
     Set pwr ok to result of power thermal init with (pwr st)
@@ -1046,7 +1056,7 @@ Define kernel main with boot info as whole number
 
     # 7. Populate initial Flow Terminal scrollback
     Run pqc memzero with term base, 768
-    Run term push line with term base, "FlowOS v2.3.1 (x86-64)"
+    Run term push line with term base, "FlowOS v2.3.2 (x86-64)"
     Run term push line with term base, "[OK] SLH-DSA Signed Boot + ML-KEM-768 + AEAD"
     If loaded is 1
         Run term push line with term base, "[OK] VaultFS loaded from persistent ATA disk!"
@@ -1107,7 +1117,17 @@ Define kernel main with boot info as whole number
         Run mem write u64 with (fw st plus 304), rx tmp
     End if
     Run mem write u64 with (ks plus 184), fw st
-    Run k boot stage with gfx ctx, 100, "Launching desktop..."
+    Run mem write u64 with (ks plus 224), xhci st
+    Run ui render driver init with gfx ctx, 5, xhci st, 0
+    Run com1 putln with "[FLOW-DRIVERS] HARDWARE_INIT_OK"
+    Run xhci delay ms with 350
+    If result of mem read u64 with (oobe st plus 0) is 0
+        If inst st is not 0
+            Set dc auto to result of inst enumerate disks with (inst st)
+        End if
+        Run com1 putln with "[FLOW-INSTALL] UI_RENDERED_OK"
+        Run com1 putln with "[FLOW-INSTALL] AUTO_LAUNCHED_OK"
+    End if
     Run ui render desktop with gfx ctx, ks
     Run com1 putln with "[FLOW-KERNEL] DESKTOP_RENDERED"
     Run com1 putln with "[FLOW-KERNEL] READY_INTERACTIVE"
@@ -1128,6 +1148,9 @@ Define kernel main with boot info as whole number
         End if
         If result of band with (xh flags, 2) is not 0
             Set ch to result of mem read u64 with (usb key slot)
+        End if
+        If result of band with (xh flags, 4) is not 0
+            Set dirty to 1
         End if
 
         # Poll COM1 Serial
@@ -1189,21 +1212,10 @@ Define kernel main with boot info as whole number
             If lbtn is 1 and prev lbtn is 0
                 Set om clk to result of mem read u64 with (oobe st plus 0)
                 If om clk is 0
-                    # OOBE Welcome Screen buttons
-                    If lx is at least 272 and lx is at most 484 and ly is at least 560 and ly is at most 600
-                        Run mem write u64 with (oobe st plus 0), 2
-                        If inst st is not 0
-                            Set dc0 to result of inst enumerate disks with (inst st)
-                        End if
-                        Set view id to 10
-                        Run com1 putln with "[FLOW-INSTALL] UI_RENDERED_OK"
-                    Otherwise if lx is at least 564 and lx is at most 768 and ly is at least 560 and ly is at most 600
-                        Set ostep c to result of mem read u64 with (oobe st plus 8)
-                        If ostep c is below 4
-                            Run mem write u64 with (oobe st plus 8), (ostep c plus 1)
-                        Otherwise
-                            Run mem write u64 with (oobe st plus 0), 2
-                        End if
+                    # Auto-launched Dual-Boot Partition Manager & Installer
+                    Set iclk0 to result of ui installer handle click with (inst st, lx, ly)
+                    If iclk0 is 1
+                        Set dirty to 1
                     End if
                 Otherwise if om clk is 1
                     # Lock Screen Unlock button

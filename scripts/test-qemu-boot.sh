@@ -2037,5 +2037,115 @@ echo "PASS: Suite 15 verified USB xHCI HID Keyboard + Mouse + 1920x1080 Widescre
 echo "=== SUITE 15 (USB HID + WIDESCREEN GOP) SERIAL LOG ==="
 grep -E '\[FLOW-BIOS\] GOP=|\[FLOW-XHCI\]|\[FLOW-USB\]' "$SERIAL15"
 
-echo "ALL 15 FLOWOS v2.3.1 VERIFICATION SUITES PASSED!"
+# =============================================================================
+# SUITE 16: FlowOS v2.3.2 USB Hub Downstream HID Keyboard + Mouse & Auto-Installer
+# =============================================================================
+echo "=== [SUITE 16/16] Verifying FlowOS v2.3.2 USB Hub + Downstream HID Kbd/Mouse + Auto-Launched Dual-Boot Installer ==="
+SERIAL16="build/verify/serial-suite16-usb-hub.log"
+MON16="build/verify/mon-suite16.sock"
+OVMF_VARS16="build/verify/ovmf-vars-suite16.fd"
+rm -f "$SERIAL16" "$MON16" "$OVMF_VARS16"
+cp "$OVMF_VARS_SRC" "$OVMF_VARS16"
+
+qemu-system-x86_64 \
+    -machine q35 \
+    -cpu qemu64,+rdrand,+rdseed \
+    -m 512M \
+    -smp 2 \
+    -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
+    -drive "if=pflash,format=raw,file=$OVMF_VARS16" \
+    -drive "format=raw,file=build/flowos.img,if=ide" \
+    -device qemu-xhci,id=xhci \
+    -device usb-hub,bus=xhci.0,id=hub1 \
+    -device usb-kbd,bus=xhci.0,port=1.1 \
+    -device usb-mouse,bus=xhci.0,port=1.2 \
+    -vga std \
+    -display none \
+    -serial "file:$SERIAL16" \
+    -monitor "unix:$MON16,server,nowait" &
+QEMU_PID=$!
+
+python3 - "$SERIAL16" "$MON16" <<'PYEOF'
+import os, socket, sys, time
+from PIL import Image
+
+serial_log, mon_sock = sys.argv[1], sys.argv[2]
+t0 = time.time()
+while not os.path.exists(mon_sock) and time.time() - t0 < 15:
+    time.sleep(0.1)
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(mon_sock)
+s.settimeout(1.0)
+try: s.recv(4096)
+except Exception: pass
+
+def send_mon(c):
+    s.sendall((c + "\n").encode())
+    time.sleep(0.15)
+    try: s.recv(4096)
+    except Exception: pass
+
+def wait_marker(m, timeout=45.0):
+    st = time.time()
+    while time.time() - st < timeout:
+        if os.path.exists(serial_log):
+            txt = open(serial_log, errors="ignore").read()
+            if m in txt:
+                return True
+        time.sleep(0.1)
+    raise RuntimeError(f"Timeout waiting for {m}")
+
+wait_marker("[FLOW-DRIVERS] HARDWARE_INIT_OK", 45.0)
+send_mon("screendump build/verify/flow-driver-init-v232.ppm")
+if os.path.exists("build/verify/flow-driver-init-v232.ppm"):
+    im0 = Image.open("build/verify/flow-driver-init-v232.ppm")
+    im0.save("docs/verification/flow-driver-init.png")
+    print(f"Saved docs/verification/flow-driver-init.png ({im0.size[0]}x{im0.size[1]})")
+
+wait_marker("[FLOW-INSTALL] AUTO_LAUNCHED_OK", 45.0)
+wait_marker("[FLOW-KERNEL] READY_INTERACTIVE", 45.0)
+time.sleep(0.5)
+send_mon("screendump build/verify/flow-installer-v232.ppm")
+time.sleep(0.3)
+if os.path.exists("build/verify/flow-installer-v232.ppm"):
+    im = Image.open("build/verify/flow-installer-v232.ppm")
+    assert im.size[0] >= 1280 and im.size[1] >= 720, f"Expected widescreen GOP, got {im.size}"
+    im.save("docs/verification/flow-installer.png")
+    print(f"Saved docs/verification/flow-installer.png ({im.size[0]}x{im.size[1]})")
+
+# Inject real USB HID Mouse movement + USB HID Keyboard Enter behind the USB Hub!
+send_mon("mouse_move 40 30")
+time.sleep(0.35)
+send_mon("sendkey ret")
+time.sleep(0.45)
+wait_marker("[FLOW-XHCI] USB_MOUSE_REPORT_OK", 15.0)
+wait_marker("[FLOW-XHCI] USB_KBD_REPORT_OK", 15.0)
+
+send_mon("quit")
+s.close()
+PYEOF
+
+wait "$QEMU_PID" 2>/dev/null || true
+QEMU_PID=""
+
+for m in \
+    '[FLOW-BIOS] GOP=1920x1080' \
+    '[FLOW-DRIVERS] HARDWARE_INIT_OK' \
+    '[FLOW-XHCI] CONTROLLER_READY' \
+    '[FLOW-XHCI] USB Hub SLOT=' \
+    '[FLOW-XHCI] USB HID Keyboard' \
+    '[FLOW-XHCI] USB HID Mouse' \
+    '[FLOW-USB] USB_HID_READY' \
+    '[FLOW-INSTALL] AUTO_LAUNCHED_OK' \
+    '[FLOW-XHCI] USB_MOUSE_REPORT_OK' \
+    '[FLOW-XHCI] USB_KBD_REPORT_OK'
+do
+    grep -Fq "$m" "$SERIAL16" || { echo "FAIL: Suite 16 missing $m"; cat "$SERIAL16"; exit 1; }
+done
+
+echo "PASS: Suite 16 verified USB Hub + Downstream HID Keyboard/Mouse + Driver Init + Auto-Launched Dual-Boot Installer!"
+echo "=== SUITE 16 (USB HUB + AUTO-INSTALLER) SERIAL LOG ==="
+grep -E '\[FLOW-BIOS\] GOP=|\[FLOW-DRIVERS\]|\[FLOW-XHCI\]|\[FLOW-USB\]|\[FLOW-INSTALL\]' "$SERIAL16"
+
+echo "ALL 16 FLOWOS v2.3.2 VERIFICATION SUITES PASSED!"
 

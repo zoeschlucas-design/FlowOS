@@ -472,16 +472,187 @@ Define ui render homescreen with ctx as whole number and ks as whole number and 
     Run gfx present with ctx
 End definition
 
-# Element #4: Multi-Step OOBE Setup Wizard (Welcome, Account/PIN, Appearance, FlowGuard)
+# Live 1-line Hardware & USB Diagnostic Strip (shown on Driver Init & Dual-Boot Installer)
+Define ui draw usb diag strip with ctx as whole number and xst as whole number and sy as whole number
+    Set fg to result of gfx rgb with (230, 240, 255)
+    Set accent to result of gfx rgb with (120, 214, 255)
+    Set okcol to result of gfx rgb with (84, 232, 148)
+    Set warncol to result of gfx rgb with (252, 204, 96)
+    Run gfx fill rrect alpha with ctx, 72, sy, 880, 28, (result of gfx rgb with (14, 22, 38)), 214
+    Run gfx stroke rrect with ctx, 72, sy, 880, 28, (result of gfx rgb with (76, 128, 212))
+    Set ccnt to 0
+    Set tports to 0
+    Set thubs to 0
+    Set tkbds to 0
+    Set tmice to 0
+    Set ps2p to 0
+    Set lcc to 0
+    If xst is not 0
+        Set ccnt to result of mem read u64 with (xst plus 320)
+        Set tports to result of mem read u64 with (xst plus 360)
+        Set thubs to result of mem read u64 with (xst plus 368)
+        Set tkbds to result of mem read u64 with (xst plus 376)
+        Set tmice to result of mem read u64 with (xst plus 384)
+        Set ps2p to result of mem read u64 with (xst plus 416)
+        Set lcc to result of mem read u64 with (xst plus 392)
+    End if
+    Set tx to 88
+    Set ty to sy plus 7
+    Run gfx draw str with ctx, tx, ty, "USB:", accent
+    Set tx to result of gfx draw dec with (ctx, (tx plus 36), ty, ccnt, fg)
+    Run gfx draw str with ctx, (tx plus 4), ty, "xHCI | Ports:", fg
+    Set tx to result of gfx draw dec with (ctx, (tx plus 112), ty, tports, fg)
+    Run gfx draw str with ctx, (tx plus 6), ty, "| Hubs:", fg
+    Set tx to result of gfx draw dec with (ctx, (tx plus 66), ty, thubs, accent)
+    Run gfx draw str with ctx, (tx plus 6), ty, "| Kbd:", fg
+    Set kcol to warncol
+    If tkbds is greater than 0
+        Set kcol to okcol
+    End if
+    Set tx to result of gfx draw dec with (ctx, (tx plus 58), ty, tkbds, kcol)
+    Run gfx draw str with ctx, (tx plus 6), ty, "Mouse:", fg
+    Set mcol to warncol
+    If tmice is greater than 0
+        Set mcol to okcol
+    End if
+    Set tx to result of gfx draw dec with (ctx, (tx plus 58), ty, tmice, mcol)
+    Run gfx draw str with ctx, (tx plus 6), ty, "| PS/2:", fg
+    Set tx to result of gfx draw dec with (ctx, (tx plus 66), ty, ps2p, fg)
+    Run gfx draw str with ctx, (tx plus 6), ty, "| LastCC:", fg
+    Set ccol to okcol
+    If lcc is not 1 and lcc is not 0
+        Set ccol to warncol
+    End if
+    Set tx to result of gfx draw dec with (ctx, (tx plus 82), ty, lcc, ccol)
+End definition
+
+# Hardware & Driver Initialization Screen (runs before auto-launching Dual-Boot Installer)
+Define ui render driver init with ctx as whole number and stage as whole number and xst as whole number and dcnt as whole number
+    Set fw to result of mem read u64 with (ctx plus 16)
+    Set fh to result of mem read u64 with (ctx plus 24)
+    Set white to result of gfx rgb with (244, 248, 255)
+    Set muted to result of gfx rgb with (188, 206, 232)
+    Set okcol to result of gfx rgb with (84, 232, 148)
+    Set actcol to result of gfx rgb with (120, 214, 255)
+    Set cardbg to result of gfx rgb with (18, 28, 48)
+
+    Run gfx cfg origin with ctx, 0, 0
+    Run gfx fill vgrad with ctx, 0, 0, fw, fh, 26, 78, 178, 44, 82, 186
+    Set ox to 0
+    Set oy to 0
+    If fw is greater than 1024
+        Set ox to result of bshr with (fw minus 1024, 1)
+    End if
+    If fh is greater than 768
+        Set oy to result of bshr with (fh minus 768, 1)
+    End if
+    Run gfx cfg origin with ctx, ox, oy
+
+    Run gfx draw shadow rrect with ctx, 182, 112, 660, 486
+    Run gfx fill rrect alpha with ctx, 182, 112, 660, 486, cardbg, 226
+    Run gfx stroke rrect with ctx, 182, 112, 660, 486, (result of gfx rgb with (94, 148, 235))
+
+    Run gfx draw squircle3d with ctx, 214, 138, 52, 36, 132, 248, 14, 56, 168
+    Run gfx fill rrect with ctx, 230, 150, 7, 28, white
+    Run gfx fill rrect with ctx, 230, 150, 22, 7, white
+    Run gfx fill rrect with ctx, 230, 163, 17, 6, actcol
+
+    Run gfx draw heading with ctx, 282, 142, "FlowOS v2.3.2 — Hardware & Driver Setup", white
+    Run gfx draw str with ctx, 282, 170, "Initializing bare-metal drivers before launching the Dual-Boot Installer...", muted
+
+    # Progress bar (stage 1..5 -> 20%..100%)
+    Set pw to stage multiplied by 120
+    If pw is greater than 596
+        Set pw to 596
+    End if
+    Run gfx fill rrect alpha with ctx, 214, 210, 596, 10, (result of gfx rgb with (255, 255, 255)), 48
+    Run gfx fill rrect vgrad alpha with ctx, 214, 210, pw, 10, 100, 206, 255, 24, 128, 255, 255
+
+    # Stage 1: UEFI GOP Display
+    Set c1 to muted
+    Set t1 to "[  ]"
+    If stage is at least 1
+        Set c1 to okcol
+        Set t1 to "[OK]"
+    End if
+    Run gfx draw str with ctx, 218, 250, t1, c1
+    Run gfx draw str with ctx, 262, 250, "UEFI GOP Widescreen Display Driver", white
+    Set gx to result of gfx draw dec with (ctx, 564, 250, fw, actcol)
+    Run gfx draw str with ctx, gx, 250, "x", actcol
+    Set gx2 to result of gfx draw dec with (ctx, (gx plus 8), 250, fh, actcol)
+
+    # Stage 2: PCIe & Storage (AHCI / NVMe)
+    Set c2 to muted
+    Set t2 to "[  ]"
+    If stage is at least 2
+        Set c2 to okcol
+        Set t2 to "[OK]"
+    Otherwise if stage is 1
+        Set c2 to actcol
+        Set t2 to "[..]"
+    End if
+    Run gfx draw str with ctx, 218, 304, t2, c2
+    Run gfx draw str with ctx, 262, 304, "PCIe & Storage Drivers (AHCI / NVMe)", white
+
+    # Stage 3: Intel xHCI USB Controllers & Hubs
+    Set c3 to muted
+    Set t3 to "[  ]"
+    If stage is at least 3
+        Set c3 to okcol
+        Set t3 to "[OK]"
+    Otherwise if stage is 2
+        Set c3 to actcol
+        Set t3 to "[..]"
+    End if
+    Run gfx draw str with ctx, 218, 358, t3, c3
+    Run gfx draw str with ctx, 262, 358, "Intel xHCI USB Controllers & 2.0/3.0 Hubs", white
+
+    # Stage 4: USB HID Keyboard & Mouse + PS/2 Input
+    Set c4 to muted
+    Set t4 to "[  ]"
+    If stage is at least 4
+        Set c4 to okcol
+        Set t4 to "[OK]"
+    Otherwise if stage is 3
+        Set c4 to actcol
+        Set t4 to "[..]"
+    End if
+    Run gfx draw str with ctx, 218, 412, t4, c4
+    Run gfx draw str with ctx, 262, 412, "USB HID Keyboard & Mouse + PS/2 Input", white
+
+    # Stage 5: Network & Post-Quantum Crypto Engine
+    Set c5 to muted
+    Set t5 to "[  ]"
+    If stage is at least 5
+        Set c5 to okcol
+        Set t5 to "[OK]"
+    Otherwise if stage is 4
+        Set c5 to actcol
+        Set t5 to "[..]"
+    End if
+    Run gfx draw str with ctx, 218, 466, t5, c5
+    Run gfx draw str with ctx, 262, 466, "Network & Post-Quantum Crypto Engine", white
+
+    If stage is at least 5
+        Run gfx draw str with ctx, 218, 536, "All drivers initialized. Launching Dual-Boot Partition Manager...", okcol
+    Otherwise
+        Run gfx draw str with ctx, 218, 536, "Scanning hardware buses and enumerating USB hubs...", actcol
+    End if
+
+    Run ui draw usb diag strip with ctx, xst, 684
+    Run gfx cfg origin with ctx, 0, 0
+    Run gfx present with ctx
+End definition
+
+# Element #4: Auto-Launched Dual-Boot Installer (USB boot lands straight here; no "Continue Live USB ->" button)
 Define ui render oobe with ctx as whole number and ks as whole number and oobe st as whole number
     Set uist to result of mem read u64 with (ks plus 152)
-    Set acc id to result of mem read u64 with (uist plus 8)
-    Set step to result of mem read u64 with (oobe st plus 8)
-    Set white to result of gfx rgb with (28, 28, 30)
-    Set muted to result of gfx rgb with (72, 72, 80)
+    Set xst to result of mem read u64 with (ks plus 224)
 
     Run gfx cfg origin with ctx, 0, 0
     Run ui draw live wallpaper with ctx, uist
+    Run ui draw macos menubar with ctx, ks, "Install FlowOS", oobe st
+
     Set fw to result of mem read u64 with (ctx plus 16)
     Set fh to result of mem read u64 with (ctx plus 24)
     Set ox to 0
@@ -493,31 +664,8 @@ Define ui render oobe with ctx as whole number and ks as whole number and oobe s
         Set oy to result of bshr with (fh minus 768, 1)
     End if
     Run gfx cfg origin with ctx, ox, oy
-    Run gfx draw frosted card with ctx, 212, 118, 600, 512, 24, 35, 58, 16, 24, 42, 236, 1
-    Run ui w avatar orb with ctx, 512, 182, 34, "F", acc id
-    Run gfx draw heading with ctx, 376, 232, "Welcome to FlowOS", white
-    Run ui w progress bar with ctx, 272, 276, 480, 6, (step multiplied by 25), acc id
-
-    If step is 1
-        Run gfx draw str with ctx, 272, 304, "Step 1 of 4  —  FlowOS Personal OS", (result of ui accent rgb with (acc id))
-        Run gfx draw str with ctx, 272, 336, "Your device is verified with post-quantum SLH-DSA Secure Boot.", white
-        Run gfx draw str with ctx, 272, 364, "95 frosted-glass UI components, encrypted VaultFS & live TLS 1.3.", muted
-    Otherwise if step is 2
-        Run gfx draw str with ctx, 272, 304, "Step 2 of 4  —  Create Your Account & PIN", (result of ui accent rgb with (acc id))
-        Run gfx draw str with ctx, 272, 334, "Account: lucas", white
-        Run ui w passbox with ctx, 272, 364, 340, 34, 8, 0, 1, acc id
-    Otherwise if step is 3
-        Run gfx draw str with ctx, 272, 304, "Step 3 of 4  —  Choose Appearance & Accent", (result of ui accent rgb with (acc id))
-        Run ui w segmented with ctx, 272, 336, 360, 0, "Dark", "Light", "Midnight", acc id
-        Run gfx draw str with ctx, 272, 384, "Volumetric Aurora wallpaper + frosted backdrop blur enabled.", muted
-    Otherwise
-        Run gfx draw str with ctx, 272, 304, "Step 4 of 4  —  FlowGuard Real-Time Protection", (result of ui accent rgb with (acc id))
-        Run ui w pill badge with ctx, 272, 338, "FlowGuard Active", (result of gfx rgb with (214, 244, 224)), (result of gfx rgb with (28, 128, 62))
-        Run gfx draw str with ctx, 272, 376, "Everything is ready. Press Enter to launch your desktop.", white
-    End if
-
-    Run gfx draw btn3d with ctx, 272, 560, 212, 40, 88, 96, 112, 64, 72, 86, "Install FlowOS to Disk"
-    Run gfx draw btn3d with ctx, 564, 560, 204, 40, 42, 134, 248, 22, 86, 198, "Continue Live USB ->"
+    Run ui render installer app with ctx, ks, 72, 46, 880, 618, 1
+    Run ui draw usb diag strip with ctx, xst, 684
     Run gfx cfg origin with ctx, 0, 0
 End definition
 

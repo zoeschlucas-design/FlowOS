@@ -1,5 +1,5 @@
 # ============================================================================
-# FlowOS v2.3.1 — FlowBench: FlowOS OS Benchmark Suite (Zero C / Zero .bss)
+# FlowOS v2.3.2 — FlowBench: FlowOS OS Benchmark Suite (Zero C / Zero .bss)
 # Calibrated Hardware TSC (PIT Ch2) | Boot, CPU, SHA-256, SHA3-256, XChaCha20,
 # Memory BW & Pointer-Chase Latency, Read-Only Storage, 2D Fill & 3D Gouraud.
 # Mirrors tools/FlowBench-Windows.ps1 for apples-to-apples Windows comparison.
@@ -646,11 +646,11 @@ Define bench build json with bst as whole number
     Set p to result of bench buf comma nl with (jb, p)
 
     Set p to result of bench buf key with (jb, p, "version")
-    Set p to result of bench buf qstr with (jb, p, "2.3.1")
+    Set p to result of bench buf qstr with (jb, p, "2.3.2")
     Set p to result of bench buf comma nl with (jb, p)
 
     Set p to result of bench buf key with (jb, p, "os")
-    Set p to result of bench buf qstr with (jb, p, "FlowOS v2.3.1")
+    Set p to result of bench buf qstr with (jb, p, "FlowOS v2.3.2")
     Set p to result of bench buf comma nl with (jb, p)
 
     Set p to result of bench buf key with (jb, p, "tsc_khz")
@@ -937,7 +937,7 @@ Define bench cli exec with sh st as whole number and ks as whole number and ap a
         Return
     End if
     Set lb to sh st plus 76928
-    Set n to result of bench buf str with (lb, 0, "=== FlowBench v2.3.1 (FlowOS) ===")
+    Set n to result of bench buf str with (lb, 0, "=== FlowBench v2.3.2 (FlowOS) ===")
     Run fsh out mem with sh st, lb, n
     Set n to result of bench buf str with (lb, 0, "Cold Boot:     ")
     Set n to result of bench buf dec with (lb, n, (result of mem read u64 with (bst plus 48)))
@@ -1024,7 +1024,7 @@ Define ui render bench app with ctx as whole number and ks as whole number
     Set wy to 42
     Set ww to 928
     Set wh to 624
-    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "FlowBench", "FlowOS v2.3.1 Benchmark Suite", 1
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "FlowBench", "FlowOS v2.3.2 Benchmark Suite", 1
 
     Set txt to result of gfx rgb with (242, 248, 255)
     Set muted to result of gfx rgb with (152, 174, 210)
@@ -1039,7 +1039,7 @@ Define ui render bench app with ctx as whole number and ks as whole number
     Run gfx fill rrect alpha with ctx, bx, bny, bw, 88, hero bg, 236
     Run gfx stroke rrect alpha with ctx, bx, bny, bw, 88, (result of gfx rgb with (84, 140, 220)), 140
 
-    Run gfx draw heading with ctx, (bx plus 16), (bny plus 12), "FlowBench v2.3.1 — Bare-Metal OS & Hardware Suite", txt
+    Run gfx draw heading with ctx, (bx plus 16), (bny plus 12), "FlowBench v2.3.2 — Bare-Metal OS & Hardware Suite", txt
     Set ram mb to 0
     If pmm st is not 0
         Set ram mb to result of mem read u64 with (pmm st plus 8)
@@ -1052,7 +1052,7 @@ Define ui render bench app with ctx as whole number and ks as whole number
     # Hardware summary line
     Set hbuf to bst plus 3328
     Set hn to 0
-    Set hn to result of bench buf str with (hbuf, hn, "OS: FlowOS v2.3.1  |  RAM: ")
+    Set hn to result of bench buf str with (hbuf, hn, "OS: FlowOS v2.3.2  |  RAM: ")
     Set hn to result of bench buf dec with (hbuf, hn, ram mb)
     Set hn to result of bench buf str with (hbuf, hn, " MiB  |  Calibrated TSC: ")
     Set hn to result of bench buf dec with (hbuf, hn, tsc mhz)

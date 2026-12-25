@@ -1,12 +1,16 @@
-# FlowOS Bare-Metal USB xHCI Host Controller & Composite HID Boot-Protocol Driver
+# FlowOS Bare-Metal Multi-Controller USB xHCI Host Controller, Hub & HID Driver
 # FlowOS Native — zero C, zero Rust, zero external ASM.
 #
-# Supports real Intel Lewisburg / C620 / Xeon-D xHCI silicon (64-byte CSZ contexts,
-# 16..32+ PMM-allocated scratchpad buffers, 64-bit BAR0 MMIO mapping, USBLEGSUP
-# BIOS-to-OS handoff, composite USB HID Keyboard + Mouse enumeration, up to 8
-# simultaneous HID Interrupt IN endpoints) and QEMU qemu-xhci.
+# Supports real Intel Lewisburg / C620 / Xeon-D xHCI silicon:
+#   - Scans & drives up to 4 PCI xHCI controllers (Class 0x0C:03:30) via dynamic PMM
+#   - Full USB 2.0 / 3.0 Hub enumeration (up to 2 levels deep, Hub/MTT/TTT/NbrPorts,
+#     Parent Hub Slot ID + Parent Port Number for LS/FS devices behind HS Hubs)
+#   - Dynamic 32/64-byte CSZ contexts, full PMM scratchpad allocation, 64-bit BAR0 MMIO
+#   - USBLEGSUP BIOS-to-OS handoff, PIT-calibrated millisecond delays, EP0 STALL recovery
+#   - Boot & non-boot HID Keyboard/Mouse matching (including wireless combo receivers)
+#   - Live Port Status Change (TRB Type 34) hotplug re-enumeration + diagnostic telemetry
 #
-# Memory layout at xst (64 KiB, 4096-byte aligned in BSS; dynamic DMA via PMM):
+# Memory layout at xst (per-controller state: 20 KiB, 4096-byte aligned; ctrl 0 in BSS, ctrl 1..3 via PMM):
 #   +0      : xhci_ok (1 if controller initialized)
 #   +8      : mmio_base (64-bit BAR0)
 #   +16     : op_base (mmio + CAPLENGTH)
@@ -26,14 +30,27 @@
 #   +128    : pci_bdf (bus<<16 | dev<<8 | fn)
 #   +136..183: legacy ipheth ring cursors (EP0, Bulk OUT, Bulk IN)
 #   +184    : ctx_stride (32 if HCCPARAMS1.CSZ==0, 64 if CSZ==1)
-#   +192    : hid_count (0..8 active HID endpoints)
-#   +200    : kbd_count (active USB HID keyboards)
-#   +208    : mouse_count (active USB HID mice)
+#   +192    : hid_count (0..8 active HID endpoints on this controller)
+#   +200    : kbd_count (active USB HID keyboards on this controller)
+#   +208    : mouse_count (active USB HID mice on this controller)
 #   +216    : key_q_head (0..31)
 #   +224    : key_q_tail (0..31)
 #   +232    : kbd_reports_rx
 #   +240    : mouse_reports_rx
+#   +248    : hub_count (USB hubs enumerated on this controller)
 #   +256..287 : key_queue[32]
+#   +296    : ctrl_last_cc (last non-1 completion code on this controller, or 1)
+#   +320..423 (on primary xst only — aggregated multi-controller directory):
+#     +320  : ctrl_count (0..4)
+#     +328..359: ctrl_ptrs[0..3]
+#     +360  : total_ports
+#     +368  : total_hubs
+#     +376  : total_kbds
+#     +384  : total_mice
+#     +392  : last_cc
+#     +400  : pmm_st_saved (for live hotplug re-enumeration)
+#     +408  : hotplug_events
+#     +416  : ps2_present (1 if PS/2 8042 responded, 0 if absent)
 #   +512..1023: hid_devs[8] x 64 B:
 #               +0=active, +8=kind(1=kbd,2=mouse), +16=slot_id, +24=dci,
 #               +32=mps, +40=ring_base, +48=ring_idx|(ring_cyc<<32), +56=report_buf
@@ -43,11 +60,51 @@
 #   +8192   : Command Ring (64 TRBs x 16 B = 1024 B)
 #   +12288  : Event Ring (256 TRBs x 16 B = 4096 B)
 #   +16384  : ERST (16 B, 4KB aligned)
-#   +53248..56319: Legacy ipheth 3 x 1 KiB Transfer Rings
+#   +53248..56319: Legacy ipheth 3 x 1 KiB Transfer Rings (on primary xst)
+
+# PIT Channel 2 exact millisecond delay (works identically on 3 GHz Xeon-D and QEMU)
+Define xhci delay ms with ms as whole number
+    Set i to 0
+    While i is below ms
+        Set p61 to result of port inb with (97)
+        Set p61 to result of bor with (result of band with (p61, 253), 1)
+        Run port outb with 97, p61
+        # Mode 0 (one-shot), lobyte/hibyte, Channel 2: 1193 ticks = 1.000 ms (0x04A9 -> 169, 4)
+        Run port outb with 67, 176
+        Run port outb with 66, 169
+        Run port outb with 66, 4
+        Set guard to 0
+        While guard is below 2000000
+            If result of band with (result of port inb with (97), 32) is not 0
+                Break
+            End if
+            Run cpu pause
+            Increase guard by 1
+        End while
+        Increase i by 1
+    End while
+End definition
 
 Define xhci write64 with addr as whole number and val as whole number
     Run mem write u32 with addr, (result of band with (val, 4294967295))
     Run mem write u32 with (addr plus 4), (result of band with (result of bshr with (val, 32), 4294967295))
+End definition
+
+Define xhci mmio barrier with xst as whole number
+    Set op base to result of mem read u64 with (xst plus 16)
+    If op base is not 0
+        Set dummy to result of mem read u32 with (op base plus 4)
+    End if
+End definition
+
+Define xhci record cc with xst as whole number and cc as whole number
+    If cc is 0
+        Return
+    End if
+    Set cur to result of mem read u64 with (xst plus 296)
+    If cc is not 1 or cur is 0
+        Run mem write u64 with (xst plus 296), cc
+    End if
 End definition
 
 Define xhci ring doorbell with xst as whole number and slot id as whole number and target as whole number
@@ -55,7 +112,9 @@ Define xhci ring doorbell with xst as whole number and slot id as whole number a
     If db base is 0 or slot id is at most 0
         Return
     End if
+    Run xhci mmio barrier with xst
     Run mem write u32 with (db base plus slot id multiplied by 4), target
+    Run xhci mmio barrier with xst
 End definition
 
 Define xhci ring init64 with rbase as whole number
@@ -90,14 +149,16 @@ Define xhci submit cmd with xst as whole number and d0 as whole number and d1 as
     Run mem write u64 with (xst plus 56), idx
     Run mem write u64 with (xst plus 64), cyc
 
-    # Ring Host Controller Command Doorbell (Doorbell 0 = 0)
+    # Ring Host Controller Command Doorbell (slot 0, target 0) with MMIO barrier
+    Run xhci mmio barrier with xst
     Run mem write u32 with db base, 0
+    Run xhci mmio barrier with xst
 
     # Poll Event Ring for Command Completion Event (TRB Type 33)
-    Set eidx to result of mem read u64 with (xst plus 72)
-    Set ecyc to result of mem read u64 with (xst plus 80)
     Set tries to 0
-    While tries is below 600000
+    While tries is below 1200000
+        Set eidx to result of mem read u64 with (xst plus 72)
+        Set ecyc to result of mem read u64 with (xst plus 80)
         Set etrb to evt ring plus eidx multiplied by 16
         Set ctrl to result of mem read u32 with (etrb plus 12)
         If result of band with (ctrl, 1) is ecyc
@@ -111,10 +172,10 @@ Define xhci submit cmd with xst as whole number and d0 as whole number and d1 as
             End if
             Run mem write u64 with (xst plus 72), eidx
             Run mem write u64 with (xst plus 80), ecyc
-            # Advance ERDP (Interrupter 0 + 0x18 = rt_base + 56) with EHB bit (bit 3 = 8)
             Set erdp to evt ring plus eidx multiplied by 16
             Run xhci write64 with (rt base plus 56), (result of bor with (erdp, 8))
             If ttype is 33
+                Run xhci record cc with xst, comp
                 # Return (comp << 8) | slot_id
                 Return result of bor with (result of bshl with (comp, 8), slot id)
             End if
@@ -125,7 +186,7 @@ Define xhci submit cmd with xst as whole number and d0 as whole number and d1 as
     Return 0
 End definition
 
-# Push one TRB onto a per-slot EP0 Transfer Ring
+# Per-slot EP0 TRB enqueue (63 usable slots + Link TRB at 63)
 Define xhci ep0 push with xst as whole number and slot id as whole number and d0 as whole number and d1 as whole number and d2 as whole number and d3 as whole number
     Set se to xst plus 1024 plus slot id multiplied by 32
     Set rbase to result of mem read u64 with (se plus 0)
@@ -147,18 +208,14 @@ Define xhci ep0 push with xst as whole number and slot id as whole number and d0
     Run mem write u64 with (se plus 16), cyc
 End definition
 
-# Poll Event Ring for Transfer Event TRB (TRB Type 32) on a specific slot & dci
-# Returns completion code (1 = Success, 13 = Short Packet) or 0 on timeout
+# Poll Event Ring for Transfer Event (TRB Type 32) belonging to (slot_id, DCI=1)
 Define xhci poll ep0 event with xst as whole number and slot id as whole number and max spins as whole number returning whole number
     Set evt ring to xst plus 12288
     Set rt base to result of mem read u64 with (xst plus 24)
-    If rt base is 0
-        Return 0
-    End if
-    Set eidx to result of mem read u64 with (xst plus 72)
-    Set ecyc to result of mem read u64 with (xst plus 80)
     Set tries to 0
     While tries is below max spins
+        Set eidx to result of mem read u64 with (xst plus 72)
+        Set ecyc to result of mem read u64 with (xst plus 80)
         Set etrb to evt ring plus eidx multiplied by 16
         Set ctrl to result of mem read u32 with (etrb plus 12)
         If result of band with (ctrl, 1) is ecyc
@@ -185,7 +242,20 @@ Define xhci poll ep0 event with xst as whole number and slot id as whole number 
     Return 0
 End definition
 
-# Per-slot EP0 Control Transfer (Setup -> optional Data -> Status)
+# Recover EP0 from STALL (CC=6) on real Intel xHCI: Reset Endpoint (14) + Set TR Dequeue Ptr (16)
+Define xhci recover ep0 stall with xst as whole number and slot id as whole number
+    Set se to xst plus 1024 plus slot id multiplied by 32
+    Set rbase to result of mem read u64 with (se plus 0)
+    Set idx to result of mem read u64 with (se plus 8)
+    Set cyc to result of mem read u64 with (se plus 16)
+    # Reset Endpoint Command: TRB Type 14 (14336) | DCI=1 (<<16 = 65536) | slot_id (<<24)
+    Set rr to result of xhci submit cmd with (xst, 0, 0, 0, (result of bor with (79872, result of bshl with (slot id, 24))))
+    # Set TR Dequeue Pointer Command: TRB Type 16 (16384) | DCI=1 (65536) | slot_id (<<24)
+    Set dq to result of bor with (rbase plus idx multiplied by 16, cyc)
+    Set sr to result of xhci submit cmd with (xst, (result of band with (dq, 4294967295)), (result of band with (result of bshr with (dq, 32), 4294967295)), 0, (result of bor with (81920, result of bshl with (slot id, 24))))
+End definition
+
+# Per-slot EP0 Control Transfer (Setup -> optional Data -> Status) with Short Packet & STALL recovery
 Define xhci ep0 ctrl with xst as whole number and slot id as whole number and bm req as whole number and b req as whole number and w val as whole number and w idx as whole number and w len as whole number and data buf as whole number and dir in as whole number returning whole number
     If slot id is at most 0 or slot id is at least 32
         Return 0
@@ -204,55 +274,60 @@ Define xhci ep0 ctrl with xst as whole number and slot id as whole number and bm
             Set trt to 2
         End if
     End if
-    # Setup Stage TRB: Type 2 (2048) | IDT (64) | TRT<<16
+    # Setup Stage TRB: Type 2 (2048) | IDT bit 6 (64) | TRT << 16
     Set sctrl to result of bor with (2112, result of bshl with (trt, 16))
     Run xhci ep0 push with xst, slot id, d0, d1, 8, sctrl
 
-    # Optional Data Stage TRB: Type 3 (3072) | DIR<<16
-    If w len is greater than 0 and data buf is not 0
+    If w len is greater than 0
+        # Data Stage TRB: Type 3 (3072) | DIR bit 16 (65536 if IN)
         Set dctrl to 3072
         If dir in is 1
-            Set dctrl to result of bor with (dctrl, 65536)
+            Set dctrl to 68608
         End if
         Run xhci ep0 push with xst, slot id, (result of band with (data buf, 4294967295)), (result of band with (result of bshr with (data buf, 32), 4294967295)), w len, dctrl
     End if
 
-    # Status Stage TRB: Type 4 (4096) | IOC (32) | DIR<<16 (IN if no data or OUT data)
+    # Status Stage TRB: Type 4 (4096) | IOC bit 5 (32) | DIR=1 (65536) if no data or OUT data
     Set stctrl to 4128
     If w len is 0 or dir in is 0
-        Set stctrl to result of bor with (stctrl, 65536)
+        Set stctrl to 69664
     End if
     Run xhci ep0 push with xst, slot id, 0, 0, 0, stctrl
 
-    # Ring Endpoint 0 Doorbell (target = 1)
     Run xhci ring doorbell with xst, slot id, 1
-    Set cc to result of xhci poll ep0 event with (xst, slot id, 600000)
+    Set cc to result of xhci poll ep0 event with (xst, slot id, 1200000)
     If cc is 1 or cc is 13
         Return 1
+    End if
+    If cc is 6
+        Run xhci recover ep0 stall with xst, slot id
+    End if
+    If cc is not 0
+        Run xhci record cc with xst, cc
     End if
     Return 0
 End definition
 
-# Arm one asynchronous Interrupt IN Normal TRB on HID device table entry hidx
+# Arm a single Normal TRB on HID Interrupt IN endpoint hidx and ring its doorbell
 Define xhci arm hid ep with xst as whole number and hidx as whole number
     Set he to xst plus 512 plus hidx multiplied by 64
-    If result of mem read u64 with (he plus 0) is not 1
+    If result of mem read u64 with (he plus 0) is 0
         Return
     End if
     Set sid to result of mem read u64 with (he plus 16)
     Set dci to result of mem read u64 with (he plus 24)
     Set mps to result of mem read u64 with (he plus 32)
     Set rbase to result of mem read u64 with (he plus 40)
-    Set rstate to result of mem read u64 with (he plus 48)
-    Set idx to result of band with (rstate, 4294967295)
-    Set cyc to result of bshr with (rstate, 32)
+    Set ic to result of mem read u64 with (he plus 48)
     Set rbuf to result of mem read u64 with (he plus 56)
+    Set idx to result of band with (ic, 4294967295)
+    Set cyc to result of bshr with (ic, 32)
 
     Set trb to rbase plus idx multiplied by 16
     Run mem write u32 with (trb plus 0), (result of band with (rbuf, 4294967295))
     Run mem write u32 with (trb plus 4), (result of band with (result of bshr with (rbuf, 32), 4294967295))
     Run mem write u32 with (trb plus 8), mps
-    # Normal TRB: Type 1 (1024) | IOC (32) | ISP (4) = 1060
+    # Normal TRB: Type 1 (1024) | ISP bit 2 (4) | IOC bit 5 (32) = 1060 | cycle
     Run mem write u32 with (trb plus 12), (result of bor with (1060, cyc))
     Increase idx by 1
     If idx is at least 63
@@ -300,7 +375,7 @@ Define xhci calc intv with spd as whole number and bint as whole number returnin
 End definition
 
 # Configure one HID Interrupt IN endpoint on an addressed slot and arm its first TRB
-Define xhci bind hid ep with xst as whole number and pmm st as whole number and slot id as whole number and spd as whole number and iface as whole number and hid kind as whole number and ep num as whole number and ep mps as whole number and ep intv as whole number and in ctx as whole number returning whole number
+Define xhci bind hid ep with xst as whole number and pmm st as whole number and slot id as whole number and spd as whole number and iface as whole number and hid kind as whole number and ep num as whole number and ep mps as whole number and ep intv as whole number and boot proto as whole number and in ctx as whole number returning whole number
     Set hcnt to result of mem read u64 with (xst plus 192)
     If hcnt is at least 8
         Return 0
@@ -320,9 +395,11 @@ Define xhci bind hid ep with xst as whole number and pmm st as whole number and 
     Set se to xst plus 1024 plus slot id multiplied by 32
     Set dev ctx to result of mem read u64 with (se plus 24)
 
-    # SET_PROTOCOL(0 = Boot Protocol): bmReq=0x21 (33), bReq=0x0B (11), wVal=0, wIdx=iface
-    Set sp ok to result of xhci ep0 ctrl with (xst, slot id, 33, 11, 0, iface, 0, 0, 0)
-    # SET_IDLE(0): bmReq=0x21 (33), bReq=0x0A (10), wVal=0, wIdx=iface (ignore STALL gracefully)
+    # ONLY send SET_PROTOCOL(0 = Boot Protocol) when interface advertises Boot SubClass (is_boot == 1)!
+    If boot proto is 1
+        Set sp ok to result of xhci ep0 ctrl with (xst, slot id, 33, 11, 0, iface, 0, 0, 0)
+    End if
+    # SET_IDLE(0): bmReq=0x21 (33), bReq=0x0A (10), wVal=0, wIdx=iface (STALL recovered cleanly if unsupported)
     Set si ok to result of xhci ep0 ctrl with (xst, slot id, 33, 10, 0, iface, 0, 0, 0)
 
     # Allocate 1 page for Interrupt IN Transfer Ring (+0) and DMA Report Buffer (+2048)
@@ -337,7 +414,7 @@ Define xhci bind hid ep with xst as whole number and pmm st as whole number and 
     Run pqc memzero with in ctx, 4096
     # Add Context Flags: bit 0 (Slot) | bit dci
     Run mem write u32 with (in ctx plus 4), (result of bor with (1, result of bshl with (1, dci)))
-    # Copy Output Slot Context (+0) -> Input Slot Context (+csz) and update Context Entries >= dci
+    # Copy Output Slot Context (+0) -> Input Slot Context (+csz) preserving Root Port, Speed, Route, Parent Hub!
     Run pqc memcpy with (in ctx plus csz), dev ctx, csz
     Set sdw0 to result of mem read u32 with (in ctx plus csz)
     Set cur ent to result of band with (result of bshr with (sdw0, 27), 31)
@@ -354,7 +431,7 @@ Define xhci bind hid ep with xst as whole number and pmm st as whole number and 
     Run mem write u32 with (ep ctx plus 4), (result of bor with (62, result of bshl with (mps, 16)))
     # DW2..3: TR Dequeue Pointer | DCS=1
     Run xhci write64 with (ep ctx plus 8), (result of bor with (ep mem, 1))
-    # DW4: Average TRB Length = mps | Max ESIT Payload Lo = mps << 16
+    # DW4: Average TRB Length = mps | Max ESIT Payload Lo = mps << 16 (CRITICAL for real Intel xHCI!)
     Run mem write u32 with (ep ctx plus 16), (result of bor with (mps, result of bshl with (mps, 16)))
 
     # Issue Configure Endpoint Command (TRB Type 12 << 10 = 12288 | slot_id << 24)
@@ -394,54 +471,18 @@ Define xhci bind hid ep with xst as whole number and pmm st as whole number and 
     Run com1 put dec with dci
     Run com1 puts with " MPS="
     Run com1 put dec with mps
+    Run com1 puts with " BOOT="
+    Run com1 put dec with boot proto
     Run com1 putln with ""
 
     Run xhci arm hid ep with xst, hcnt
     Return 1
 End definition
 
-# Enumerate one connected root port: Reset -> Enable Slot -> Address Device -> Descriptors -> Composite HID Bind
-Define xhci enum port with xst as whole number and pmm st as whole number and p as whole number returning whole number
-    Set op base to result of mem read u64 with (xst plus 16)
+# Enumerate one USB device (root port OR downstream behind a USB 2.0/3.0 Hub, up to 2 hub levels deep)
+Define xhci enum device with xst as whole number and pmm st as whole number and root port as whole number and route str as whole number and spd as whole number and phub slot as whole number and pport as whole number and depth as whole number returning whole number
     Set csz to result of mem read u64 with (xst plus 184)
     Set dcbaa to xst plus 4096
-    Set paddr to op base plus 1024 plus p multiplied by 16
-    Set psc to result of mem read u32 with (paddr)
-    If result of band with (psc, 1) is 0
-        Return 0
-    End if
-
-    # If port is not yet Enabled (PED bit 1 == 0), issue Port Reset preserving PP (bit 9) and avoiding RW1C/PED bits
-    If result of band with (psc, 2) is 0
-        # Safe preserve mask 0x0E01C3E0 = 234996704 | PP(512) | PR(16)
-        Set pwr to result of bor with (result of band with (psc, 234996704), 528)
-        Run mem write u32 with paddr, pwr
-        Set pw to 0
-        While pw is below 500000
-            Set psc2 to result of mem read u32 with (paddr)
-            If result of band with (psc2, 16) is 0 and (result of band with (psc2, 2097152) is not 0 or result of band with (psc2, 2) is not 0)
-                Break
-            End if
-            Run cpu pause
-            Increase pw by 1
-        End while
-        Set psc3 to result of mem read u32 with (paddr)
-        # Clear PRC (bit 21 = 2097152) cleanly without touching PED
-        If result of band with (psc3, 2097152) is not 0
-            Run mem write u32 with paddr, (result of bor with (result of band with (psc3, 234996704), 2097664))
-        End if
-        Set settle to 0
-        While settle is below 30000
-            Run cpu pause
-            Increase settle by 1
-        End while
-    End if
-
-    Set psc4 to result of mem read u32 with (paddr)
-    If result of band with (psc4, 2) is 0
-        Return 0
-    End if
-    Set spd to result of band with (result of bshr with (psc4, 10), 15)
     Set mps0 to 64
     If spd is 2
         Set mps0 to 8
@@ -449,7 +490,7 @@ Define xhci enum port with xst as whole number and pmm st as whole number and p 
         Set mps0 to 512
     End if
 
-    # Issue Enable Slot Command (TRB Type 9 << 10 = 9216)
+    # 1. Enable Slot Command (TRB Type 9 << 10 = 9216)
     Set es res to result of xhci submit cmd with (xst, 0, 0, 0, 9216)
     Set es cc to result of bshr with (es res, 8)
     Set sid to result of band with (es res, 255)
@@ -461,7 +502,7 @@ Define xhci enum port with xst as whole number and pmm st as whole number and p 
     # Allocate 3 contiguous 4 KiB pages for this slot:
     #   +0    : Output Device Context (4096 B)
     #   +4096 : Input Context (4096 B)
-    #   +8192 : EP0 Transfer Ring (1024 B) + Descriptor Buffer (+9216, 1024 B)
+    #   +8192 : EP0 Transfer Ring (1024 B) + Descriptor Buffer (+9216, 1024 B) + Match Table (+10240, 512 B)
     Set smem to result of pmm alloc contiguous with (pmm st, 3)
     If smem is 0
         Return 0
@@ -480,12 +521,19 @@ Define xhci enum port with xst as whole number and pmm st as whole number and p 
     Run mem write u64 with (se plus 16), 1
     Run mem write u64 with (se plus 24), dev ctx
 
-    # Populate Input Context for Address Device (A0=Slot, A1=EP0 -> Add Flags = 3)
+    # 2. Populate Input Context for Address Device (A0=Slot, A1=EP0 -> Add Flags = 3)
+    Run pqc memzero with in ctx, 4096
     Run mem write u32 with (in ctx plus 4), 3
-    # Slot Context at in_ctx + csz: Context Entries=1 (<<27), Speed=spd (<<20), Root Hub Port=(p+1) (<<16)
     Set sctx to in ctx plus csz
-    Run mem write u32 with (sctx plus 0), (result of bor with (134217728, result of bshl with (spd, 20)))
-    Run mem write u32 with (sctx plus 4), (result of bshl with ((p plus 1), 16))
+    # Slot Context DW0: Route String [19:0] | Speed [23:20] | Context Entries=1 [31:27]
+    Set sdw0 to result of bor with (result of bor with (result of band with (route str, 1048575), result of bshl with (spd, 20)), 134217728)
+    Run mem write u32 with (sctx plus 0), sdw0
+    # Slot Context DW1: Root Hub Port Number (1-based) [23:16]
+    Run mem write u32 with (sctx plus 4), (result of bshl with (root port, 16))
+    # Slot Context DW2: Parent Hub Slot ID [7:0] | Parent Port Number [15:8] (CRITICAL for LS/FS behind HS Hub!)
+    If phub slot is greater than 0
+        Run mem write u32 with (sctx plus 8), (result of bor with (result of band with (phub slot, 255), result of bshl with (result of band with (pport, 255), 8)))
+    End if
     # EP0 Context at in_ctx + 2*csz: CErr=3 (6) | EP Type=4 Control (32) -> 38 | (mps0 << 16)
     Set ep0 ctx to in ctx plus csz multiplied by 2
     Run mem write u32 with (ep0 ctx plus 4), (result of bor with (38, result of bshl with (mps0, 16)))
@@ -498,24 +546,35 @@ Define xhci enum port with xst as whole number and pmm st as whole number and p 
     If ad cc is not 1
         Return 0
     End if
+    Run xhci delay ms with 5
 
-    # GET_DESCRIPTOR(Device, 8 bytes) -> check bMaxPacketSize0 for Full-Speed devices
+    # 3. GET_DESCRIPTOR(Device, 8 bytes) -> check bMaxPacketSize0 for Full-Speed devices
     Run pqc memzero with desc buf, 64
-    Set gd ok to result of xhci ep0 ctrl with (xst, sid, 128, 6, 256, 0, 8, desc buf, 1)
-    If gd ok is 1 and spd is 1
+    Set gd8 to result of xhci ep0 ctrl with (xst, sid, 128, 6, 256, 0, 8, desc buf, 1)
+    If gd8 is not 1
+        Return 0
+    End if
+    If spd is 1
         Set dmps to result of mem read u8 with (desc buf plus 7)
         If (dmps is 8 or dmps is 16 or dmps is 32) and dmps is not mps0
+            # Copy Output EP0 Context (preserving current TR Dequeue Ptr!) and update ONLY Max Packet Size
             Run pqc memzero with in ctx, 4096
             Run mem write u32 with (in ctx plus 4), 2
-            Run mem write u32 with (ep0 ctx plus 4), (result of bor with (38, result of bshl with (dmps, 16)))
-            Run xhci write64 with (ep0 ctx plus 8), (result of bor with (ep0 ring, 1))
-            Run mem write u32 with (ep0 ctx plus 16), 8
-            # Evaluate Context Command (TRB Type 13 << 10 = 13312 | slot_id << 24)
+            Run pqc memcpy with ep0 ctx, (dev ctx plus csz), csz
+            Set edw1 to result of mem read u32 with (ep0 ctx plus 4)
+            Set edw1 to result of bor with (result of band with (edw1, 65535), result of bshl with (dmps, 16))
+            Run mem write u32 with (ep0 ctx plus 4), edw1
             Set ev res to result of xhci submit cmd with (xst, (result of band with (in ctx, 4294967295)), (result of band with (result of bshr with (in ctx, 32), 4294967295)), 0, (result of bor with (13312, result of bshl with (sid, 24))))
         End if
     End if
 
-    # GET_DESCRIPTOR(Configuration, 9 bytes) -> read wTotalLength & bConfigurationValue
+    # 4. GET_DESCRIPTOR(Device, 18 bytes) -> inspect bDeviceClass (Hub = 9!)
+    Run pqc memzero with desc buf, 64
+    Set gd18 to result of xhci ep0 ctrl with (xst, sid, 128, 6, 256, 0, 18, desc buf, 1)
+    Set dev cls to result of mem read u8 with (desc buf plus 4)
+    Set dev proto to result of mem read u8 with (desc buf plus 6)
+
+    # 5. GET_DESCRIPTOR(Configuration, 9 bytes) -> wTotalLength & bConfigurationValue
     Run pqc memzero with desc buf, 512
     Set gc9 to result of xhci ep0 ctrl with (xst, sid, 128, 6, 512, 0, 9, desc buf, 1)
     If gc9 is not 1
@@ -526,25 +585,171 @@ Define xhci enum port with xst as whole number and pmm st as whole number and p 
     If cfg val is 0
         Set cfg val to 1
     End if
+
+    # =========================================================================
+    # 6A. USB 2.0 / 3.0 HUB DRIVER (bDeviceClass == 9, up to 2 levels deep!)
+    # =========================================================================
+    If dev cls is 9 and depth is below 2
+        Run mem write u64 with (xst plus 248), ((result of mem read u64 with (xst plus 248)) plus 1)
+        # SET_CONFIGURATION(cfg_val)
+        Set hsc to result of xhci ep0 ctrl with (xst, sid, 0, 9, cfg val, 0, 0, 0, 0)
+        If hsc is not 1
+            Return 0
+        End if
+
+        # GET_DESCRIPTOR(Hub): USB 2.0 wValue=0x2900 (10496), USB 3.0 wValue=0x2A00 (10752)
+        Run pqc memzero with desc buf, 64
+        Set hwval to 10496
+        Set hwlen to 9
+        If spd is at least 4
+            Set hwval to 10752
+            Set hwlen to 12
+        End if
+        Set ghd to result of xhci ep0 ctrl with (xst, sid, 160, 6, hwval, 0, hwlen, desc buf, 1)
+        If ghd is not 1
+            Return 0
+        End if
+        Set nports to result of mem read u8 with (desc buf plus 2)
+        If nports is at most 0
+            Return 0
+        End if
+        If nports is greater than 15
+            Set nports to 15
+        End if
+        Set hchar to result of bor with (result of mem read u8 with (desc buf plus 3), result of bshl with (result of mem read u8 with (desc buf plus 4), 8))
+        Set pwr2g to result of mem read u8 with (desc buf plus 5)
+        Set pwr ms to pwr2g multiplied by 2
+        If pwr ms is below 30
+            Set pwr ms to 30
+        End if
+        If pwr ms is greater than 60
+            Set pwr ms to 60
+        End if
+
+        Run com1 puts with "[FLOW-XHCI] USB Hub SLOT="
+        Run com1 put dec with sid
+        Run com1 puts with " PORTS="
+        Run com1 put dec with nports
+        Run com1 puts with " SPD="
+        Run com1 put dec with spd
+        Run com1 puts with " DEPTH="
+        Run com1 put dec with depth
+        Run com1 putln with ""
+
+        # Update xHCI Slot Context for Hub: Hub=1 (bit 26), MTT (bit 25 if HS multi-TT), NbrPorts [31:24] of DW1, TTT [17:16] of DW2
+        Run pqc memzero with in ctx, 4096
+        Run mem write u32 with (in ctx plus 4), 1
+        Run pqc memcpy with (in ctx plus csz), dev ctx, csz
+        Set hdw0 to result of mem read u32 with (in ctx plus csz)
+        Set hdw0 to result of bor with (hdw0, 67108864)
+        If spd is 3 and dev proto is 2
+            Set hdw0 to result of bor with (hdw0, 33554432)
+        End if
+        Run mem write u32 with (in ctx plus csz), hdw0
+        Set hdw1 to result of mem read u32 with (in ctx plus csz plus 4)
+        Set hdw1 to result of bor with (result of band with (hdw1, 16777215), result of bshl with (nports, 24))
+        Run mem write u32 with (in ctx plus csz plus 4), hdw1
+        If spd is 3
+            Set ttt to result of band with (result of bshr with (hchar, 5), 3)
+            Set hdw2 to result of mem read u32 with (in ctx plus csz plus 8)
+            Set hdw2 to result of bor with (result of band with (hdw2, 4294770687), result of bshl with (ttt, 16))
+            Run mem write u32 with (in ctx plus csz plus 8), hdw2
+        End if
+        # Issue Configure Endpoint (Type 12 = 12288) to commit Hub Slot Context fields
+        Set hce to result of xhci submit cmd with (xst, (result of band with (in ctx, 4294967295)), (result of band with (result of bshr with (in ctx, 32), 4294967295)), 0, (result of bor with (12288, result of bshl with (sid, 24))))
+
+        # USB 3.0 Hub: SET_HUB_DEPTH (bmReq=0x20=32, bReq=12, wVal=depth)
+        If spd is at least 4
+            Set shd to result of xhci ep0 ctrl with (xst, sid, 32, 12, depth, 0, 0, 0, 0)
+        End if
+
+        # Power on ALL downstream hub ports: SET_FEATURE(PORT_POWER=8)
+        Set hp to 1
+        While hp is at most nports
+            Set spp to result of xhci ep0 ctrl with (xst, sid, 35, 3, 8, hp, 0, 0, 0)
+            Increase hp by 1
+        End while
+        Run xhci delay ms with pwr ms
+
+        # Probe each downstream hub port 1..nports
+        Set hbound to 0
+        Set hp to 1
+        While hp is at most nports
+            Run pqc memzero with desc buf, 16
+            # GET_PORT_STATUS: bmReq=0xA3 (163), bReq=0, wVal=0, wIdx=hp, wLen=4
+            Set gps to result of xhci ep0 ctrl with (xst, sid, 163, 0, 0, hp, 4, desc buf, 1)
+            If gps is 1
+                Set pst to result of bor with (result of mem read u8 with (desc buf plus 0), result of bshl with (result of mem read u8 with (desc buf plus 1), 8))
+                If result of band with (pst, 1) is not 0
+                    # Connected! Issue SET_FEATURE(PORT_RESET=4)
+                    Set spr to result of xhci ep0 ctrl with (xst, sid, 35, 3, 4, hp, 0, 0, 0)
+                    Run xhci delay ms with 50
+                    Set pr cnt to 0
+                    Set pst2 to 0
+                    While pr cnt is below 12
+                        Run pqc memzero with desc buf, 16
+                        Set gps2 to result of xhci ep0 ctrl with (xst, sid, 163, 0, 0, hp, 4, desc buf, 1)
+                        If gps2 is 1
+                            Set pst2 to result of bor with (result of mem read u8 with (desc buf plus 0), result of bshl with (result of mem read u8 with (desc buf plus 1), 8))
+                            If result of band with (pst2, 16) is 0 and result of band with (pst2, 2) is not 0
+                                Break
+                            End if
+                        End if
+                        Run xhci delay ms with 5
+                        Increase pr cnt by 1
+                    End while
+                    # Clear C_PORT_RESET (20) & C_PORT_CONNECTION (16)
+                    Set clr1 to result of xhci ep0 ctrl with (xst, sid, 35, 1, 20, hp, 0, 0, 0)
+                    Set clr2 to result of xhci ep0 ctrl with (xst, sid, 35, 1, 16, hp, 0, 0, 0)
+                    Run xhci delay ms with 10
+
+                    If result of band with (pst2, 2) is not 0
+                        Set cspd to 1
+                        If spd is at least 4
+                            Set cspd to 4
+                        Otherwise if result of band with (pst2, 512) is not 0
+                            Set cspd to 2
+                        Otherwise if result of band with (pst2, 1024) is not 0
+                            Set cspd to 3
+                        End if
+                        Set croute to result of bor with (route str, result of bshl with (result of band with (hp, 15), depth multiplied by 4))
+                        Set cphub to phub slot
+                        Set cpport to pport
+                        If spd is 3 and (cspd is 1 or cspd is 2)
+                            Set cphub to sid
+                            Set cpport to hp
+                        End if
+                        Set cb to result of xhci enum device with (xst, pmm st, root port, croute, cspd, cphub, cpport, depth plus 1)
+                        Increase hbound by cb
+                    End if
+                End if
+            End if
+            Increase hp by 1
+        End while
+        Return hbound
+    End if
+
+    # =========================================================================
+    # 6B. NON-HUB DEVICE: Parse Full Config Descriptor & Bind HID Endpoints
+    # =========================================================================
     If tot len is below 9
         Return 0
     End if
-    If tot len is greater than 512
-        Set tot len to 512
+    If tot len is greater than 1024
+        Set tot len to 1024
     End if
-
-    # Fetch full Configuration Descriptor
     Set gc full to result of xhci ep0 ctrl with (xst, sid, 128, 6, 512, 0, tot len, desc buf, 1)
     If gc full is not 1
         Return 0
     End if
 
-    # Walk ALL Interface & Endpoint descriptors (supports composite keyboard+mouse combos!)
-    # Store matched HID endpoints in desc_buf + 640 (up to 4 entries x 32 B: iface, kind, ep_num, mps, intv)
-    Set mtab to desc buf plus 640
+    # Walk ALL Interface & Endpoint descriptors (Boot + Non-Boot HID, composite receivers!)
+    # Match table at desc_buf + 1024 (up to 4 entries x 32 B: iface, kind, ep_num, mps|(intv<<16)|(is_boot<<24))
+    Set mtab to desc buf plus 1024
     Set mcnt to 0
     Set cur iface to 0
     Set cur kind to 0
+    Set cur boot to 0
     Set off to 0
     While off plus 2 is at most tot len
         Set dlen to result of mem read u8 with (desc buf plus off)
@@ -558,18 +763,24 @@ Define xhci enum port with xst as whole number and pmm st as whole number and p 
             Set isub to result of mem read u8 with (desc buf plus off plus 6)
             Set ipro to result of mem read u8 with (desc buf plus off plus 7)
             Set cur kind to 0
+            Set cur boot to 0
             If icls is 3
                 If isub is 1 and ipro is 1
                     Set cur kind to 1
+                    Set cur boot to 1
                 Otherwise if isub is 1 and ipro is 2
                     Set cur kind to 2
-                Otherwise if ipro is 1
+                    Set cur boot to 1
+                Otherwise if isub is 0 and ipro is 1
                     Set cur kind to 1
-                Otherwise if ipro is 2
+                    Set cur boot to 0
+                Otherwise if isub is 0 and ipro is 2
                     Set cur kind to 2
+                    Set cur boot to 0
                 Otherwise if isub is 0 and ipro is 0
-                    # Fallback generic HID interface (classify by Interrupt IN MPS below)
+                    # Generic non-boot HID interface (wireless combo receivers / slim keyboards): infer from MPS
                     Set cur kind to 3
+                    Set cur boot to 0
                 End if
             End if
         Otherwise if dtype is 5 and dlen is at least 7 and cur kind is greater than 0 and mcnt is below 4
@@ -577,7 +788,6 @@ Define xhci enum port with xst as whole number and pmm st as whole number and p 
             Set eattr to result of mem read u8 with (desc buf plus off plus 3)
             Set emps to result of bor with (result of mem read u8 with (desc buf plus off plus 4), result of bshl with (result of mem read u8 with (desc buf plus off plus 5), 8))
             Set eintv to result of mem read u8 with (desc buf plus off plus 6)
-            # Interrupt IN endpoint: (eaddr & 0x80) != 0 and (eattr & 3) == 3
             If result of band with (eaddr, 128) is not 0 and result of band with (eattr, 3) is 3
                 Set fkind to cur kind
                 If fkind is 3
@@ -594,9 +804,9 @@ Define xhci enum port with xst as whole number and pmm st as whole number and p 
                     Run mem write u64 with (me plus 0), cur iface
                     Run mem write u64 with (me plus 8), fkind
                     Run mem write u64 with (me plus 16), (result of band with (eaddr, 15))
-                    Run mem write u64 with (me plus 24), (result of bor with (emps, result of bshl with (eintv, 16)))
+                    Set pk to result of bor with (emps, result of bor with (result of bshl with (result of band with (eintv, 255), 16), result of bshl with (cur boot, 24)))
+                    Run mem write u64 with (me plus 24), pk
                     Increase mcnt by 1
-                    # Avoid binding duplicate Interrupt IN endpoints for the same interface
                     Set cur kind to 0
                 End if
             End if
@@ -608,7 +818,7 @@ Define xhci enum port with xst as whole number and pmm st as whole number and p 
         Return 0
     End if
 
-    # SET_CONFIGURATION(bConfigurationValue): bmReq=0x00, bReq=9, wVal=cfg_val
+    # SET_CONFIGURATION(bConfigurationValue)
     Set sc ok to result of xhci ep0 ctrl with (xst, sid, 0, 9, cfg val, 0, 0, 0, 0)
     If sc ok is not 1
         Return 0
@@ -623,8 +833,9 @@ Define xhci enum port with xst as whole number and pmm st as whole number and p 
         Set mep to result of mem read u64 with (me plus 16)
         Set mpk to result of mem read u64 with (me plus 24)
         Set mmps to result of band with (mpk, 65535)
-        Set mintv to result of bshr with (mpk, 16)
-        If result of xhci bind hid ep with (xst, pmm st, sid, spd, mif, mk, mep, mmps, mintv, in ctx) is 1
+        Set mintv to result of band with (result of bshr with (mpk, 16), 255)
+        Set mboot to result of band with (result of bshr with (mpk, 24), 1)
+        If result of xhci bind hid ep with (xst, pmm st, sid, spd, mif, mk, mep, mmps, mintv, mboot, in ctx) is 1
             Increase bound by 1
         End if
         Increase mi by 1
@@ -632,56 +843,55 @@ Define xhci enum port with xst as whole number and pmm st as whole number and p 
     Return bound
 End definition
 
-Define xhci init with xst as whole number and pmm st as whole number returning whole number
-    Run pqc memzero with xst, 20480
-    # Scan ALL PCI buses (0..255) for xHCI Host Controller: Class 0x0C (12), Subclass 0x03 (3), ProgIF 0x30 (48)
-    Set found to 0
-    Set fbus to 0
-    Set fdev to 0
-    Set ffn to 0
-    Set bus to 0
-    While bus is below 256 and found is 0
-        Set dev to 0
-        While dev is below 32 and found is 0
-            Set id0 to result of pci read32 with (bus, dev, 0, 0)
-            If id0 is not 4294967295 and id0 is not 0
-                Set htype to result of band with (result of bshr with (result of pci read32 with (bus, dev, 0, 12), 16), 255)
-                Set max fn to 1
-                If result of band with (htype, 128) is not 0
-                    Set max fn to 8
-                End if
-                Set fn to 0
-                While fn is below max fn and found is 0
-                    Set id to result of pci read32 with (bus, dev, fn, 0)
-                    If id is not 4294967295 and id is not 0
-                        Set cc to result of pci read32 with (bus, dev, fn, 8)
-                        Set cls to result of band with (result of bshr with (cc, 24), 255)
-                        Set sub to result of band with (result of bshr with (cc, 16), 255)
-                        Set pif to result of band with (result of bshr with (cc, 8), 255)
-                        If cls is 12 and sub is 3 and pif is 48
-                            Set found to 1
-                            Set fbus to bus
-                            Set fdev to dev
-                            Set ffn to fn
-                        End if
-                    End if
-                    Increase fn by 1
-                End while
-            End if
-            Increase dev by 1
-        End while
-        Increase bus by 1
-    End while
-
-    If found is 0
+# Enumerate one connected root port: Reset (with real PIT ms delay) -> xhci_enum_device
+Define xhci enum port with xst as whole number and pmm st as whole number and p as whole number returning whole number
+    Set op base to result of mem read u64 with (xst plus 16)
+    Set paddr to op base plus 1024 plus p multiplied by 16
+    Set psc to result of mem read u32 with (paddr)
+    If result of band with (psc, 1) is 0
         Return 0
     End if
 
-    # Enable PCI Memory Space (bit 1) + Bus Master (bit 2) + Disable INTx (bit 10 = 1024) for clean polling
+    # Ensure Port Power (PP bit 9 = 512) is on; if not Enabled (PED bit 1 == 0), issue Port Reset
+    If result of band with (psc, 2) is 0
+        # Safe preserve mask 0x0E01C3E0 = 234996704 | PP(512) | PR(16)
+        Set pwr to result of bor with (result of band with (psc, 234996704), 528)
+        Run mem write u32 with paddr, pwr
+        Set pw to 0
+        While pw is below 120
+            Run xhci delay ms with 1
+            Set psc2 to result of mem read u32 with (paddr)
+            If result of band with (psc2, 16) is 0 and (result of band with (psc2, 2097152) is not 0 or result of band with (psc2, 2) is not 0)
+                Break
+            End if
+            Increase pw by 1
+        End while
+        Set psc3 to result of mem read u32 with (paddr)
+        # Clear PRC (bit 21 = 2097152) & CSC (bit 17 = 131072) cleanly without touching PED
+        If result of band with (psc3, 2228224) is not 0
+            Run mem write u32 with paddr, (result of bor with (result of band with (psc3, 234996704), 2228736))
+        End if
+        Run xhci delay ms with 15
+    End if
+
+    Set psc4 to result of mem read u32 with (paddr)
+    If result of band with (psc4, 2) is 0
+        Return 0
+    End if
+    Set spd to result of band with (result of bshr with (psc4, 10), 15)
+    Return result of xhci enum device with (xst, pmm st, (p plus 1), 0, spd, 0, 0, 0)
+End definition
+
+# Initialize a single PCI xHCI Host Controller at (fbus, fdev, ffn) into state buffer xst
+Define xhci init ctrl with xst as whole number and pmm st as whole number and fbus as whole number and fdev as whole number and ffn as whole number and cidx as whole number returning whole number
+    Run pqc memzero with xst, 20480
+    Run mem write u64 with (xst plus 296), 1
+
+    # Enable PCI Memory Space (bit 1) + Bus Master (bit 2) + Disable INTx (bit 10 = 1024)
     Set pcmd to result of pci read32 with (fbus, fdev, ffn, 4)
     Run pci write32 with fbus, fdev, ffn, 4, (result of bor with (pcmd, 1030))
 
-    # Read 64-bit BAR0 (when BAR0 bits [2:1] == 0b10 -> 4)
+    # Read 64-bit BAR0
     Set bar0 lo to result of pci read32 with (fbus, fdev, ffn, 16)
     Set bar0 hi to 0
     If result of band with (bar0 lo, 6) is 4
@@ -692,7 +902,6 @@ Define xhci init with xst as whole number and pmm st as whole number returning w
         Return 0
     End if
 
-    # Ensure xHCI MMIO pages are identity-mapped in 4-level page tables (handles >4 GiB & high 32-bit BARs on Xeon-D!)
     If pmm st is not 0
         Set m1 to result of pmm map huge with (pmm st, mmio)
         Set m2 to result of pmm map huge with (pmm st, (mmio plus 2097152))
@@ -709,14 +918,13 @@ Define xhci init with xst as whole number and pmm st as whole number returning w
         Return 0
     End if
 
-    # CRITICAL FOR REAL INTEL HARDWARE: HCCPARAMS1 bit 2 (CSZ): 1 = 64-byte contexts, 0 = 32-byte contexts
     Set csz to 32
     If result of band with (hcc1, 4) is not 0
         Set csz to 64
     End if
     Run mem write u64 with (xst plus 184), csz
 
-    # Perform xHCI Extended Capabilities USBLEGSUP (Cap ID 1) BIOS-to-OS Handoff + clear legacy SMI enables
+    # USBLEGSUP (Cap ID 1) BIOS-to-OS Handoff + clear legacy SMI enables
     Set xecp to result of bshl with (result of bshr with (hcc1, 16), 2)
     If xecp is not 0
         Set eoff to xecp
@@ -728,17 +936,15 @@ Define xhci init with xst as whole number and pmm st as whole number returning w
             End if
             Set cid to result of band with (ecap, 255)
             If cid is 1
-                # Set OS Owned Semaphore (bit 24 = 16777216)
                 Run mem write u32 with (mmio plus eoff), (result of bor with (ecap, 16777216))
                 Set hw to 0
-                While hw is below 2000000
+                While hw is below 500
                     If result of band with (result of mem read u32 with (mmio plus eoff), 65536) is 0
                         Break
                     End if
-                    Run cpu pause
+                    Run xhci delay ms with 1
                     Increase hw by 1
                 End while
-                # Clear legacy SMI enables in USBLEGCTLSTS (+4) & ack RW1C SMI status bits [31:29]
                 Set legctl to result of mem read u32 with (mmio plus eoff plus 4)
                 Set legclr to result of bor with (result of band with (legctl, 917504), 3758096384)
                 Run mem write u32 with (mmio plus eoff plus 4), legclr
@@ -774,14 +980,14 @@ Define xhci init with xst as whole number and pmm st as whole number returning w
 
     # 1. Wait for CNR (USBSTS bit 11 = 2048) to clear
     Set w to 0
-    While w is below 600000
+    While w is below 250
         If result of band with (result of mem read u32 with (op base plus 4), 2048) is 0
             Break
         End if
-        Run cpu pause
+        Run xhci delay ms with 1
         Increase w by 1
     End while
-    If w is at least 600000
+    If w is at least 250
         Return 0
     End if
 
@@ -789,30 +995,31 @@ Define xhci init with xst as whole number and pmm st as whole number returning w
     Set ucmd to result of mem read u32 with (op base)
     Run mem write u32 with op base, (result of band with (ucmd, 4294967294))
     Set w to 0
-    While w is below 600000
+    While w is below 100
         If result of band with (result of mem read u32 with (op base plus 4), 1) is 1
             Break
         End if
-        Run cpu pause
+        Run xhci delay ms with 1
         Increase w by 1
     End while
-    If w is at least 600000
+    If w is at least 100
         Return 0
     End if
 
-    # 3. Reset controller (USBCMD.HCRST = bit 1 = 2)
+    # 3. Reset controller (USBCMD.HCRST = bit 1 = 2) with real ms wait
     Run mem write u32 with op base, 2
+    Run xhci delay ms with 10
     Set w to 0
-    While w is below 800000
+    While w is below 250
         Set cnow to result of mem read u32 with (op base)
         Set snow to result of mem read u32 with (op base plus 4)
         If result of band with (cnow, 2) is 0 and result of band with (snow, 2048) is 0
             Break
         End if
-        Run cpu pause
+        Run xhci delay ms with 1
         Increase w by 1
     End while
-    If w is at least 800000
+    If w is at least 250
         Return 0
     End if
 
@@ -855,25 +1062,21 @@ Define xhci init with xst as whole number and pmm st as whole number returning w
     Run mem write u32 with (erst plus 12), 0
     Run mem write u64 with (xst plus 72), 0
     Run mem write u64 with (xst plus 80), 1
-    # ERSTSZ (rt_base + 40) = 1
     Run mem write u32 with (rt base plus 40), 1
-    # ERDP (rt_base + 56) = evt_ring
     Run xhci write64 with (rt base plus 56), evt ring
-    # ERSTBA (rt_base + 48) = erst
     Run xhci write64 with (rt base plus 48), erst
-    # IMAN (rt_base + 32) = IE (bit 1 = 2)
     Run mem write u32 with (rt base plus 32), 2
 
     # 7. Start xHCI controller (USBCMD.RS = 1 | USBCMD.INTE = 4 -> 5)
     Run mem write u32 with op base, 5
     Set running to 0
     Set w to 0
-    While w is below 600000
+    While w is below 100
         If result of band with (result of mem read u32 with (op base plus 4), 1) is 0
             Set running to 1
             Break
         End if
-        Run cpu pause
+        Run xhci delay ms with 1
         Increase w by 1
     End while
     If running is 0
@@ -888,7 +1091,9 @@ Define xhci init with xst as whole number and pmm st as whole number returning w
     End if
 
     Run mem write u64 with (xst plus 0), 1
-    Run com1 puts with "[FLOW-XHCI] CONTROLLER_READY PORTS="
+    Run com1 puts with "[FLOW-XHCI] CONTROLLER_READY IDX="
+    Run com1 put dec with cidx
+    Run com1 puts with " PORTS="
     Run com1 put dec with max ports
     Run com1 puts with " SLOTS="
     Run com1 put dec with max slots
@@ -897,13 +1102,18 @@ Define xhci init with xst as whole number and pmm st as whole number returning w
     Run com1 puts with " SCRATCHPADS="
     Run com1 put dec with max sp
     Run com1 putln with ""
-    Run com1 puts with "[FLOW-USB] XHCI_CONTROLLER_READY PORTS="
-    Run com1 put dec with max ports
-    Run com1 puts with " SLOTS="
-    Run com1 put dec with max slots
-    Run com1 putln with ""
+    If cidx is 0
+        Run com1 puts with "[FLOW-USB] XHCI_CONTROLLER_READY PORTS="
+        Run com1 put dec with max ports
+        Run com1 puts with " SLOTS="
+        Run com1 put dec with max slots
+        Run com1 putln with ""
+    End if
 
-    # 9. Scan ALL Root Hub Ports & Enumerate Composite USB HID Keyboards + Mice
+    # Wait 25 ms after controller start for root port power & connect status to settle on real PCH
+    Run xhci delay ms with 25
+
+    # 9. Scan ALL Root Hub Ports & Enumerate Hubs + Composite USB HID Keyboards + Mice
     Set conn cnt to 0
     Set p to 0
     While p is below max ports
@@ -915,21 +1125,115 @@ Define xhci init with xst as whole number and pmm st as whole number returning w
         End if
         Increase p by 1
     End while
+    Run mem write u64 with (xst plus 88), conn cnt
+    Return 1
+End definition
+
+# Recompute multi-controller aggregated telemetry into primary xst (+360..+392)
+Define xhci refresh stats with xst as whole number
+    Set ccnt to result of mem read u64 with (xst plus 320)
+    Set tports to 0
+    Set thubs to 0
+    Set tkbds to 0
+    Set tmice to 0
+    Set tconn to 0
+    Set tslots to 0
+    Set lcc to 1
+    Set ci to 0
+    While ci is below ccnt
+        Set cx to result of mem read u64 with (xst plus 328 plus ci multiplied by 8)
+        If cx is not 0
+            Increase tports by result of mem read u64 with (cx plus 48)
+            Increase thubs by result of mem read u64 with (cx plus 248)
+            Increase tkbds by result of mem read u64 with (cx plus 200)
+            Increase tmice by result of mem read u64 with (cx plus 208)
+            Increase tconn by result of mem read u64 with (cx plus 88)
+            Increase tslots by result of mem read u64 with (cx plus 96)
+            Set cc to result of mem read u64 with (cx plus 296)
+            If cc is not 1 and cc is not 0
+                Set lcc to cc
+            End if
+        End if
+        Increase ci by 1
+    End while
+    Run mem write u64 with (xst plus 360), tports
+    Run mem write u64 with (xst plus 368), thubs
+    Run mem write u64 with (xst plus 376), tkbds
+    Run mem write u64 with (xst plus 384), tmice
+    Run mem write u64 with (xst plus 392), lcc
+    If tkbds is greater than 0 or tmice is greater than 0 or (tconn is greater than 0 and tslots is greater than 0)
+        Run mem write u64 with (xst plus 104), 1
+    End if
+End definition
+
+# Multi-Controller xHCI Init: scans ALL PCI buses for up to 4 xHCI controllers (Class 0x0C:03:30)
+Define xhci init with xst as whole number and pmm st as whole number returning whole number
+    Run pqc memzero with xst, 20480
+    Set ccnt to 0
+    Set bus to 0
+    While bus is below 256 and ccnt is below 4
+        Set dev to 0
+        While dev is below 32 and ccnt is below 4
+            Set id0 to result of pci read32 with (bus, dev, 0, 0)
+            If id0 is not 4294967295 and id0 is not 0
+                Set htype to result of band with (result of bshr with (result of pci read32 with (bus, dev, 0, 12), 16), 255)
+                Set max fn to 1
+                If result of band with (htype, 128) is not 0
+                    Set max fn to 8
+                End if
+                Set fn to 0
+                While fn is below max fn and ccnt is below 4
+                    Set id to result of pci read32 with (bus, dev, fn, 0)
+                    If id is not 4294967295 and id is not 0
+                        Set cc to result of pci read32 with (bus, dev, fn, 8)
+                        Set cls to result of band with (result of bshr with (cc, 24), 255)
+                        Set sub to result of band with (result of bshr with (cc, 16), 255)
+                        Set pif to result of band with (result of bshr with (cc, 8), 255)
+                        If cls is 12 and sub is 3 and pif is 48
+                            Set cx to xst
+                            If ccnt is greater than 0
+                                Set cx to result of pmm alloc contiguous with (pmm st, 5)
+                            End if
+                            If cx is not 0
+                                If result of xhci init ctrl with (cx, pmm st, bus, dev, fn, ccnt) is 1
+                                    Run mem write u64 with (xst plus 328 plus ccnt multiplied by 8), cx
+                                    Increase ccnt by 1
+                                End if
+                            End if
+                        End if
+                    End if
+                    Increase fn by 1
+                End while
+            End if
+            Increase dev by 1
+        End while
+        Increase bus by 1
+    End while
+
+    Run mem write u64 with (xst plus 320), ccnt
+    Run mem write u64 with (xst plus 400), pmm st
+    If ccnt is 0
+        Return 0
+    End if
 
     Run xhci init transfer rings with xst
-    Run mem write u64 with (xst plus 88), conn cnt
-    Set hcnt to result of mem read u64 with (xst plus 192)
-    Set en slots to result of mem read u64 with (xst plus 96)
-    If hcnt is greater than 0 or (conn cnt is greater than 0 and en slots is greater than 0)
-        Run mem write u64 with (xst plus 104), 1
+    Run xhci refresh stats with xst
+    Set tkbds to result of mem read u64 with (xst plus 376)
+    Set tmice to result of mem read u64 with (xst plus 384)
+    Set thubs to result of mem read u64 with (xst plus 368)
+    Set tconn to result of mem read u64 with (xst plus 88)
+    Set tslots to result of mem read u64 with (xst plus 96)
+    If result of mem read u64 with (xst plus 104) is 1
         Run com1 puts with "[FLOW-USB] USB_HID_READY CONNECTED="
-        Run com1 put dec with conn cnt
+        Run com1 put dec with tconn
         Run com1 puts with " SLOTS="
-        Run com1 put dec with en slots
+        Run com1 put dec with tslots
+        Run com1 puts with " HUBS="
+        Run com1 put dec with thubs
         Run com1 puts with " KBDS="
-        Run com1 put dec with (result of mem read u64 with (xst plus 200))
+        Run com1 put dec with tkbds
         Run com1 puts with " MICE="
-        Run com1 put dec with (result of mem read u64 with (xst plus 208))
+        Run com1 put dec with tmice
         Run com1 putln with ""
     End if
     Return 1
@@ -1073,116 +1377,142 @@ Define xhci pop key with xst as whole number returning whole number
     Return ch
 End definition
 
-# Continuous Non-Blocking USB HID Poll (called every frame in kernel event loop)
-# Returns bitmask: bit 0 (1) = mouse updated, bit 1 (2) = key available (written to key_out)
-Define xhci poll hid with xst as whole number and mstate as whole number and key out as whole number and fb w as whole number and fb h as whole number returning whole number
-    If result of mem read u64 with (xst plus 104) is not 1
+# Non-blocking Event Ring poll for one xHCI controller (HID Keyboard/Mouse + Port Status Change Hotplug)
+Define xhci poll ctrl with root xst as whole number and cx as whole number and mstate as whole number and fb w as whole number and fb h as whole number returning whole number
+    If result of mem read u64 with (cx plus 0) is 0
         Return 0
     End if
-    Set evt ring to xst plus 12288
-    Set rt base to result of mem read u64 with (xst plus 24)
-    Set hcnt to result of mem read u64 with (xst plus 192)
-    Set eidx to result of mem read u64 with (xst plus 72)
-    Set ecyc to result of mem read u64 with (xst plus 80)
+    Set evt ring to cx plus 12288
+    Set rt base to result of mem read u64 with (cx plus 24)
+    Set op base to result of mem read u64 with (cx plus 16)
+    Set hcnt to result of mem read u64 with (cx plus 192)
     Set flags to 0
     Set drained to 0
-
     While drained is below 16
+        Set eidx to result of mem read u64 with (cx plus 72)
+        Set ecyc to result of mem read u64 with (cx plus 80)
         Set etrb to evt ring plus eidx multiplied by 16
         Set ctrl to result of mem read u32 with (etrb plus 12)
         If result of band with (ctrl, 1) is not ecyc
             Break
         End if
+        Set trb d0 to result of mem read u32 with (etrb plus 0)
         Set ttype to result of band with (result of bshr with (ctrl, 10), 63)
         Set comp to result of band with (result of bshr with (result of mem read u32 with (etrb plus 8), 24), 255)
         Set ev slot to result of band with (result of bshr with (ctrl, 24), 255)
         Set ev dci to result of band with (result of bshr with (ctrl, 16), 31)
 
+        # Advance Event Ring Dequeue Pointer & acknowledge EHB (bit 3 = 8)
         Increase eidx by 1
         If eidx is at least 256
             Set eidx to 0
             Set ecyc to result of bxor with (ecyc, 1)
         End if
-        Run mem write u64 with (xst plus 72), eidx
-        Run mem write u64 with (xst plus 80), ecyc
+        Run mem write u64 with (cx plus 72), eidx
+        Run mem write u64 with (cx plus 80), ecyc
         Set erdp to evt ring plus eidx multiplied by 16
         Run xhci write64 with (rt base plus 56), (result of bor with (erdp, 8))
+
+        # Hotplug: Port Status Change Event (TRB Type 34)
+        If ttype is 34
+            Set pid to result of band with (result of bshr with (trb d0, 24), 255)
+            Set pmm sv to result of mem read u64 with (root xst plus 400)
+            If pid is greater than 0 and pmm sv is not 0
+                Set paddr to op base plus 1024 plus (pid minus 1) multiplied by 16
+                Set psc to result of mem read u32 with (paddr)
+                # Clear CSC (bit 17 = 131072) cleanly without touching PED
+                If result of band with (psc, 131072) is not 0
+                    Run mem write u32 with paddr, (result of bor with (result of band with (psc, 234996704), 131584))
+                End if
+                If result of band with (psc, 1) is 1 and result of band with (psc, 2) is 0
+                    Set hres to result of xhci enum port with (cx, pmm sv, (pid minus 1))
+                    Run mem write u64 with (root xst plus 408), ((result of mem read u64 with (root xst plus 408)) plus 1)
+                    Run xhci refresh stats with root xst
+                    Set flags to result of bor with (flags, 4)
+                End if
+            End if
+        End if
 
         If ttype is 32
             Set hi to 0
             While hi is below hcnt
-                Set he to xst plus 512 plus hi multiplied by 64
-                If result of mem read u64 with (he plus 16) is ev slot and result of mem read u64 with (he plus 24) is ev dci
-                    Set hkind to result of mem read u64 with (he plus 8)
-                    Set rbuf to result of mem read u64 with (he plus 56)
+                Set he to cx plus 512 plus hi multiplied by 64
+                If result of mem read u64 with (he plus 0) is 1 and result of mem read u64 with (he plus 16) is ev slot and result of mem read u64 with (he plus 24) is ev dci
                     If comp is 1 or comp is 13
+                        Set hkind to result of mem read u64 with (he plus 8)
+                        Set rbuf to result of mem read u64 with (he plus 56)
                         If hkind is 1
-                            # Decode 8-byte Boot Keyboard report & diff against prev_report at rbuf+64
-                            Set mods to result of mem read u8 with (rbuf)
+                            # USB HID Keyboard Report (8 bytes: [0]=mods, [2..7]=usage codes)
+                            Set mods to result of mem read u8 with (rbuf plus 0)
                             Set shift to 0
                             If result of band with (mods, 34) is not 0
                                 Set shift to 1
                             End if
-                            Set prev to rbuf plus 64
                             Set ki to 2
                             While ki is below 8
                                 Set kc to result of mem read u8 with (rbuf plus ki)
-                                If kc is at least 4
-                                    Set was down to 0
-                                    Set pi to 2
-                                    While pi is below 8
-                                        If result of mem read u8 with (prev plus pi) is kc
-                                            Set was down to 1
-                                            Break
-                                        End if
-                                        Increase pi by 1
-                                    End while
-                                    If was down is 0
-                                        Set asc to result of xhci hid usage ascii with (kc, shift)
-                                        If asc is not 0
-                                            Run xhci push key with xst, asc
-                                            Set kcnt to result of mem read u64 with (xst plus 232) plus 1
-                                            Run mem write u64 with (xst plus 232), kcnt
-                                            If kcnt is 1
-                                                Run com1 puts with "[FLOW-XHCI] USB_KBD_REPORT_OK KEY="
-                                                Run com1 put dec with asc
-                                                Run com1 putln with ""
-                                            End if
+                                If kc is greater than 3
+                                    Set asc to result of xhci hid usage ascii with (kc, shift)
+                                    If asc is not 0
+                                        Run xhci push key with root xst, asc
+                                        Set kcnt to result of mem read u64 with (root xst plus 232) plus 1
+                                        Run mem write u64 with (root xst plus 232), kcnt
+                                        If kcnt is 1
+                                            Run com1 puts with "[FLOW-XHCI] USB_KBD_REPORT_OK USAGE="
+                                            Run com1 put dec with kc
+                                            Run com1 puts with " ASCII="
+                                            Run com1 put dec with asc
+                                            Run com1 putln with ""
                                         End if
                                     End if
                                 End if
                                 Increase ki by 1
                             End while
-                            Run pqc memcpy with prev, rbuf, 8
-                        Otherwise if hkind is 2
-                            # Decode 3..8-byte Boot Mouse report: byte0=buttons, byte1=int8 dx, byte2=int8 dy
-                            Set btns to result of band with (result of mem read u8 with (rbuf), 7)
-                            Set dx to result of mem read u8 with (rbuf plus 1)
-                            Set dy to result of mem read u8 with (rbuf plus 2)
-                            If dx is at least 128
-                                Set dx to dx minus 256
+                        Otherwise if hkind is 2 and mstate is not 0
+                            # USB HID Mouse Report ([0]=btns, [1]=dx signed8, [2]=dy signed8)
+                            Set btns to result of band with (result of mem read u8 with (rbuf plus 0), 7)
+                            Set rdx to result of mem read u8 with (rbuf plus 1)
+                            Set rdy to result of mem read u8 with (rbuf plus 2)
+                            Set dx to rdx
+                            If rdx is at least 128
+                                Set dx to rdx minus 256
                             End if
-                            If dy is at least 128
-                                Set dy to dy minus 256
+                            Set dy to rdy
+                            If rdy is at least 128
+                                Set dy to rdy minus 256
                             End if
-                            Set mx to result of mem read u64 with (mstate plus 0) plus dx
-                            Set my to result of mem read u64 with (mstate plus 8) plus dy
-                            Set maxx to fb w minus 8
-                            Set maxy to fb h minus 12
-                            If maxx is below 64
-                                Set maxx to 1016
+                            Set mx to result of mem read u64 with (mstate plus 0)
+                            Set my to result of mem read u64 with (mstate plus 8)
+                            If dx is below 0
+                                Set adx to 0 minus dx
+                                If mx is greater than adx
+                                    Set mx to mx minus adx
+                                Otherwise
+                                    Set mx to 0
+                                End if
+                            Otherwise
+                                Increase mx by dx
                             End if
-                            If maxy is below 64
-                                Set maxy to 756
+                            If dy is below 0
+                                Set ady to 0 minus dy
+                                If my is greater than ady
+                                    Set my to my minus ady
+                                Otherwise
+                                    Set my to 0
+                                End if
+                            Otherwise
+                                Increase my by dy
                             End if
-                            If mx is below 0
-                                Set mx to 0
+                            Set maxx to fb w minus 2
+                            If maxx is below 100
+                                Set maxx to 1022
+                            End if
+                            Set maxy to fb h minus 2
+                            If maxy is below 100
+                                Set maxy to 766
                             End if
                             If mx is greater than maxx
                                 Set mx to maxx
-                            End if
-                            If my is below 0
-                                Set my to 0
                             End if
                             If my is greater than maxy
                                 Set my to maxy
@@ -1191,8 +1521,8 @@ Define xhci poll hid with xst as whole number and mstate as whole number and key
                             Run mem write u64 with (mstate plus 8), my
                             Run mem write u64 with (mstate plus 16), btns
                             Set flags to result of bor with (flags, 1)
-                            Set mcnt to result of mem read u64 with (xst plus 240) plus 1
-                            Run mem write u64 with (xst plus 240), mcnt
+                            Set mcnt to result of mem read u64 with (root xst plus 240) plus 1
+                            Run mem write u64 with (root xst plus 240), mcnt
                             If mcnt is 1
                                 Run com1 puts with "[FLOW-XHCI] USB_MOUSE_REPORT_OK X="
                                 Run com1 put dec with mx
@@ -1205,7 +1535,7 @@ Define xhci poll hid with xst as whole number and mstate as whole number and key
                         End if
                     End if
                     # Immediately re-arm next Interrupt IN Normal TRB and ring doorbell
-                    Run xhci arm hid ep with xst, hi
+                    Run xhci arm hid ep with cx, hi
                     Break
                 End if
                 Increase hi by 1
@@ -1213,7 +1543,25 @@ Define xhci poll hid with xst as whole number and mstate as whole number and key
         End if
         Increase drained by 1
     End while
+    Return flags
+End definition
 
+# Poll ALL initialized xHCI controllers (returns bitmask: bit 0 = mouse updated, bit 1 = key available, bit 2 = hotplug)
+Define xhci poll hid with xst as whole number and mstate as whole number and key out as whole number and fb w as whole number and fb h as whole number returning whole number
+    Set ccnt to result of mem read u64 with (xst plus 320)
+    If ccnt is 0
+        Return 0
+    End if
+    Set flags to 0
+    Set ci to 0
+    While ci is below ccnt
+        Set cx to result of mem read u64 with (xst plus 328 plus ci multiplied by 8)
+        If cx is not 0
+            Set f1 to result of xhci poll ctrl with (xst, cx, mstate, fb w, fb h)
+            Set flags to result of bor with (flags, f1)
+        End if
+        Increase ci by 1
+    End while
     Set kch to result of xhci pop key with (xst)
     If kch is not 0 and key out is not 0
         Run mem write u64 with key out, kch
@@ -1347,3 +1695,4 @@ Define xhci bulk transfer with xst as whole number and slot id as whole number a
     End if
     Return 0
 End definition
+

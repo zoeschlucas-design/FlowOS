@@ -33,7 +33,7 @@ Define ui render installer app with ctx as whole number and ks as whole number a
     Set msrcol to result of gfx rgb with (138, 144, 160)
     Set flowcol to result of gfx rgb with (16, 158, 224)
 
-    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "Install FlowOS — Dual-Boot Partition Manager", "FlowOS v2.3.1 GPT & FAT32 ESP", active
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "Install FlowOS — Dual-Boot Partition Manager", "FlowOS v2.3.2 GPT & FAT32 ESP", active
 
     # Header bar inside window
     Set hx to wx plus 20

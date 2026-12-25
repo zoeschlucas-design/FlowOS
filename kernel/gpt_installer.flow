@@ -134,12 +134,26 @@ Define inst disk read sector with inst st as whole number and didx as whole numb
     If bus is 2
         Set port to result of mem read u64 with (dent plus 8)
         Set abar to result of mem read u64 with (dent plus 16)
-        If result of mem read u64 with (nvme st plus 88) is not abar or result of mem read u64 with (nvme st plus 120) is not port or result of mem read u64 with (nvme st plus 112) is not 1
+        Set prev rdy to result of mem read u64 with (nvme st plus 112)
+        Set prev abar to result of mem read u64 with (nvme st plus 88)
+        Set prev port to result of mem read u64 with (nvme st plus 120)
+        Set sw to 0
+        If prev abar is not abar or prev port is not port or prev rdy is not 1
             If result of ahci select port with (nvme st, abar, port) is not 1
+                Run mem write u64 with (nvme st plus 112), prev rdy
                 Return 0
             End if
+            Set sw to 1
         End if
-        Return result of ahci read sector with (nvme st, lba, dst512)
+        Set rres to result of ahci read sector with (nvme st, lba, dst512)
+        If sw is 1
+            If prev rdy is 1
+                Set rbk to result of ahci select port with (nvme st, prev abar, prev port)
+            Otherwise
+                Run mem write u64 with (nvme st plus 112), 0
+            End if
+        End if
+        Return rres
     End if
     If bus is 3
         Return result of ata read sector with (lba, dst512)
@@ -161,12 +175,26 @@ Define inst disk write sector with inst st as whole number and didx as whole num
     If bus is 2
         Set port to result of mem read u64 with (dent plus 8)
         Set abar to result of mem read u64 with (dent plus 16)
-        If result of mem read u64 with (nvme st plus 88) is not abar or result of mem read u64 with (nvme st plus 120) is not port or result of mem read u64 with (nvme st plus 112) is not 1
+        Set prev rdy to result of mem read u64 with (nvme st plus 112)
+        Set prev abar to result of mem read u64 with (nvme st plus 88)
+        Set prev port to result of mem read u64 with (nvme st plus 120)
+        Set sw to 0
+        If prev abar is not abar or prev port is not port or prev rdy is not 1
             If result of ahci select port with (nvme st, abar, port) is not 1
+                Run mem write u64 with (nvme st plus 112), prev rdy
                 Return 0
             End if
+            Set sw to 1
         End if
-        Return result of ahci write sector with (nvme st, lba, src512)
+        Set wres to result of ahci write sector with (nvme st, lba, src512)
+        If sw is 1
+            If prev rdy is 1
+                Set rbk to result of ahci select port with (nvme st, prev abar, prev port)
+            Otherwise
+                Run mem write u64 with (nvme st plus 112), 0
+            End if
+        End if
+        Return wres
     End if
     If bus is 3
         Return result of ata write sector with (lba, src512)
