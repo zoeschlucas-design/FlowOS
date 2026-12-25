@@ -80,7 +80,7 @@ Define ui draw spotlight with ctx as whole number and uist as whole number
     # Live filtered categories
     Run gfx draw str with ctx, 244, 260, "TOP HIT  |  APPLICATIONS", muted
     Run gfx fill rrect alpha with ctx, 240, 280, 420, 32, acc, 175
-    Run gfx draw str with ctx, 252, 288, "FlowBrowser v1.1  (TLS 1.3 + FlowCSS)", (result of gfx rgb with (255, 255, 255))
+    Run gfx draw str with ctx, 252, 288, "FlowBrowser v2.0  (HTML5 + CSS3 + FlowJS v2)", (result of gfx rgb with (255, 255, 255))
     Run ui w pill badge with ctx, 608, 285, "App", (result of gfx rgb with (214, 232, 255)), (result of gfx rgb with (0, 92, 200))
     Run gfx draw str with ctx, 252, 322, "FlowGuard Antivirus  (PQC Shield)", white
     Run gfx draw str with ctx, 252, 350, "VaultFS: /home/welcome.txt  (Encrypted)", (result of gfx rgb with (28, 28, 30))
@@ -303,7 +303,7 @@ Define ui draw mission control with ctx as whole number and uist as whole number
     # 4 Live Window Thumbnails
     Run gfx draw frosted card with ctx, 54, 164, 440, 232, 24, 36, 60, 16, 24, 42, 235, 0
     Run gfx draw focus ring with ctx, 54, 164, 440, 232, acc
-    Run gfx draw str with ctx, 72, 178, "FlowBrowser v1.1  —  https://example.com/", white
+    Run gfx draw str with ctx, 72, 178, "FlowBrowser v2.0  —  https://example.com/", white
     Run gfx fill rrect alpha with ctx, 70, 206, 408, 174, (result of gfx rgb with (244, 248, 255)), 240
     Run gfx draw str with ctx, 156, 248, "Example Domain", (result of gfx rgb with (15, 23, 42))
     Run gfx draw str with ctx, 110, 278, "Live RFC 8446 TLS 1.3 + FlowCSS + FlowJS", (result of gfx rgb with (71, 85, 105))

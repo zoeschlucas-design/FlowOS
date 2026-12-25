@@ -978,6 +978,8 @@ Define kernel main with boot info as whole number
     Set fw st to result of fw init with (pmm st, boot info, term base, vfs base)
     Set sh st to result of fsh init with (pmm st)
     Run mem write u64 with (ks plus 192), sh st
+    Set fb2 st to result of fb2 init with (pmm st, sh st)
+    Run mem write u64 with (ks plus 200), fb2 st
     Run fw gui reg attach with fw st, nvme st, dkey, scr, font ptr
     If fw st is not 0
         Run mem write u64 with (fw st plus 296), net base
@@ -1039,6 +1041,8 @@ Define kernel main with boot info as whole number
                             End if
                             Set view id to 10
                             Run com1 putln with "[FLOW-INSTALL] UI_RENDERED_OK"
+                        Otherwise if result of band with (btns, 1) is not 0 and view id is 0 and fb2 st is not 0
+                            Set bclk to result of fb2 handle click with (gfx ctx, fb2 st, mx, my)
                         Otherwise if result of band with (btns, 1) is not 0 and view id is 10
                             Set iclk to result of ui installer handle click with (inst st, mx, my)
                         Otherwise if result of band with (btns, 1) is not 0 and view id is 3 and mx is at least 90 and mx is at most 270 and my is at least 174 and my is below 402
@@ -1277,6 +1281,17 @@ Define kernel main with boot info as whole number
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "browse-lab") is 1
                     Run fbrowser load css js lab with dom buf, http big, fg state, dec tmp
                     Run ui animate open with gfx ctx, 30, 36, 964, 644
+                    Set view id to 0
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "open browser-v2") is 1
+                    If fb2 st is not 0
+                        Run fb2 load v2 showcase with fb2 st, 0
+                    End if
+                    Run ui animate open with gfx ctx, 30, 36, 964, 644
+                    Set view id to 0
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "test-browser-v2") is 1
+                    If fb2 st is not 0
+                        Run fb2 selftest suite12 with gfx ctx, fb2 st
+                    End if
                     Set view id to 0
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "open set") is 1
                     Set view id to 3

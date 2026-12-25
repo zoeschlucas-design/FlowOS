@@ -1,0 +1,1395 @@
+# ==============================================================================
+# FlowOS v2.1.0 — FlowBrowser v2 HTML5 + CSS3 Box-Model Layout & Renderer
+# 100% Pure Flow — zero C, zero Rust, 100% PMM-backed inside fb2 state.
+# ==============================================================================
+
+# Metadata offsets inside fb2 header (+688..+759):
+#   +688 : dom_count (0..128)
+#   +696 : css_rule_count (0..64)
+#   +704 : box_count (0..128)
+#   +712 : script_count (0..4)
+#   +720 : layout_dirty (0/1)
+#   +728 : content_height (total px height of laid-out body)
+#   +736 : body_bg (computed body background RGB)
+#   +744 : body_fg (computed body foreground RGB)
+#   +752 : last_vp_x, +760 : last_vp_y, +768 : last_vp_w, +776 : last_vp_h
+# Script slices stored at fb2 + 316000 (4 x 16 B: ptr, len)
+# Inline style strings stored at fb2 + 316064 (128 x 64 B? No, we store ptr/len
+#   into the active tab HTML buffer right on the DOM node at +488/+496!)
+
+# DOM Node Layout (512 B at fb2 + 151552 + idx * 512):
+#   +0   : tag_id
+#   +8   : parent_idx (-1 root)
+#   +16  : first_child (-1)
+#   +24  : next_sibling (-1)
+#   +32  : id_len,      +40..+71   : id (32 B)
+#   +72  : class_len,   +80..+111  : class (32 B)
+#   +112 : href_len,    +120..+183 : href (64 B)
+#   +184 : text_len,    +192..+351 : text (160 B)
+#   +352 : fg_color (-1 inherit)
+#   +360 : bg_color (-1 transparent)
+#   +368 : pad (px)
+#   +376 : margin (px)
+#   +384 : border_w (px)
+#   +392 : border_color
+#   +400 : border_radius (px)
+#   +408 : display (0=block, 1=inline, 2=flex, 3=none)
+#   +416 : flex_dir (0=row, 1=column)
+#   +424 : gap (px)
+#   +432 : font_size (px)
+#   +440 : font_weight (400/700)
+#   +448 : text_align (0=left, 1=center, 2=right)
+#   +456 : css_width (0=auto)
+#   +464 : css_height (0=auto)
+#   +472 : onclick_ptr (0 if none)
+#   +480 : onclick_len
+#   +488 : inline_style_ptr (0 if none)
+#   +496 : inline_style_len
+#   +504 : list_index (for ol > li)
+
+# CSS Rule Layout (256 B at fb2 + 217088 + idx * 256):
+#   +0   : sel_type (1=tag, 2=class, 3=id)
+#   +8   : sel_tag (if sel_type==1)
+#   +16  : sel_len, +24..+55 : sel_name (32 B)
+#   +64  : has_fg, +72 : fg
+#   +80  : has_bg, +88 : bg
+#   +96  : has_pad, +104 : pad
+#   +112 : has_margin, +120 : margin
+#   +128 : has_border, +136 : border_w, +144 : border_color
+#   +152 : has_radius, +160 : radius
+#   +168 : has_display, +176 : display
+#   +184 : has_fdir, +192 : flex_dir
+#   +200 : has_gap, +208 : gap
+#   +216 : has_fsize, +224 : font_size
+#   +232 : has_fweight, +240 : font_weight
+#   +248 : packed flags: bits 0..1 has_align, 2..3 align, 4 has_w, 5 has_h, 16..31 w, 32..47 h
+
+# Layout Box Layout (128 B at fb2 + 233472 + idx * 128):
+#   +0  : node_idx
+#   +8  : x
+#   +16 : y
+#   +24 : w
+#   +32 : h
+#   +40 : hit_type (0=none, 1=link, 2=button, 3=input)
+#   +48 : visible (0/1)
+
+Define fb2 dom ptr with fb2 as whole number and idx as whole number returning whole number
+    Return fb2 plus 151552 plus idx multiplied by 512
+End definition
+
+Define fb2 css rule ptr with fb2 as whole number and idx as whole number returning whole number
+    Return fb2 plus 217088 plus idx multiplied by 256
+End definition
+
+Define fb2 box ptr with fb2 as whole number and idx as whole number returning whole number
+    Return fb2 plus 233472 plus idx multiplied by 128
+End definition
+
+Define fb2 tag id with ptr as whole number and len as whole number returning whole number
+    If result of fb2 eq ci with (ptr, len, "html") is 1
+        Return 1
+    Otherwise if result of fb2 eq ci with (ptr, len, "head") is 1
+        Return 2
+    Otherwise if result of fb2 eq ci with (ptr, len, "title") is 1
+        Return 3
+    Otherwise if result of fb2 eq ci with (ptr, len, "style") is 1
+        Return 4
+    Otherwise if result of fb2 eq ci with (ptr, len, "script") is 1
+        Return 5
+    Otherwise if result of fb2 eq ci with (ptr, len, "body") is 1
+        Return 6
+    Otherwise if result of fb2 eq ci with (ptr, len, "div") is 1
+        Return 7
+    Otherwise if result of fb2 eq ci with (ptr, len, "section") is 1
+        Return 8
+    Otherwise if result of fb2 eq ci with (ptr, len, "header") is 1
+        Return 9
+    Otherwise if result of fb2 eq ci with (ptr, len, "nav") is 1
+        Return 10
+    Otherwise if result of fb2 eq ci with (ptr, len, "main") is 1
+        Return 11
+    Otherwise if result of fb2 eq ci with (ptr, len, "footer") is 1
+        Return 12
+    Otherwise if result of fb2 eq ci with (ptr, len, "h1") is 1
+        Return 13
+    Otherwise if result of fb2 eq ci with (ptr, len, "h2") is 1
+        Return 14
+    Otherwise if result of fb2 eq ci with (ptr, len, "h3") is 1
+        Return 15
+    Otherwise if result of fb2 eq ci with (ptr, len, "h4") is 1
+        Return 16
+    Otherwise if result of fb2 eq ci with (ptr, len, "h5") is 1
+        Return 17
+    Otherwise if result of fb2 eq ci with (ptr, len, "h6") is 1
+        Return 18
+    Otherwise if result of fb2 eq ci with (ptr, len, "p") is 1
+        Return 19
+    Otherwise if result of fb2 eq ci with (ptr, len, "span") is 1
+        Return 20
+    Otherwise if result of fb2 eq ci with (ptr, len, "a") is 1
+        Return 21
+    Otherwise if result of fb2 eq ci with (ptr, len, "ul") is 1
+        Return 22
+    Otherwise if result of fb2 eq ci with (ptr, len, "ol") is 1
+        Return 23
+    Otherwise if result of fb2 eq ci with (ptr, len, "li") is 1
+        Return 24
+    Otherwise if result of fb2 eq ci with (ptr, len, "table") is 1
+        Return 25
+    Otherwise if result of fb2 eq ci with (ptr, len, "tr") is 1
+        Return 26
+    Otherwise if result of fb2 eq ci with (ptr, len, "th") is 1
+        Return 27
+    Otherwise if result of fb2 eq ci with (ptr, len, "td") is 1
+        Return 28
+    Otherwise if result of fb2 eq ci with (ptr, len, "form") is 1
+        Return 29
+    Otherwise if result of fb2 eq ci with (ptr, len, "input") is 1
+        Return 30
+    Otherwise if result of fb2 eq ci with (ptr, len, "button") is 1
+        Return 31
+    Otherwise if result of fb2 eq ci with (ptr, len, "hr") is 1
+        Return 32
+    Otherwise if result of fb2 eq ci with (ptr, len, "br") is 1
+        Return 33
+    Otherwise if result of fb2 eq ci with (ptr, len, "code") is 1
+        Return 34
+    Otherwise if result of fb2 eq ci with (ptr, len, "pre") is 1
+        Return 35
+    Otherwise if result of fb2 eq ci with (ptr, len, "b") is 1 or result of fb2 eq ci with (ptr, len, "strong") is 1
+        Return 36
+    Otherwise if result of fb2 eq ci with (ptr, len, "i") is 1 or result of fb2 eq ci with (ptr, len, "em") is 1
+        Return 37
+    Otherwise if result of fb2 eq ci with (ptr, len, "img") is 1
+        Return 38
+    End if
+    Return 0
+End definition
+
+Define fb2 chk void tag with tid as whole number returning whole number
+    If tid is 30 or tid is 32 or tid is 33 or tid is 38
+        Return 1
+    End if
+    Return 0
+End definition
+
+Define fb2 dom alloc with fb2 as whole number and tid as whole number and parent as whole number returning whole number
+    Set cnt to result of mem read u64 with (fb2 plus 688)
+    If cnt is at least 128
+        Return 0 minus 1
+    End if
+    Set np to result of fb2 dom ptr with (fb2, cnt)
+    Run pqc memzero with np, 512
+    Run mem write u64 with (np plus 0), tid
+    Run mem write u64 with (np plus 8), parent
+    Run mem write u64 with (np plus 16), (0 minus 1)
+    Run mem write u64 with (np plus 24), (0 minus 1)
+    Run mem write u64 with (np plus 352), (0 minus 1)
+    Run mem write u64 with (np plus 360), (0 minus 1)
+    Run mem write u64 with (np plus 392), 13685978
+    Run mem write u64 with (np plus 432), 14
+    Run mem write u64 with (np plus 440), 400
+
+    # UA default styles per tag
+    If tid is 13
+        Run mem write u64 with (np plus 432), 26
+        Run mem write u64 with (np plus 440), 700
+        Run mem write u64 with (np plus 376), 6
+    Otherwise if tid is 14
+        Run mem write u64 with (np plus 432), 20
+        Run mem write u64 with (np plus 440), 700
+        Run mem write u64 with (np plus 376), 5
+    Otherwise if tid is 15 or tid is 16
+        Run mem write u64 with (np plus 432), 16
+        Run mem write u64 with (np plus 440), 700
+        Run mem write u64 with (np plus 376), 4
+    Otherwise if tid is 19
+        Run mem write u64 with (np plus 376), 4
+    Otherwise if tid is 20 or tid is 36 or tid is 37
+        Run mem write u64 with (np plus 408), 1
+        If tid is 36
+            Run mem write u64 with (np plus 440), 700
+        End if
+    Otherwise if tid is 21
+        Run mem write u64 with (np plus 352), 26326
+        Run mem write u64 with (np plus 376), 2
+    Otherwise if tid is 25
+        Run mem write u64 with (np plus 384), 1
+        Run mem write u64 with (np plus 392), 13291734
+        Run mem write u64 with (np plus 376), 6
+    Otherwise if tid is 27
+        Run mem write u64 with (np plus 360), 15463416
+        Run mem write u64 with (np plus 368), 6
+        Run mem write u64 with (np plus 384), 1
+        Run mem write u64 with (np plus 392), 13291734
+        Run mem write u64 with (np plus 440), 700
+    Otherwise if tid is 28
+        Run mem write u64 with (np plus 368), 6
+        Run mem write u64 with (np plus 384), 1
+        Run mem write u64 with (np plus 392), 14081246
+    Otherwise if tid is 30
+        Run mem write u64 with (np plus 360), 16777215
+        Run mem write u64 with (np plus 352), 1842206
+        Run mem write u64 with (np plus 368), 6
+        Run mem write u64 with (np plus 384), 1
+        Run mem write u64 with (np plus 392), 11844032
+        Run mem write u64 with (np plus 400), 6
+        Run mem write u64 with (np plus 456), 240
+        Run mem write u64 with (np plus 464), 30
+    Otherwise if tid is 31
+        Run mem write u64 with (np plus 360), 31487
+        Run mem write u64 with (np plus 352), 16777215
+        Run mem write u64 with (np plus 368), 7
+        Run mem write u64 with (np plus 400), 6
+        Run mem write u64 with (np plus 440), 700
+        Run mem write u64 with (np plus 448), 1
+    Otherwise if tid is 34 or tid is 35
+        Run mem write u64 with (np plus 360), 15659768
+        Run mem write u64 with (np plus 352), 1312824
+        Run mem write u64 with (np plus 368), 6
+        Run mem write u64 with (np plus 400), 4
+    Otherwise if tid is 2 or tid is 3 or tid is 4 or tid is 5
+        Run mem write u64 with (np plus 408), 3
+    End if
+
+    # Link into parent's child list
+    If parent is at least 0
+        Set pp to result of fb2 dom ptr with (fb2, parent)
+        Set fc to result of mem read u64 with (pp plus 16)
+        If fc is below 0
+            Run mem write u64 with (pp plus 16), cnt
+        Otherwise
+            Set cur to fc
+            Set lim to 0
+            While lim is below 128
+                Set cp to result of fb2 dom ptr with (fb2, cur)
+                Set nxt to result of mem read u64 with (cp plus 24)
+                If nxt is below 0
+                    Run mem write u64 with (cp plus 24), cnt
+                    Break
+                End if
+                Set cur to nxt
+                Increase lim by 1
+            End while
+        End if
+    End if
+
+    Run mem write u64 with (fb2 plus 688), (cnt plus 1)
+    Return cnt
+End definition
+
+# ==============================================================================
+# CSS3 Color & Declaration Parser
+# ==============================================================================
+Define fb2 hex nib with ch as whole number returning whole number
+    If ch is at least 48 and ch is at most 57
+        Return ch minus 48
+    Otherwise if ch is at least 65 and ch is at most 70
+        Return ch minus 55
+    Otherwise if ch is at least 97 and ch is at most 102
+        Return ch minus 87
+    End if
+    Return 0
+End definition
+
+Define fb2 css parse color with ptr as whole number and len as whole number returning whole number
+    Set s to 0
+    Set e to len
+    While s is below e and result of fb2 chk space with (result of mem read u8 with (ptr plus s)) is 1
+        Increase s by 1
+    End while
+    While e is greater than s and result of fb2 chk space with (result of mem read u8 with (ptr plus e minus 1)) is 1
+        Decrease e by 1
+    End while
+    Set p to ptr plus s
+    Set n to e minus s
+    If n is 0
+        Return 0 minus 1
+    End if
+    # #rrggbb or #rgb
+    If result of mem read u8 with (p) is 35
+        If n is 7
+            Set r to result of fb2 hex nib with (result of mem read u8 with (p plus 1)) multiplied by 16 plus result of fb2 hex nib with (result of mem read u8 with (p plus 2))
+            Set g to result of fb2 hex nib with (result of mem read u8 with (p plus 3)) multiplied by 16 plus result of fb2 hex nib with (result of mem read u8 with (p plus 4))
+            Set b to result of fb2 hex nib with (result of mem read u8 with (p plus 5)) multiplied by 16 plus result of fb2 hex nib with (result of mem read u8 with (p plus 6))
+            Return result of gfx rgb with (r, g, b)
+        Otherwise if n is 4
+            Set r to result of fb2 hex nib with (result of mem read u8 with (p plus 1)) multiplied by 17
+            Set g to result of fb2 hex nib with (result of mem read u8 with (p plus 2)) multiplied by 17
+            Set b to result of fb2 hex nib with (result of mem read u8 with (p plus 3)) multiplied by 17
+            Return result of gfx rgb with (r, g, b)
+        End if
+    End if
+    # rgb(r,g,b)
+    If result of fb2 prefix ci with (p, n, "rgb(") is 1
+        Set i to 4
+        Set r to result of fb2 parse dec with (p plus i, n minus i)
+        While i is below n and result of mem read u8 with (p plus i) is not 44
+            Increase i by 1
+        End while
+        Increase i by 1
+        Set g to result of fb2 parse dec with (p plus i, n minus i)
+        While i is below n and result of mem read u8 with (p plus i) is not 44
+            Increase i by 1
+        End while
+        Increase i by 1
+        Set b to result of fb2 parse dec with (p plus i, n minus i)
+        Return result of gfx rgb with (r, g, b)
+    End if
+    # Named colors
+    If result of fb2 eq ci with (p, n, "white") is 1
+        Return result of gfx rgb with (255, 255, 255)
+    Otherwise if result of fb2 eq ci with (p, n, "black") is 1
+        Return result of gfx rgb with (20, 20, 24)
+    Otherwise if result of fb2 eq ci with (p, n, "red") is 1
+        Return result of gfx rgb with (220, 38, 38)
+    Otherwise if result of fb2 eq ci with (p, n, "green") is 1
+        Return result of gfx rgb with (22, 163, 74)
+    Otherwise if result of fb2 eq ci with (p, n, "blue") is 1
+        Return result of gfx rgb with (37, 99, 235)
+    Otherwise if result of fb2 eq ci with (p, n, "navy") is 1
+        Return result of gfx rgb with (15, 44, 108)
+    Otherwise if result of fb2 eq ci with (p, n, "teal") is 1
+        Return result of gfx rgb with (13, 148, 136)
+    Otherwise if result of fb2 eq ci with (p, n, "orange") is 1
+        Return result of gfx rgb with (234, 88, 12)
+    Otherwise if result of fb2 eq ci with (p, n, "purple") is 1
+        Return result of gfx rgb with (124, 58, 237)
+    Otherwise if result of fb2 eq ci with (p, n, "gold") is 1 or result of fb2 eq ci with (p, n, "yellow") is 1
+        Return result of gfx rgb with (202, 138, 4)
+    Otherwise if result of fb2 eq ci with (p, n, "gray") is 1 or result of fb2 eq ci with (p, n, "grey") is 1
+        Return result of gfx rgb with (107, 114, 128)
+    Otherwise if result of fb2 eq ci with (p, n, "transparent") is 1
+        Return 0 minus 1
+    End if
+    Return 0 minus 1
+End definition
+
+Define fb2 css parse decls with ptr as whole number and len as whole number and rp as whole number
+    Set pos to 0
+    While pos is below len
+        While pos is below len and (result of fb2 chk space with (result of mem read u8 with (ptr plus pos)) is 1 or result of mem read u8 with (ptr plus pos) is 59)
+            Increase pos by 1
+        End while
+        If pos is at least len
+            Break
+        End if
+        Set ks to pos
+        While pos is below len and result of mem read u8 with (ptr plus pos) is not 58 and result of mem read u8 with (ptr plus pos) is not 59
+            Increase pos by 1
+        End while
+        If pos is at least len or result of mem read u8 with (ptr plus pos) is not 58
+            Increase pos by 1
+            If pos is at least len
+                Break
+            End if
+        Otherwise
+            Set ke to pos
+            While ke is greater than ks and result of fb2 chk space with (result of mem read u8 with (ptr plus ke minus 1)) is 1
+                Decrease ke by 1
+            End while
+            Increase pos by 1
+            While pos is below len and result of fb2 chk space with (result of mem read u8 with (ptr plus pos)) is 1
+                Increase pos by 1
+            End while
+            Set vs to pos
+            While pos is below len and result of mem read u8 with (ptr plus pos) is not 59
+                Increase pos by 1
+            End while
+            Set ve to pos
+            While ve is greater than vs and result of fb2 chk space with (result of mem read u8 with (ptr plus ve minus 1)) is 1
+                Decrease ve by 1
+            End while
+            Set kp to ptr plus ks
+            Set kl to ke minus ks
+            Set vp to ptr plus vs
+            Set vl to ve minus vs
+
+            If result of fb2 eq ci with (kp, kl, "color") is 1
+                Set c to result of fb2 css parse color with (vp, vl)
+                If c is at least 0
+                    Run mem write u64 with (rp plus 64), 1
+                    Run mem write u64 with (rp plus 72), c
+                End if
+            Otherwise if result of fb2 eq ci with (kp, kl, "background") is 1 or result of fb2 eq ci with (kp, kl, "background-color") is 1
+                Set c to result of fb2 css parse color with (vp, vl)
+                If c is at least 0
+                    Run mem write u64 with (rp plus 80), 1
+                    Run mem write u64 with (rp plus 88), c
+                End if
+            Otherwise if result of fb2 eq ci with (kp, kl, "padding") is 1
+                Run mem write u64 with (rp plus 96), 1
+                Run mem write u64 with (rp plus 104), (result of fb2 parse dec with (vp, vl))
+            Otherwise if result of fb2 eq ci with (kp, kl, "margin") is 1
+                Run mem write u64 with (rp plus 112), 1
+                Run mem write u64 with (rp plus 120), (result of fb2 parse dec with (vp, vl))
+            Otherwise if result of fb2 eq ci with (kp, kl, "border-radius") is 1
+                Run mem write u64 with (rp plus 152), 1
+                Run mem write u64 with (rp plus 160), (result of fb2 parse dec with (vp, vl))
+            Otherwise if result of fb2 eq ci with (kp, kl, "border-color") is 1
+                Set c to result of fb2 css parse color with (vp, vl)
+                If c is at least 0
+                    Run mem write u64 with (rp plus 128), 1
+                    Run mem write u64 with (rp plus 144), c
+                    If result of mem read u64 with (rp plus 136) is 0
+                        Run mem write u64 with (rp plus 136), 1
+                    End if
+                End if
+            Otherwise if result of fb2 eq ci with (kp, kl, "border") is 1
+                # e.g. "1px solid #cbd5e1"
+                Set bw to result of fb2 parse dec with (vp, vl)
+                If bw is at most 0
+                    Set bw to 1
+                End if
+                Run mem write u64 with (rp plus 128), 1
+                Run mem write u64 with (rp plus 136), bw
+                # Find last token for color
+                Set ci to vl minus 1
+                While ci is greater than 0 and result of fb2 chk space with (result of mem read u8 with (vp plus ci)) is 0
+                    Decrease ci by 1
+                End while
+                If result of fb2 chk space with (result of mem read u8 with (vp plus ci)) is 1
+                    Increase ci by 1
+                End if
+                Set bc to result of fb2 css parse color with (vp plus ci, vl minus ci)
+                If bc is at least 0
+                    Run mem write u64 with (rp plus 144), bc
+                Otherwise
+                    Run mem write u64 with (rp plus 144), 13291734
+                End if
+            Otherwise if result of fb2 eq ci with (kp, kl, "display") is 1
+                Run mem write u64 with (rp plus 168), 1
+                If result of fb2 eq ci with (vp, vl, "flex") is 1
+                    Run mem write u64 with (rp plus 176), 2
+                Otherwise if result of fb2 eq ci with (vp, vl, "inline") is 1
+                    Run mem write u64 with (rp plus 176), 1
+                Otherwise if result of fb2 eq ci with (vp, vl, "none") is 1
+                    Run mem write u64 with (rp plus 176), 3
+                Otherwise
+                    Run mem write u64 with (rp plus 176), 0
+                End if
+            Otherwise if result of fb2 eq ci with (kp, kl, "flex-direction") is 1
+                Run mem write u64 with (rp plus 184), 1
+                If result of fb2 eq ci with (vp, vl, "column") is 1
+                    Run mem write u64 with (rp plus 192), 1
+                Otherwise
+                    Run mem write u64 with (rp plus 192), 0
+                End if
+            Otherwise if result of fb2 eq ci with (kp, kl, "gap") is 1
+                Run mem write u64 with (rp plus 200), 1
+                Run mem write u64 with (rp plus 208), (result of fb2 parse dec with (vp, vl))
+            Otherwise if result of fb2 eq ci with (kp, kl, "font-size") is 1
+                Run mem write u64 with (rp plus 216), 1
+                Run mem write u64 with (rp plus 224), (result of fb2 parse dec with (vp, vl))
+            Otherwise if result of fb2 eq ci with (kp, kl, "font-weight") is 1
+                Run mem write u64 with (rp plus 232), 1
+                If result of fb2 eq ci with (vp, vl, "bold") is 1 or result of fb2 parse dec with (vp, vl) is at least 600
+                    Run mem write u64 with (rp plus 240), 700
+                Otherwise
+                    Run mem write u64 with (rp plus 240), 400
+                End if
+            Otherwise if result of fb2 eq ci with (kp, kl, "text-align") is 1
+                Set pk to result of mem read u64 with (rp plus 248)
+                Set al to 0
+                If result of fb2 eq ci with (vp, vl, "center") is 1
+                    Set al to 1
+                Otherwise if result of fb2 eq ci with (vp, vl, "right") is 1
+                    Set al to 2
+                End if
+                Set pk to result of bor with (result of band with (pk, 18446744073709551600), result of bor with (1, result of bshl with (al, 2)))
+                Run mem write u64 with (rp plus 248), pk
+            Otherwise if result of fb2 eq ci with (kp, kl, "width") is 1
+                Set wv to result of fb2 parse dec with (vp, vl)
+                If wv is greater than 0
+                    Set pk to result of mem read u64 with (rp plus 248)
+                    Set pk to result of bor with (pk, 16)
+                    Set pk to result of bor with (result of band with (pk, 18446744069414649855), result of bshl with (result of band with (wv, 65535), 16))
+                    Run mem write u64 with (rp plus 248), pk
+                End if
+            Otherwise if result of fb2 eq ci with (kp, kl, "height") is 1
+                Set hv to result of fb2 parse dec with (vp, vl)
+                If hv is greater than 0
+                    Set pk to result of mem read u64 with (rp plus 248)
+                    Set pk to result of bor with (pk, 32)
+                    Set pk to result of bor with (result of band with (pk, 18446462603027742719), result of bshl with (result of band with (hv, 65535), 32))
+                    Run mem write u64 with (rp plus 248), pk
+                End if
+            End if
+        End if
+    End while
+End definition
+
+Define fb2 css parse stylesheet with fb2 as whole number and ptr as whole number and len as whole number
+    Set pos to 0
+    While pos is below len
+        While pos is below len and result of fb2 chk space with (result of mem read u8 with (ptr plus pos)) is 1
+            Increase pos by 1
+        End while
+        If pos is at least len
+            Break
+        End if
+        Set ss to pos
+        While pos is below len and result of mem read u8 with (ptr plus pos) is not 123
+            Increase pos by 1
+        End while
+        If pos is at least len
+            Break
+        End if
+        Set se to pos
+        Increase pos by 1
+        Set bs to pos
+        While pos is below len and result of mem read u8 with (ptr plus pos) is not 125
+            Increase pos by 1
+        End while
+        Set bend to pos
+        If pos is below len
+            Increase pos by 1
+        End if
+
+        # Split comma-separated selectors in ss..se
+        Set sp to ss
+        While sp is below se
+            Set cs to sp
+            While sp is below se and result of mem read u8 with (ptr plus sp) is not 44
+                Increase sp by 1
+            End while
+            Set ce to sp
+            If sp is below se
+                Increase sp by 1
+            End if
+            While cs is below ce and result of fb2 chk space with (result of mem read u8 with (ptr plus cs)) is 1
+                Increase cs by 1
+            End while
+            While ce is greater than cs and result of fb2 chk space with (result of mem read u8 with (ptr plus ce minus 1)) is 1
+                Decrease ce by 1
+            End while
+            Set rc to result of mem read u64 with (fb2 plus 696)
+            If ce is greater than cs and rc is below 64
+                Set rp to result of fb2 css rule ptr with (fb2, rc)
+                Run pqc memzero with rp, 256
+                Set fc to result of mem read u8 with (ptr plus cs)
+                If fc is 35
+                    Run mem write u64 with (rp plus 0), 3
+                    Set nl to ce minus cs minus 1
+                    If nl is greater than 30
+                        Set nl to 30
+                    End if
+                    Run mem write u64 with (rp plus 16), nl
+                    Run pqc memcpy with (rp plus 24), (ptr plus cs plus 1), nl
+                Otherwise if fc is 46
+                    Run mem write u64 with (rp plus 0), 2
+                    Set nl to ce minus cs minus 1
+                    If nl is greater than 30
+                        Set nl to 30
+                    End if
+                    Run mem write u64 with (rp plus 16), nl
+                    Run pqc memcpy with (rp plus 24), (ptr plus cs plus 1), nl
+                Otherwise
+                    Run mem write u64 with (rp plus 0), 1
+                    Run mem write u64 with (rp plus 8), (result of fb2 tag id with (ptr plus cs, ce minus cs))
+                End if
+                Run fb2 css parse decls with (ptr plus bs), (bend minus bs), rp
+                Run mem write u64 with (fb2 plus 696), (rc plus 1)
+            End if
+        End while
+    End while
+End definition
+
+Define fb2 css apply rnode with rp as whole number and np as whole number
+    If result of mem read u64 with (rp plus 64) is 1
+        Run mem write u64 with (np plus 352), (result of mem read u64 with (rp plus 72))
+    End if
+    If result of mem read u64 with (rp plus 80) is 1
+        Run mem write u64 with (np plus 360), (result of mem read u64 with (rp plus 88))
+    End if
+    If result of mem read u64 with (rp plus 96) is 1
+        Run mem write u64 with (np plus 368), (result of mem read u64 with (rp plus 104))
+    End if
+    If result of mem read u64 with (rp plus 112) is 1
+        Run mem write u64 with (np plus 376), (result of mem read u64 with (rp plus 120))
+    End if
+    If result of mem read u64 with (rp plus 128) is 1
+        Run mem write u64 with (np plus 384), (result of mem read u64 with (rp plus 136))
+        Run mem write u64 with (np plus 392), (result of mem read u64 with (rp plus 144))
+    End if
+    If result of mem read u64 with (rp plus 152) is 1
+        Run mem write u64 with (np plus 400), (result of mem read u64 with (rp plus 160))
+    End if
+    If result of mem read u64 with (rp plus 168) is 1
+        Run mem write u64 with (np plus 408), (result of mem read u64 with (rp plus 176))
+    End if
+    If result of mem read u64 with (rp plus 184) is 1
+        Run mem write u64 with (np plus 416), (result of mem read u64 with (rp plus 192))
+    End if
+    If result of mem read u64 with (rp plus 200) is 1
+        Run mem write u64 with (np plus 424), (result of mem read u64 with (rp plus 208))
+    End if
+    If result of mem read u64 with (rp plus 216) is 1
+        Run mem write u64 with (np plus 432), (result of mem read u64 with (rp plus 224))
+    End if
+    If result of mem read u64 with (rp plus 232) is 1
+        Run mem write u64 with (np plus 440), (result of mem read u64 with (rp plus 240))
+    End if
+    Set pk to result of mem read u64 with (rp plus 248)
+    If result of band with (pk, 1) is not 0
+        Run mem write u64 with (np plus 448), (result of band with (result of bshr with (pk, 2), 3))
+    End if
+    If result of band with (pk, 16) is not 0
+        Run mem write u64 with (np plus 456), (result of band with (result of bshr with (pk, 16), 65535))
+    End if
+    If result of band with (pk, 32) is not 0
+        Run mem write u64 with (np plus 464), (result of band with (result of bshr with (pk, 32), 65535))
+    End if
+End definition
+
+Define fb2 node has class with np as whole number and cptr as whole number and clen as whole number returning whole number
+    Set ncl to result of mem read u64 with (np plus 72)
+    If ncl is 0 or clen is 0
+        Return 0
+    End if
+    Set p to 0
+    While p is below ncl
+        While p is below ncl and result of fb2 chk space with (result of mem read u8 with (np plus 80 plus p)) is 1
+            Increase p by 1
+        End while
+        Set s to p
+        While p is below ncl and result of fb2 chk space with (result of mem read u8 with (np plus 80 plus p)) is 0
+            Increase p by 1
+        End while
+        If result of fb2 eq mem with (np plus 80 plus s, p minus s, cptr, clen) is 1
+            Return 1
+        End if
+    End while
+    Return 0
+End definition
+
+Define fb2 css apply all with fb2 as whole number
+    Set ncnt to result of mem read u64 with (fb2 plus 688)
+    Set rcnt to result of mem read u64 with (fb2 plus 696)
+    Set tmp rule to fb2 plus 315776
+    Set ni to 0
+    While ni is below ncnt
+        Set np to result of fb2 dom ptr with (fb2, ni)
+        Set tid to result of mem read u64 with (np plus 0)
+        # Specificity pass 1: tag rules, pass 2: .class rules, pass 3: #id rules
+        Set pass to 1
+        While pass is at most 3
+            Set ri to 0
+            While ri is below rcnt
+                Set rp to result of fb2 css rule ptr with (fb2, ri)
+                If result of mem read u64 with (rp plus 0) is pass
+                    If pass is 1 and result of mem read u64 with (rp plus 8) is tid
+                        Run fb2 css apply rnode with rp, np
+                    Otherwise if pass is 2 and result of fb2 node has class with (np, rp plus 24, result of mem read u64 with (rp plus 16)) is 1
+                        Run fb2 css apply rnode with rp, np
+                    Otherwise if pass is 3 and result of fb2 eq mem with (np plus 40, result of mem read u64 with (np plus 32), rp plus 24, result of mem read u64 with (rp plus 16)) is 1
+                        Run fb2 css apply rnode with rp, np
+                    End if
+                End if
+                Increase ri by 1
+            End while
+            Increase pass by 1
+        End while
+        # Inline style="..." (highest specificity)
+        Set isp to result of mem read u64 with (np plus 488)
+        Set isl to result of mem read u64 with (np plus 496)
+        If isp is not 0 and isl is greater than 0
+            Run pqc memzero with tmp rule, 256
+            Run fb2 css parse decls with isp, isl, tmp rule
+            Run fb2 css apply rnode with tmp rule, np
+        End if
+        # Inherit fg_color from parent if unset
+        If result of mem read u64 with (np plus 352) is below 0
+            Set pidx to result of mem read u64 with (np plus 8)
+            If pidx is at least 0
+                Set pp to result of fb2 dom ptr with (fb2, pidx)
+                Set pfg to result of mem read u64 with (pp plus 352)
+                If pfg is at least 0
+                    Run mem write u64 with (np plus 352), pfg
+                End if
+            End if
+        End if
+        If tid is 6
+            Set bbg to result of mem read u64 with (np plus 360)
+            If bbg is at least 0
+                Run mem write u64 with (fb2 plus 736), bbg
+            Otherwise
+                Run mem write u64 with (fb2 plus 736), 16777215
+            End if
+            Set bfg to result of mem read u64 with (np plus 352)
+            If bfg is at least 0
+                Run mem write u64 with (fb2 plus 744), bfg
+            Otherwise
+                Run mem write u64 with (fb2 plus 744), 1842206
+            End if
+        End if
+        Increase ni by 1
+    End while
+End definition
+
+# ==============================================================================
+# HTML5 Attribute Extractor & Tokenizer / DOM Builder
+# ==============================================================================
+Define fb2 html find attr with tptr as whole number and tlen as whole number and aname as text and out ptr as whole number and out len as whole number returning whole number
+    Run mem write u64 with out ptr, 0
+    Run mem write u64 with out len, 0
+    Set nlen to length of aname
+    Set i to 0
+    While i is below tlen
+        While i is below tlen and result of fb2 chk space with (result of mem read u8 with (tptr plus i)) is 1
+            Increase i by 1
+        End while
+        If i is at least tlen
+            Break
+        End if
+        Set ks to i
+        While i is below tlen and result of mem read u8 with (tptr plus i) is not 61 and result of fb2 chk space with (result of mem read u8 with (tptr plus i)) is 0
+            Increase i by 1
+        End while
+        Set ke to i
+        Set has eq to 0
+        If i is below tlen and result of mem read u8 with (tptr plus i) is 61
+            Set has eq to 1
+            Increase i by 1
+        End if
+        Set vs to i
+        Set ve to i
+        If has eq is 1 and i is below tlen
+            Set q to result of mem read u8 with (tptr plus i)
+            If q is 34 or q is 39
+                Increase i by 1
+                Set vs to i
+                While i is below tlen and result of mem read u8 with (tptr plus i) is not q
+                    Increase i by 1
+                End while
+                Set ve to i
+                If i is below tlen
+                    Increase i by 1
+                End if
+            Otherwise
+                Set vs to i
+                While i is below tlen and result of fb2 chk space with (result of mem read u8 with (tptr plus i)) is 0
+                    Increase i by 1
+                End while
+                Set ve to i
+            End if
+        End if
+        If ke minus ks is nlen and result of fb2 eq ci with (tptr plus ks, nlen, aname) is 1
+            Run mem write u64 with out ptr, (tptr plus vs)
+            Run mem write u64 with out len, (ve minus vs)
+            Return 1
+        End if
+    End while
+    Return 0
+End definition
+
+Define fb2 push txt dec with np as whole number and src as whole number and slen as whole number
+    Set cur to result of mem read u64 with (np plus 184)
+    Set i to 0
+    Set last sp to 0
+    If cur is 0
+        Set last sp to 1
+    End if
+    While i is below slen and cur is below 158
+        Set ch to result of mem read u8 with (src plus i)
+        If ch is 10 or ch is 13 or ch is 9
+            Set ch to 32
+        End if
+        If ch is 38
+            # HTML entity decode
+            If result of fb2 prefix ci with (src plus i, slen minus i, "&amp;") is 1
+                Set ch to 38
+                Increase i by 4
+            Otherwise if result of fb2 prefix ci with (src plus i, slen minus i, "&lt;") is 1
+                Set ch to 60
+                Increase i by 3
+            Otherwise if result of fb2 prefix ci with (src plus i, slen minus i, "&gt;") is 1
+                Set ch to 62
+                Increase i by 3
+            Otherwise if result of fb2 prefix ci with (src plus i, slen minus i, "&quot;") is 1
+                Set ch to 34
+                Increase i by 5
+            Otherwise if result of fb2 prefix ci with (src plus i, slen minus i, "&nbsp;") is 1
+                Set ch to 32
+                Increase i by 5
+            End if
+        End if
+        If ch is 32
+            If last sp is 0
+                Run mem write u8 with (np plus 192 plus cur), 32
+                Increase cur by 1
+                Set last sp to 1
+            End if
+        Otherwise
+            Run mem write u8 with (np plus 192 plus cur), ch
+            Increase cur by 1
+            Set last sp to 0
+        End if
+        Increase i by 1
+    End while
+    While cur is greater than 0 and result of mem read u8 with (np plus 192 plus cur minus 1) is 32
+        Decrease cur by 1
+    End while
+    Run mem write u64 with (np plus 184), cur
+    Run mem write u8 with (np plus 192 plus cur), 0
+End definition
+
+Define fb2 parse html with fb2 as whole number and html as whole number and hlen as whole number
+    Run mem write u64 with (fb2 plus 688), 0
+    Run mem write u64 with (fb2 plus 696), 0
+    Run mem write u64 with (fb2 plus 704), 0
+    Run mem write u64 with (fb2 plus 712), 0
+    Run mem write u64 with (fb2 plus 720), 1
+    Run mem write u64 with (fb2 plus 736), 16777215
+    Run mem write u64 with (fb2 plus 744), 1842206
+    Run mem write u64 with (fb2 plus 64), (0 minus 1)
+
+    # Open element stack at fb2 + 315520 (32 x 8 B)
+    Set stk to fb2 plus 315520
+    Set sp to 0
+    Set ap out to fb2 plus 315504
+    Set al out to fb2 plus 315512
+
+    Set pos to 0
+    While pos is below hlen
+        Set ch to result of mem read u8 with (html plus pos)
+        If ch is 60
+            # HTML comment <!-- ... -->
+            If pos plus 3 is below hlen and result of mem read u8 with (html plus pos plus 1) is 33 and result of mem read u8 with (html plus pos plus 2) is 45 and result of mem read u8 with (html plus pos plus 3) is 45
+                Increase pos by 4
+                While pos plus 2 is below hlen
+                    If result of mem read u8 with (html plus pos) is 45 and result of mem read u8 with (html plus pos plus 1) is 45 and result of mem read u8 with (html plus pos plus 2) is 62
+                        Increase pos by 3
+                        Break
+                    End if
+                    Increase pos by 1
+                End while
+            Otherwise if pos plus 1 is below hlen and result of mem read u8 with (html plus pos plus 1) is 33
+                # <!DOCTYPE ...>
+                While pos is below hlen and result of mem read u8 with (html plus pos) is not 62
+                    Increase pos by 1
+                End while
+                If pos is below hlen
+                    Increase pos by 1
+                End if
+            Otherwise if pos plus 1 is below hlen and result of mem read u8 with (html plus pos plus 1) is 47
+                # Closing tag </tag>
+                Increase pos by 2
+                Set ts to pos
+                While pos is below hlen and result of mem read u8 with (html plus pos) is not 62 and result of fb2 chk space with (result of mem read u8 with (html plus pos)) is 0
+                    Increase pos by 1
+                End while
+                Set tid to result of fb2 tag id with (html plus ts, pos minus ts)
+                While pos is below hlen and result of mem read u8 with (html plus pos) is not 62
+                    Increase pos by 1
+                End while
+                If pos is below hlen
+                    Increase pos by 1
+                End if
+                # Pop matching tag from stack
+                Set k to sp minus 1
+                While k is at least 0
+                    Set nidx to result of mem read u64 with (stk plus k multiplied by 8)
+                    If result of mem read u64 with (result of fb2 dom ptr with (fb2, nidx)) is tid
+                        Set sp to k
+                        Break
+                    End if
+                    Decrease k by 1
+                End while
+            Otherwise
+                # Opening tag <tag attrs...>
+                Increase pos by 1
+                Set ts to pos
+                While pos is below hlen and result of mem read u8 with (html plus pos) is not 62 and result of mem read u8 with (html plus pos) is not 47 and result of fb2 chk space with (result of mem read u8 with (html plus pos)) is 0
+                    Increase pos by 1
+                End while
+                Set tid to result of fb2 tag id with (html plus ts, pos minus ts)
+                Set ast to pos
+                While pos is below hlen and result of mem read u8 with (html plus pos) is not 62
+                    Increase pos by 1
+                End while
+                Set ae to pos
+                Set self close to 0
+                If ae is greater than ast and result of mem read u8 with (html plus ae minus 1) is 47
+                    Set self close to 1
+                    Decrease ae by 1
+                End if
+                If pos is below hlen
+                    Increase pos by 1
+                End if
+
+                If tid is 4
+                    # <style> ... </style>
+                    Set cs to pos
+                    While pos plus 7 is at most hlen
+                        If result of fb2 prefix ci with (html plus pos, hlen minus pos, "</style>") is 1
+                            Break
+                        End if
+                        Increase pos by 1
+                    End while
+                    Run fb2 css parse stylesheet with fb2, (html plus cs), (pos minus cs)
+                    If pos plus 8 is at most hlen
+                        Increase pos by 8
+                    End if
+                Otherwise if tid is 5
+                    # <script> ... </script>
+                    Set js to pos
+                    While pos plus 8 is at most hlen
+                        If result of fb2 prefix ci with (html plus pos, hlen minus pos, "</script>") is 1
+                            Break
+                        End if
+                        Increase pos by 1
+                    End while
+                    Set sc to result of mem read u64 with (fb2 plus 712)
+                    If sc is below 4 and pos is greater than js
+                        Set sslot to fb2 plus 316000 plus sc multiplied by 16
+                        Run mem write u64 with (sslot plus 0), (html plus js)
+                        Run mem write u64 with (sslot plus 8), (pos minus js)
+                        Run mem write u64 with (fb2 plus 712), (sc plus 1)
+                    End if
+                    If pos plus 9 is at most hlen
+                        Increase pos by 9
+                    End if
+                Otherwise if tid is 3
+                    # <title> ... </title>
+                    Set tts to pos
+                    While pos plus 7 is at most hlen
+                        If result of fb2 prefix ci with (html plus pos, hlen minus pos, "</title>") is 1
+                            Break
+                        End if
+                        Increase pos by 1
+                    End while
+                    Set act to result of mem read u64 with (fb2 plus 8)
+                    If pos is greater than tts
+                        Run fb2 tab put title with fb2, act, (html plus tts), (pos minus tts)
+                    End if
+                    If pos plus 8 is at most hlen
+                        Increase pos by 8
+                    End if
+                Otherwise if tid is greater than 0
+                    Set par to 0 minus 1
+                    If sp is greater than 0
+                        Set par to result of mem read u64 with (stk plus (sp minus 1) multiplied by 8)
+                    End if
+                    Set nidx to result of fb2 dom alloc with (fb2, tid, par)
+                    If nidx is at least 0
+                        Set np to result of fb2 dom ptr with (fb2, nidx)
+                        # Extract id, class, href, style, value, placeholder, alt, onclick
+                        If result of fb2 html find attr with (html plus ast, ae minus ast, "id", ap out, al out) is 1
+                            Set nl to result of mem read u64 with (al out)
+                            If nl is greater than 30
+                                Set nl to 30
+                            End if
+                            Run mem write u64 with (np plus 32), nl
+                            Run pqc memcpy with (np plus 40), (result of mem read u64 with (ap out)), nl
+                        End if
+                        If result of fb2 html find attr with (html plus ast, ae minus ast, "class", ap out, al out) is 1
+                            Set nl to result of mem read u64 with (al out)
+                            If nl is greater than 30
+                                Set nl to 30
+                            End if
+                            Run mem write u64 with (np plus 72), nl
+                            Run pqc memcpy with (np plus 80), (result of mem read u64 with (ap out)), nl
+                        End if
+                        If result of fb2 html find attr with (html plus ast, ae minus ast, "href", ap out, al out) is 1
+                            Set nl to result of mem read u64 with (al out)
+                            If nl is greater than 62
+                                Set nl to 62
+                            End if
+                            Run mem write u64 with (np plus 112), nl
+                            Run pqc memcpy with (np plus 120), (result of mem read u64 with (ap out)), nl
+                        End if
+                        If result of fb2 html find attr with (html plus ast, ae minus ast, "style", ap out, al out) is 1
+                            Run mem write u64 with (np plus 488), (result of mem read u64 with (ap out))
+                            Run mem write u64 with (np plus 496), (result of mem read u64 with (al out))
+                        End if
+                        If result of fb2 html find attr with (html plus ast, ae minus ast, "value", ap out, al out) is 1
+                            Run fb2 push txt dec with np, (result of mem read u64 with (ap out)), (result of mem read u64 with (al out))
+                        Otherwise if tid is 30 and result of fb2 html find attr with (html plus ast, ae minus ast, "placeholder", ap out, al out) is 1
+                            Run fb2 push txt dec with np, (result of mem read u64 with (ap out)), (result of mem read u64 with (al out))
+                        Otherwise if tid is 38 and result of fb2 html find attr with (html plus ast, ae minus ast, "alt", ap out, al out) is 1
+                            Run fb2 push txt dec with np, (result of mem read u64 with (ap out)), (result of mem read u64 with (al out))
+                        End if
+                        If result of fb2 html find attr with (html plus ast, ae minus ast, "onclick", ap out, al out) is 1
+                            Run mem write u64 with (np plus 472), (result of mem read u64 with (ap out))
+                            Run mem write u64 with (np plus 480), (result of mem read u64 with (al out))
+                        End if
+                        If self close is 0 and result of fb2 chk void tag with (tid) is 0 and sp is below 32
+                            Run mem write u64 with (stk plus sp multiplied by 8), nidx
+                            Increase sp by 1
+                        End if
+                    End if
+                End if
+            End if
+        Otherwise
+            # Text run until next '<'
+            Set ts to pos
+            While pos is below hlen and result of mem read u8 with (html plus pos) is not 60
+                Increase pos by 1
+            End while
+            If sp is greater than 0 and pos is greater than ts
+                Set top idx to result of mem read u64 with (stk plus (sp minus 1) multiplied by 8)
+                Set top np to result of fb2 dom ptr with (fb2, top idx)
+                Run fb2 push txt dec with top np, (html plus ts), (pos minus ts)
+            End if
+        End if
+    End while
+
+    Run fb2 css apply all with fb2
+End definition
+
+# ==============================================================================
+# Box-Model Layout Engine (Block, Flexbox Row/Column, Table, Lists, Controls)
+# ==============================================================================
+Define fb2 measure txt h with ctx as whole number and ptr as whole number and len as whole number and max w as whole number and face as whole number returning whole number
+    If len is 0
+        Return 0
+    End if
+    Set lh to 20
+    If face is 1
+        Set lh to 30
+    End if
+    If max w is below 24
+        Return lh
+    End if
+    Set fptr to result of mem read u64 with (ctx plus 48)
+    Set lines to 1
+    Set lw to 0
+    Set i to 0
+    While i is below len
+        Set ch to result of mem read u8 with (ptr plus i)
+        Set adv to 8
+        If ch is at least 32 and ch is at most 126
+            Set g to fptr plus face multiplied by 1520 plus (ch minus 32) multiplied by 16
+            Set adv to result of mem read u16 with (g plus 12)
+        End if
+        If lw plus adv is greater than max w and lw is greater than 0
+            Increase lines by 1
+            Set lw to adv
+        Otherwise
+            Increase lw by adv
+        End if
+        Increase i by 1
+    End while
+    Return lines multiplied by lh
+End definition
+
+Define fb2 push box with fb2 as whole number and nidx as whole number and bx as whole number and boxy as whole number and bw as whole number and bh as whole number and htype as whole number returning whole number
+    Set bc to result of mem read u64 with (fb2 plus 704)
+    If bc is at least 128
+        Return 0 minus 1
+    End if
+    Set bp to result of fb2 box ptr with (fb2, bc)
+    Run mem write u64 with (bp plus 0), nidx
+    Run mem write u64 with (bp plus 8), bx
+    Run mem write u64 with (bp plus 16), boxy
+    Run mem write u64 with (bp plus 24), bw
+    Run mem write u64 with (bp plus 32), bh
+    Run mem write u64 with (bp plus 40), htype
+    Run mem write u64 with (bp plus 48), 1
+    Run mem write u64 with (fb2 plus 704), (bc plus 1)
+    Return bc
+End definition
+
+Define fb2 layout node with ctx as whole number and fb2 as whole number and nidx as whole number and x as whole number and y as whole number and avail w as whole number returning whole number
+    Set np to result of fb2 dom ptr with (fb2, nidx)
+    Set disp to result of mem read u64 with (np plus 408)
+    If disp is 3
+        Return 0
+    End if
+    Set tid to result of mem read u64 with (np plus 0)
+    Set mar to result of mem read u64 with (np plus 376)
+    Set pad to result of mem read u64 with (np plus 368)
+    Set cw to result of mem read u64 with (np plus 456)
+    Set ch to result of mem read u64 with (np plus 464)
+    Set bx to x plus mar
+    Set boxy to y plus mar
+    Set bw to avail w minus mar multiplied by 2
+    If cw is greater than 0 and cw is below bw
+        Set bw to cw
+    End if
+    If bw is below 24
+        Set bw to 24
+    End if
+
+    Set htype to 0
+    If tid is 21
+        Set htype to 1
+    Otherwise if tid is 31
+        Set htype to 2
+    Otherwise if tid is 30
+        Set htype to 3
+    End if
+
+    # Reserve layout box first so parent background paints behind children
+    Set bidx to result of fb2 push box with (fb2, nidx, bx, boxy, bw, 0, htype)
+    Set inner x to bx plus pad
+    Set inner y to boxy plus pad
+    Set inner w to bw minus pad multiplied by 2
+    If inner w is below 16
+        Set inner w to 16
+    End if
+    Set cur y to inner y
+
+    # Special leaf elements
+    If tid is 32
+        # <hr>
+        Set cur y to inner y plus 6
+    Otherwise if tid is 33
+        # <br>
+        Set cur y to inner y plus 12
+    Otherwise if tid is 38
+        # <img> placeholder
+        Set ih to 54
+        If ch is greater than 0
+            Set ih to ch
+        End if
+        Set cur y to inner y plus ih
+    Otherwise if tid is 30
+        # <input>
+        Set cur y to inner y plus 18
+    Otherwise
+        # Own text content
+        Set tlen to result of mem read u64 with (np plus 184)
+        If tlen is greater than 0
+            Set face to 0
+            If result of mem read u64 with (np plus 432) is at least 20
+                Set face to 1
+            End if
+            Set tx w to inner w
+            If tid is 24
+                Decrease tx w by 16
+            End if
+            Set th to result of fb2 measure txt h with (ctx, np plus 192, tlen, tx w, face)
+            Increase cur y by th
+        End if
+
+        # Children layout: Table row (tid==26), Flex row (disp==2 && flex_dir==0), or vertical stack
+        Set fc to result of mem read u64 with (np plus 16)
+        If fc is at least 0
+            Set gap to result of mem read u64 with (np plus 424)
+            If (disp is 2 and result of mem read u64 with (np plus 416) is 0) or tid is 26
+                # Count visible children
+                Set ccnt to 0
+                Set ci to fc
+                While ci is at least 0
+                    Set cnp to result of fb2 dom ptr with (fb2, ci)
+                    If result of mem read u64 with (cnp plus 408) is not 3
+                        Increase ccnt by 1
+                    End if
+                    Set ci to result of mem read u64 with (cnp plus 24)
+                End while
+                If ccnt is greater than 0
+                    Set tot gap to gap multiplied by (ccnt minus 1)
+                    Set col w to result of gfx idiv with (inner w minus tot gap, ccnt)
+                    If col w is below 24
+                        Set col w to 24
+                    End if
+                    Set cx to inner x
+                    Set max h to 0
+                    Set ci to fc
+                    While ci is at least 0
+                        Set cnp to result of fb2 dom ptr with (fb2, ci)
+                        If result of mem read u64 with (cnp plus 408) is not 3
+                            Set ch h to result of fb2 layout node with (ctx, fb2, ci, cx, cur y, col w)
+                            If ch h is greater than max h
+                                Set max h to ch h
+                            End if
+                            Increase cx by col w plus gap
+                        End if
+                        Set ci to result of mem read u64 with (cnp plus 24)
+                    End while
+                    Increase cur y by max h
+                End if
+            Otherwise
+                # Vertical block / flex-column / list stack
+                Set lnum to 1
+                Set ci to fc
+                Set first c to 1
+                While ci is at least 0
+                    Set cnp to result of fb2 dom ptr with (fb2, ci)
+                    If result of mem read u64 with (cnp plus 408) is not 3
+                        If first c is 0 and gap is greater than 0
+                            Increase cur y by gap
+                        End if
+                        If tid is 23
+                            Run mem write u64 with (cnp plus 504), lnum
+                            Increase lnum by 1
+                        End if
+                        Set ch h to result of fb2 layout node with (ctx, fb2, ci, inner x, cur y, inner w)
+                        Increase cur y by ch h
+                        Set first c to 0
+                    End if
+                    Set ci to result of mem read u64 with (cnp plus 24)
+                End while
+            End if
+        End if
+    End if
+
+    Set bh to (cur y minus boxy) plus pad
+    If ch is greater than bh
+        Set bh to ch
+    End if
+    If tid is 31 and bh is below 30
+        Set bh to 30
+    End if
+    If bidx is at least 0
+        Set bp to result of fb2 box ptr with (fb2, bidx)
+        Run mem write u64 with (bp plus 32), bh
+    End if
+    Return bh plus mar multiplied by 2
+End definition
+
+Define fb2 layout document with ctx as whole number and fb2 as whole number and vx as whole number and vy as whole number and vw as whole number and vh as whole number
+    Run mem write u64 with (fb2 plus 704), 0
+    Run mem write u64 with (fb2 plus 752), vx
+    Run mem write u64 with (fb2 plus 760), vy
+    Run mem write u64 with (fb2 plus 768), vw
+    Run mem write u64 with (fb2 plus 776), vh
+
+    # Find <body> node (or root node 0)
+    Set ncnt to result of mem read u64 with (fb2 plus 688)
+    Set body idx to 0 minus 1
+    Set i to 0
+    While i is below ncnt
+        If result of mem read u64 with (result of fb2 dom ptr with (fb2, i)) is 6
+            Set body idx to i
+            Break
+        End if
+        Increase i by 1
+    End while
+    Set tot h to 0
+    If body idx is at least 0
+        Set tot h to result of fb2 layout node with (ctx, fb2, body idx, vx plus 12, vy plus 10, vw minus 32)
+    Otherwise if ncnt is greater than 0
+        Set tot h to result of fb2 layout node with (ctx, fb2, 0, vx plus 12, vy plus 10, vw minus 32)
+    End if
+    Run mem write u64 with (fb2 plus 728), tot h
+    Run mem write u64 with (fb2 plus 720), 0
+End definition
+
+Define fb2 hit test with fb2 as whole number and mx as whole number and my as whole number returning whole number
+    Set bc to result of mem read u64 with (fb2 plus 704)
+    Set sy to result of mem read u64 with (fb2 plus 72)
+    Set i to bc minus 1
+    While i is at least 0
+        Set bp to result of fb2 box ptr with (fb2, i)
+        Set ht to result of mem read u64 with (bp plus 40)
+        If ht is greater than 0
+            Set bx to result of mem read u64 with (bp plus 8)
+            Set boxy to result of mem read u64 with (bp plus 16) minus sy
+            Set bw to result of mem read u64 with (bp plus 24)
+            Set bh to result of mem read u64 with (bp plus 32)
+            If mx is at least bx and mx is at most bx plus bw and my is at least boxy and my is at most boxy plus bh
+                Return i
+            End if
+        End if
+        Decrease i by 1
+    End while
+    Return 0 minus 1
+End definition
+
+# ==============================================================================
+# Pretendard Viewport Renderer
+# ==============================================================================
+Define fb2 render viewport with ctx as whole number and fb2 as whole number and vx as whole number and vy as whole number and vw as whole number and vh as whole number
+    If result of mem read u64 with (fb2 plus 720) is 1 or result of mem read u64 with (fb2 plus 768) is not vw
+        Run fb2 layout document with ctx, fb2, vx, vy, vw, vh
+    End if
+    Set bbg to result of mem read u64 with (fb2 plus 736)
+    Run gfx fill rect with ctx, vx, vy, vw, vh, bbg
+    Set sy to result of mem read u64 with (fb2 plus 72)
+    Set lim y to vy plus vh minus 4
+    Set focused to result of mem read u64 with (fb2 plus 64)
+    Set bc to result of mem read u64 with (fb2 plus 704)
+    Set i to 0
+    While i is below bc
+        Set bp to result of fb2 box ptr with (fb2, i)
+        Set nidx to result of mem read u64 with (bp plus 0)
+        Set bx to result of mem read u64 with (bp plus 8)
+        Set boxy to result of mem read u64 with (bp plus 16) minus sy
+        Set bw to result of mem read u64 with (bp plus 24)
+        Set bh to result of mem read u64 with (bp plus 32)
+        If boxy plus bh is greater than vy and boxy is below lim y and bh is greater than 0
+            Set np to result of fb2 dom ptr with (fb2, nidx)
+            Set tid to result of mem read u64 with (np plus 0)
+            Set bg to result of mem read u64 with (np plus 360)
+            Set fg to result of mem read u64 with (np plus 352)
+            If fg is below 0
+                Set fg to result of mem read u64 with (fb2 plus 744)
+            End if
+            Set pad to result of mem read u64 with (np plus 368)
+            Set brw to result of mem read u64 with (np plus 384)
+            Set brc to result of mem read u64 with (np plus 392)
+            Set rad to result of mem read u64 with (np plus 400)
+            Set align to result of mem read u64 with (np plus 448)
+
+            # Background fill
+            If bg is at least 0 and tid is not 6
+                If rad is greater than 0
+                    Run gfx fill rrect with ctx, bx, boxy, bw, bh, bg
+                Otherwise
+                    Run gfx fill rect with ctx, bx, boxy, bw, bh, bg
+                End if
+            End if
+            # Border stroke
+            If brw is greater than 0
+                If rad is greater than 0
+                    Run gfx stroke rrect with ctx, bx, boxy, bw, bh, brc
+                Otherwise
+                    Run gfx fill rect with ctx, bx, boxy, bw, 1, brc
+                    Run gfx fill rect with ctx, bx, (boxy plus bh minus 1), bw, 1, brc
+                    Run gfx fill rect with ctx, bx, boxy, 1, bh, brc
+                    Run gfx fill rect with ctx, (bx plus bw minus 1), boxy, 1, bh, brc
+                End if
+            End if
+            # Focused <input> ring
+            If tid is 30 and nidx is focused
+                Run gfx stroke rrect with ctx, (bx minus 1), (boxy minus 1), (bw plus 2), (bh plus 2), (result of gfx rgb with (0, 122, 255))
+            End if
+
+            # Special element visuals
+            If tid is 32
+                Run gfx fill rect with ctx, bx, (boxy plus 3), bw, 1, (result of gfx rgb with (203, 213, 225))
+            Otherwise if tid is 38
+                Run gfx fill rrect with ctx, bx, boxy, bw, bh, (result of gfx rgb with (238, 242, 248))
+                Run gfx stroke rrect with ctx, bx, boxy, bw, bh, (result of gfx rgb with (180, 192, 210))
+                Run gfx draw str with ctx, (bx plus 12), (boxy plus 16), "[IMG]", (result of gfx rgb with (71, 85, 105))
+                Set alen to result of mem read u64 with (np plus 184)
+                If alen is greater than 0
+                    Run gfx draw mem str with ctx, (bx plus 64), (boxy plus 16), (np plus 192), alen, (result of gfx rgb with (51, 65, 85))
+                End if
+            Otherwise
+                Set tlen to result of mem read u64 with (np plus 184)
+                If tlen is greater than 0
+                    Set face to 0
+                    If result of mem read u64 with (np plus 432) is at least 20
+                        Set face to 1
+                    End if
+                    Set tx to bx plus pad
+                    Set tw to bw minus pad multiplied by 2
+                    If tid is 24
+                        Set lnum to result of mem read u64 with (np plus 504)
+                        If lnum is greater than 0
+                            Set dnx to result of gfx draw dec with (ctx, tx, boxy plus pad, lnum, fg)
+                            Run gfx draw str with ctx, (tx plus 10), (boxy plus pad), ".", fg
+                        Otherwise
+                            Run gfx fill circle with ctx, (tx plus 5), (boxy plus pad plus 8), 3, fg
+                        End if
+                        Increase tx by 16
+                        Decrease tw by 16
+                    End if
+                    Set endy to result of fbrowser draw wrapped mem with (ctx, np plus 192, tlen, tx, boxy plus pad, tw, lim y, fg, face, align)
+                    If tid is 21 and boxy plus pad plus 17 is below lim y
+                        Set ulw to tlen multiplied by 7
+                        If ulw is greater than tw
+                            Set ulw to tw
+                        End if
+                        Run gfx fill rect with ctx, tx, (boxy plus pad plus 17), ulw, 1, fg
+                    End if
+                End if
+            End if
+        End if
+        Increase i by 1
+    End while
+End definition

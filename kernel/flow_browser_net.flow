@@ -1,0 +1,1460 @@
+# ==============================================================================
+# FlowOS v2.1.0 — FlowBrowser v2 Networking, Protocol & Multi-Tab Core
+# 100% Pure Flow — zero C, zero Rust, zero static .bss growth (PMM-backed).
+# Features:
+#   - 384 KiB PMM state (96 contiguous 4 KiB pages)
+#   - Multi-tab manager (up to 6 tabs) with per-tab URL, title, HTML & history
+#   - Bookmarks bar & bookmark toggle (up to 12 bookmarks)
+#   - In-memory Cookie Jar (Set-Cookie parsing + Cookie: header generation)
+#   - HTTP/1.x status & header parser + 301/302/307/308 redirect follower (5 hops)
+#   - HTTP Transfer-Encoding: chunked decoder
+#   - Pure-Flow RFC 1952 gzip + RFC 1951 DEFLATE decompressor (stored + static + dynamic Huffman + CRC32)
+#   - File Downloads (Content-Disposition: attachment -> FlowOS storage + toast)
+# ==============================================================================
+
+# PMM Memory Map (fb2 = 393216 bytes = 96 pages):
+#   +0      .. +1023   : Header & browser state
+#   +1024   .. +17407  : 6 Tabs x 2560 B
+#   +17408  .. +66559  : 6 Tab HTML snapshots x 8192 B
+#   +66560  .. +69631  : 12 Bookmarks x 256 B
+#   +69632  .. +73727  : 16 Cookies x 256 B
+#   +73728  .. +77823  : 8 Downloads x 512 B
+#   +77824  .. +110591 : HTTP raw response buffer (32 KiB)
+#   +110592 .. +143359 : HTTP decoded / gunzipped body buffer (32 KiB)
+#   +143360 .. +151551 : DEFLATE / Huffman scratch tables (8 KiB)
+#   +151552 .. +217087 : DOM Tree (128 nodes x 512 B = 64 KiB)
+#   +217088 .. +233471 : CSS Rules (64 rules x 256 B = 16 KiB)
+#   +233472 .. +249855 : Layout Boxes (128 boxes x 128 B = 16 KiB)
+#   +249856 .. +315391 : FlowJS v2 Runtime (64 KiB)
+#   +315392 .. +319999 : General scratch / URL / header temp (4608 B)
+#   +320000 .. +321023 : CRC32 table (256 x u32 = 1024 B)
+#   +321024 .. +393215 : Extra workspace (JSON/fetch/script scratch)
+
+Define fb2 lower with ch as whole number returning whole number
+    If ch is at least 65 and ch is at most 90
+        Return ch plus 32
+    End if
+    Return ch
+End definition
+
+Define fb2 chk space with ch as whole number returning whole number
+    If ch is 32 or ch is 9 or ch is 10 or ch is 13
+        Return 1
+    End if
+    Return 0
+End definition
+
+Define fb2 eq ci with ptr as whole number and len as whole number and s as text returning whole number
+    Set n to length of s
+    If len is not n
+        Return 0
+    End if
+    Set i to 0
+    While i is below n
+        Set va to result of fb2 lower with (result of mem read u8 with (ptr plus i))
+        Set b to result of fb2 lower with (byte (i plus 1) of s)
+        If va is not b
+            Return 0
+        End if
+        Increase i by 1
+    End while
+    Return 1
+End definition
+
+Define fb2 eq mem ci with p1 as whole number and l1 as whole number and p2 as whole number and l2 as whole number returning whole number
+    If l1 is not l2
+        Return 0
+    End if
+    Set i to 0
+    While i is below l1
+        Set va to result of fb2 lower with (result of mem read u8 with (p1 plus i))
+        Set b to result of fb2 lower with (result of mem read u8 with (p2 plus i))
+        If va is not b
+            Return 0
+        End if
+        Increase i by 1
+    End while
+    Return 1
+End definition
+
+Define fb2 eq mem with p1 as whole number and l1 as whole number and p2 as whole number and l2 as whole number returning whole number
+    If l1 is not l2
+        Return 0
+    End if
+    Set i to 0
+    While i is below l1
+        If result of mem read u8 with (p1 plus i) is not result of mem read u8 with (p2 plus i)
+            Return 0
+        End if
+        Increase i by 1
+    End while
+    Return 1
+End definition
+
+Define fb2 prefix ci with ptr as whole number and avail as whole number and s as text returning whole number
+    Set n to length of s
+    If avail is below n
+        Return 0
+    End if
+    Return result of fb2 eq ci with (ptr, n, s)
+End definition
+
+Define fb2 copy lit with dst as whole number and s as text and maxn as whole number returning whole number
+    Set n to length of s
+    If n is greater than maxn
+        Set n to maxn
+    End if
+    Set i to 0
+    While i is below n
+        Run mem write u8 with (dst plus i), (byte (i plus 1) of s)
+        Increase i by 1
+    End while
+    Run mem write u8 with (dst plus n), 0
+    Return n
+End definition
+
+Define fb2 parse dec with ptr as whole number and len as whole number returning whole number
+    Set i to 0
+    While i is below len and result of fb2 chk space with (result of mem read u8 with (ptr plus i)) is 1
+        Increase i by 1
+    End while
+    Set neg to 0
+    If i is below len and result of mem read u8 with (ptr plus i) is 45
+        Set neg to 1
+        Increase i by 1
+    End if
+    Set val to 0
+    While i is below len
+        Set ch to result of mem read u8 with (ptr plus i)
+        If ch is below 48 or ch is greater than 57
+            Break
+        End if
+        Set val to val multiplied by 10 plus (ch minus 48)
+        Increase i by 1
+    End while
+    If neg is 1
+        Return 0 minus val
+    End if
+    Return val
+End definition
+
+Define fb2 parse hex with ptr as whole number and len as whole number returning whole number
+    Set i to 0
+    While i is below len and result of fb2 chk space with (result of mem read u8 with (ptr plus i)) is 1
+        Increase i by 1
+    End while
+    Set val to 0
+    Set got to 0
+    While i is below len
+        Set ch to result of mem read u8 with (ptr plus i)
+        Set d to 0 minus 1
+        If ch is at least 48 and ch is at most 57
+            Set d to ch minus 48
+        Otherwise if ch is at least 65 and ch is at most 70
+            Set d to ch minus 55
+        Otherwise if ch is at least 97 and ch is at most 102
+            Set d to ch minus 87
+        End if
+        If d is below 0
+            Break
+        End if
+        Set val to val multiplied by 16 plus d
+        Set got to 1
+        Increase i by 1
+    End while
+    If got is 0
+        Return 0 minus 1
+    End if
+    Return val
+End definition
+
+Define fb2 write dec with v as whole number and dst as whole number returning whole number
+    Set p to 0
+    Set x to v
+    If x is below 0
+        Run mem write u8 with dst, 45
+        Set p to 1
+        Set x to 0 minus x
+    End if
+    If x is 0
+        Run mem write u8 with (dst plus p), 48
+        Run mem write u8 with (dst plus p plus 1), 0
+        Return p plus 1
+    End if
+    Set s to p
+    While x is greater than 0
+        Set q to result of gfx idiv with (x, 10)
+        Set r to x minus q multiplied by 10
+        Run mem write u8 with (dst plus p), (48 plus r)
+        Increase p by 1
+        Set x to q
+    End while
+    Set va to s
+    Set b to p minus 1
+    While va is below b
+        Set t1 to result of mem read u8 with (dst plus va)
+        Set t2 to result of mem read u8 with (dst plus b)
+        Run mem write u8 with (dst plus va), t2
+        Run mem write u8 with (dst plus b), t1
+        Increase va by 1
+        Decrease b by 1
+    End while
+    Run mem write u8 with (dst plus p), 0
+    Return p
+End definition
+
+# ==============================================================================
+# IEEE 802.3 CRC32 (for RFC 1952 gzip trailer verification)
+# ==============================================================================
+Define fb2 crc32 init with fb2 as whole number
+    Set tbl to fb2 plus 320000
+    Set i to 0
+    While i is below 256
+        Set c to i
+        Set k to 0
+        While k is below 8
+            If result of band with (c, 1) is not 0
+                Set c to result of bxor with (result of bshr with (c, 1), 3988292384)
+            Otherwise
+                Set c to result of bshr with (c, 1)
+            End if
+            Increase k by 1
+        End while
+        Run mem write u32 with (tbl plus i multiplied by 4), c
+        Increase i by 1
+    End while
+End definition
+
+Define fb2 crc32 compute with fb2 as whole number and ptr as whole number and len as whole number returning whole number
+    Set tbl to fb2 plus 320000
+    Set c to 4294967295
+    Set i to 0
+    While i is below len
+        Set b to result of mem read u8 with (ptr plus i)
+        Set idx to result of band with (result of bxor with (c, b), 255)
+        Set tv to result of mem read u32 with (tbl plus idx multiplied by 4)
+        Set c to result of bxor with (result of bshr with (c, 8), tv)
+        Increase i by 1
+    End while
+    Return result of band with (result of bxor with (c, 4294967295), 4294967295)
+End definition
+
+# ==============================================================================
+# PMM Initialization (96 pages = 384 KiB, zero .bss growth)
+# ==============================================================================
+Define fb2 init with pmm st as whole number and sh st as whole number returning whole number
+    Set fb2 to result of pmm alloc contiguous with (pmm st, 96)
+    If fb2 is 0
+        Return 0
+    End if
+    Run pqc memzero with fb2, 393216
+    Run mem write u64 with (fb2 plus 0), 1178752562
+    Run mem write u64 with (fb2 plus 8), 0
+    Run mem write u64 with (fb2 plus 16), 1
+    Run mem write u64 with (fb2 plus 64), (0 minus 1)
+    Run mem write u64 with (fb2 plus 80), (0 minus 1)
+    Run mem write u64 with (fb2 plus 104), sh st
+
+    # Initialize Tab 0
+    Set t0 to fb2 plus 1024
+    Run mem write u64 with (t0 plus 0), 1
+    Set tl to result of fb2 copy lit with (t0 plus 16, "FlowBrowser v2", 60)
+    Run mem write u64 with (t0 plus 8), tl
+    Set ul to result of fb2 copy lit with (t0 plus 88, "flow://v2-lab", 120)
+    Run mem write u64 with (t0 plus 80), ul
+    Run mem write u64 with (t0 plus 216), 1
+    Run mem write u64 with (t0 plus 224), 0
+    Run mem write u64 with (t0 plus 232), ul
+    Run pqc memcpy with (t0 plus 240), (t0 plus 88), ul
+
+    # Default Bookmarks (3)
+    Set b0 to fb2 plus 66560
+    Run mem write u64 with (b0 plus 0), 1
+    Run mem write u64 with (b0 plus 8), (result of fb2 copy lit with (b0 plus 16, "FlowBrowser v2 Lab", 60))
+    Run mem write u64 with (b0 plus 80), (result of fb2 copy lit with (b0 plus 88, "flow://v2-lab", 120))
+    Set b1 to fb2 plus 66560 plus 256
+    Run mem write u64 with (b1 plus 0), 1
+    Run mem write u64 with (b1 plus 8), (result of fb2 copy lit with (b1 plus 16, "Example.com", 60))
+    Run mem write u64 with (b1 plus 80), (result of fb2 copy lit with (b1 plus 88, "https://example.com/", 120))
+    Set b2 to fb2 plus 66560 plus 512
+    Run mem write u64 with (b2 plus 0), 1
+    Run mem write u64 with (b2 plus 8), (result of fb2 copy lit with (b2 plus 16, "FlowOS Docs", 60))
+    Run mem write u64 with (b2 plus 80), (result of fb2 copy lit with (b2 plus 88, "flow://docs", 120))
+    Run mem write u64 with (fb2 plus 24), 3
+
+    Run fb2 crc32 init with fb2
+    Run com1 putln with "[FLOW-BROWSER2] PMM_STATE_INIT_OK PAGES=96"
+    Return fb2
+End definition
+
+# ==============================================================================
+# Multi-Tab, History & Bookmarks Manager
+# ==============================================================================
+Define fb2 tab ptr with fb2 as whole number and idx as whole number returning whole number
+    Return fb2 plus 1024 plus idx multiplied by 2560
+End definition
+
+Define fb2 tab html ptr with fb2 as whole number and idx as whole number returning whole number
+    Return fb2 plus 17408 plus idx multiplied by 8192
+End definition
+
+Define fb2 tab put title with fb2 as whole number and idx as whole number and tptr as whole number and tlen as whole number
+    Set tp to result of fb2 tab ptr with (fb2, idx)
+    Set n to tlen
+    If n is greater than 60
+        Set n to 60
+    End if
+    Run mem write u64 with (tp plus 8), n
+    If n is greater than 0
+        Run pqc memcpy with (tp plus 16), tptr, n
+    End if
+    Run mem write u8 with (tp plus 16 plus n), 0
+End definition
+
+Define fb2 tab put url with fb2 as whole number and idx as whole number and uptr as whole number and ulen as whole number and push hist as whole number
+    Set tp to result of fb2 tab ptr with (fb2, idx)
+    Set n to ulen
+    If n is greater than 118
+        Set n to 118
+    End if
+    Run mem write u64 with (tp plus 80), n
+    If n is greater than 0
+        Run pqc memcpy with (tp plus 88), uptr, n
+    End if
+    Run mem write u8 with (tp plus 88 plus n), 0
+    If push hist is 1
+        Set hc to result of mem read u64 with (tp plus 216)
+        Set hp to result of mem read u64 with (tp plus 224)
+        If hc is 0
+            Set np to 0
+        Otherwise
+            Set np to hp plus 1
+        End if
+        If np is at least 8
+            # Shift history left by 1
+            Set hi to 0
+            While hi is below 7
+                Run pqc memcpy with (tp plus 232 plus hi multiplied by 128), (tp plus 232 plus (hi plus 1) multiplied by 128), 128
+                Increase hi by 1
+            End while
+            Set np to 7
+        End if
+        Set he to tp plus 232 plus np multiplied by 128
+        Run mem write u64 with (he plus 0), n
+        If n is greater than 0
+            Run pqc memcpy with (he plus 8), uptr, n
+        End if
+        Run mem write u8 with (he plus 8 plus n), 0
+        Run mem write u64 with (tp plus 224), np
+        Run mem write u64 with (tp plus 216), (np plus 1)
+    End if
+End definition
+
+Define fb2 tab new with fb2 as whole number and uptr as whole number and ulen as whole number returning whole number
+    Set tc to result of mem read u64 with (fb2 plus 16)
+    If tc is at least 6
+        Return tc minus 1
+    End if
+    Set idx to tc
+    Set tp to result of fb2 tab ptr with (fb2, idx)
+    Run pqc memzero with tp, 2560
+    Run mem write u64 with (tp plus 0), 1
+    Run mem write u64 with (tp plus 8), (result of fb2 copy lit with (tp plus 16, "New Tab", 60))
+    Run mem write u64 with (fb2 plus 16), (tc plus 1)
+    Run mem write u64 with (fb2 plus 8), idx
+    If ulen is greater than 0
+        Run fb2 tab put url with fb2, idx, uptr, ulen, 1
+    End if
+    Return idx
+End definition
+
+Define fb2 tab close with fb2 as whole number and idx as whole number returning whole number
+    Set tc to result of mem read u64 with (fb2 plus 16)
+    If tc is at most 1 or idx is below 0 or idx is at least tc
+        Return 0
+    End if
+    Set i to idx
+    While i plus 1 is below tc
+        Run pqc memcpy with (result of fb2 tab ptr with (fb2, i)), (result of fb2 tab ptr with (fb2, i plus 1)), 2560
+        Run pqc memcpy with (result of fb2 tab html ptr with (fb2, i)), (result of fb2 tab html ptr with (fb2, i plus 1)), 8192
+        Increase i by 1
+    End while
+    Set ntc to tc minus 1
+    Run mem write u64 with (fb2 plus 16), ntc
+    Set act to result of mem read u64 with (fb2 plus 8)
+    If act is at least ntc
+        Run mem write u64 with (fb2 plus 8), (ntc minus 1)
+    End if
+    Return 1
+End definition
+
+Define fb2 tab hist prev with fb2 as whole number returning whole number
+    Set act to result of mem read u64 with (fb2 plus 8)
+    Set tp to result of fb2 tab ptr with (fb2, act)
+    Set hp to result of mem read u64 with (tp plus 224)
+    If hp is at most 0
+        Return 0
+    End if
+    Set nhp to hp minus 1
+    Run mem write u64 with (tp plus 224), nhp
+    Set he to tp plus 232 plus nhp multiplied by 128
+    Set ulen to result of mem read u64 with (he plus 0)
+    Run fb2 tab put url with fb2, act, (he plus 8), ulen, 0
+    Return 1
+End definition
+
+Define fb2 tab hist fwd with fb2 as whole number returning whole number
+    Set act to result of mem read u64 with (fb2 plus 8)
+    Set tp to result of fb2 tab ptr with (fb2, act)
+    Set hc to result of mem read u64 with (tp plus 216)
+    Set hp to result of mem read u64 with (tp plus 224)
+    If hp plus 1 is at least hc
+        Return 0
+    End if
+    Set nhp to hp plus 1
+    Run mem write u64 with (tp plus 224), nhp
+    Set he to tp plus 232 plus nhp multiplied by 128
+    Set ulen to result of mem read u64 with (he plus 0)
+    Run fb2 tab put url with fb2, act, (he plus 8), ulen, 0
+    Return 1
+End definition
+
+Define fb2 bookmark find with fb2 as whole number and uptr as whole number and ulen as whole number returning whole number
+    Set bc to result of mem read u64 with (fb2 plus 24)
+    Set i to 0
+    While i is below bc
+        Set bp to fb2 plus 66560 plus i multiplied by 256
+        If result of mem read u64 with (bp plus 0) is 1
+            If result of fb2 eq mem with (bp plus 88, result of mem read u64 with (bp plus 80), uptr, ulen) is 1
+                Return i
+            End if
+        End if
+        Increase i by 1
+    End while
+    Return 0 minus 1
+End definition
+
+Define fb2 bookmark ins with fb2 as whole number and tptr as whole number and tlen as whole number and uptr as whole number and ulen as whole number returning whole number
+    Set ex to result of fb2 bookmark find with (fb2, uptr, ulen)
+    If ex is at least 0
+        Return ex
+    End if
+    Set bc to result of mem read u64 with (fb2 plus 24)
+    If bc is at least 12
+        Return 0 minus 1
+    End if
+    Set bp to fb2 plus 66560 plus bc multiplied by 256
+    Run pqc memzero with bp, 256
+    Run mem write u64 with (bp plus 0), 1
+    Set nt to tlen
+    If nt is greater than 60
+        Set nt to 60
+    End if
+    Run mem write u64 with (bp plus 8), nt
+    If nt is greater than 0
+        Run pqc memcpy with (bp plus 16), tptr, nt
+    End if
+    Set nu to ulen
+    If nu is greater than 118
+        Set nu to 118
+    End if
+    Run mem write u64 with (bp plus 80), nu
+    If nu is greater than 0
+        Run pqc memcpy with (bp plus 88), uptr, nu
+    End if
+    Run mem write u64 with (fb2 plus 24), (bc plus 1)
+    Return bc
+End definition
+
+Define fb2 bookmark toggle active with fb2 as whole number returning whole number
+    Set act to result of mem read u64 with (fb2 plus 8)
+    Set tp to result of fb2 tab ptr with (fb2, act)
+    Set ulen to result of mem read u64 with (tp plus 80)
+    Set tlen to result of mem read u64 with (tp plus 8)
+    Set idx to result of fb2 bookmark find with (fb2, tp plus 88, ulen)
+    If idx is at least 0
+        # Remove bookmark by shifting
+        Set bc to result of mem read u64 with (fb2 plus 24)
+        Set i to idx
+        While i plus 1 is below bc
+            Run pqc memcpy with (fb2 plus 66560 plus i multiplied by 256), (fb2 plus 66560 plus (i plus 1) multiplied by 256), 256
+            Increase i by 1
+        End while
+        Run mem write u64 with (fb2 plus 24), (bc minus 1)
+        Return 0
+    End if
+    Set r to result of fb2 bookmark ins with (fb2, tp plus 16, tlen, tp plus 88, ulen)
+    If r is at least 0
+        Return 1
+    End if
+    Return 0
+End definition
+
+# ==============================================================================
+# In-Memory Cookie Jar (Set-Cookie parsing + Cookie: header generation)
+# ==============================================================================
+Define fb2 cookie parse hdr with fb2 as whole number and hptr as whole number and hlen as whole number and vptr as whole number and vlen as whole number returning whole number
+    # Parse "name=value; Path=/...; Domain=..."
+    Set pos to 0
+    While pos is below vlen and result of fb2 chk space with (result of mem read u8 with (vptr plus pos)) is 1
+        Increase pos by 1
+    End while
+    Set eqp to pos
+    While eqp is below vlen and result of mem read u8 with (vptr plus eqp) is not 61 and result of mem read u8 with (vptr plus eqp) is not 59
+        Increase eqp by 1
+    End while
+    If eqp is at least vlen or result of mem read u8 with (vptr plus eqp) is not 61
+        Return 0
+    End if
+    Set nptr to vptr plus pos
+    Set nlen to eqp minus pos
+    Set vs to eqp plus 1
+    Set ve to vs
+    While ve is below vlen and result of mem read u8 with (vptr plus ve) is not 59
+        Increase ve by 1
+    End while
+    Set val ptr to vptr plus vs
+    Set val len to ve minus vs
+    If nlen is 0 or nlen is greater than 38
+        Return 0
+    End if
+    If val len is greater than 68
+        Set val len to 68
+    End if
+
+    # Default host = request host, default path = "/"
+    Set dh ptr to hptr
+    Set dh len to hlen
+    Set dp ptr to fb2 plus 315392
+    Run mem write u8 with dp ptr, 47
+    Set dp len to 1
+
+    # Scan attributes after ';'
+    Set p to ve
+    While p is below vlen
+        If result of mem read u8 with (vptr plus p) is 59
+            Increase p by 1
+        End if
+        While p is below vlen and result of fb2 chk space with (result of mem read u8 with (vptr plus p)) is 1
+            Increase p by 1
+        End while
+        Set ast to p
+        While p is below vlen and result of mem read u8 with (vptr plus p) is not 59
+            Increase p by 1
+        End while
+        Set alen to p minus ast
+        If result of fb2 prefix ci with (vptr plus ast, alen, "path=") is 1
+            Set dp ptr to vptr plus ast plus 5
+            Set dp len to alen minus 5
+            If dp len is greater than 38
+                Set dp len to 38
+            End if
+        Otherwise if result of fb2 prefix ci with (vptr plus ast, alen, "domain=") is 1
+            Set dh ptr to vptr plus ast plus 7
+            Set dh len to alen minus 7
+            If dh len is greater than 0 and result of mem read u8 with (dh ptr) is 46
+                Increase dh ptr by 1
+                Decrease dh len by 1
+            End if
+            If dh len is greater than 60
+                Set dh len to 60
+            End if
+        End if
+    End while
+
+    # Find existing or free slot (16 slots x 256 B at +69632)
+    Set cc to result of mem read u64 with (fb2 plus 32)
+    Set slot to 0 minus 1
+    Set i to 0
+    While i is below 16
+        Set cp to fb2 plus 69632 plus i multiplied by 256
+        If result of mem read u64 with (cp plus 0) is 1
+            If result of fb2 eq mem ci with (cp plus 16, result of mem read u64 with (cp plus 8), dh ptr, dh len) is 1 and result of fb2 eq mem with (cp plus 136, result of mem read u64 with (cp plus 128), nptr, nlen) is 1
+                Set slot to i
+                Break
+            End if
+        Otherwise if slot is below 0
+            Set slot to i
+        End if
+        Increase i by 1
+    End while
+    If slot is below 0
+        Set slot to 0
+    End if
+    Set cp to fb2 plus 69632 plus slot multiplied by 256
+    Set was used to result of mem read u64 with (cp plus 0)
+    Run pqc memzero with cp, 256
+    Run mem write u64 with (cp plus 0), 1
+    Run mem write u64 with (cp plus 8), dh len
+    If dh len is greater than 0
+        Run pqc memcpy with (cp plus 16), dh ptr, dh len
+    End if
+    Run mem write u64 with (cp plus 80), dp len
+    If dp len is greater than 0
+        Run pqc memcpy with (cp plus 88), dp ptr, dp len
+    End if
+    Run mem write u64 with (cp plus 128), nlen
+    Run pqc memcpy with (cp plus 136), nptr, nlen
+    Run mem write u64 with (cp plus 176), val len
+    If val len is greater than 0
+        Run pqc memcpy with (cp plus 184), val ptr, val len
+    End if
+    If was used is 0
+        Run mem write u64 with (fb2 plus 32), (cc plus 1)
+    End if
+    Return 1
+End definition
+
+Define fb2 cookie host matches with req ptr as whole number and req len as whole number and ck ptr as whole number and ck len as whole number returning whole number
+    If ck len is 0 or ck len is greater than req len
+        Return 0
+    End if
+    If ck len is req len
+        Return result of fb2 eq mem ci with (req ptr, req len, ck ptr, ck len)
+    End if
+    # Suffix match on dot boundary
+    Set off to req len minus ck len
+    If result of mem read u8 with (req ptr plus off minus 1) is not 46
+        Return 0
+    End if
+    Return result of fb2 eq mem ci with (req ptr plus off, ck len, ck ptr, ck len)
+End definition
+
+Define fb2 cookie path matches with req ptr as whole number and req len as whole number and ck ptr as whole number and ck len as whole number returning whole number
+    If ck len is 0
+        Return 1
+    End if
+    If ck len is greater than req len
+        Return 0
+    End if
+    Return result of fb2 eq mem with (req ptr, ck len, ck ptr, ck len)
+End definition
+
+Define fb2 cookie build header with fb2 as whole number and hptr as whole number and hlen as whole number and pptr as whole number and plen as whole number and dst as whole number and maxn as whole number returning whole number
+    Set out to 0
+    Set i to 0
+    While i is below 16
+        Set cp to fb2 plus 69632 plus i multiplied by 256
+        If result of mem read u64 with (cp plus 0) is 1
+            Set chlen to result of mem read u64 with (cp plus 8)
+            Set cplen to result of mem read u64 with (cp plus 80)
+            If result of fb2 cookie host matches with (hptr, hlen, cp plus 16, chlen) is 1 and result of fb2 cookie path matches with (pptr, plen, cp plus 88, cplen) is 1
+                Set nlen to result of mem read u64 with (cp plus 128)
+                Set vlen to result of mem read u64 with (cp plus 176)
+                Set need to nlen plus 1 plus vlen
+                If out is greater than 0
+                    Increase need by 2
+                End if
+                If out plus need is at most maxn
+                    If out is greater than 0
+                        Run mem write u8 with (dst plus out), 59
+                        Run mem write u8 with (dst plus out plus 1), 32
+                        Increase out by 2
+                    End if
+                    Run pqc memcpy with (dst plus out), (cp plus 136), nlen
+                    Increase out by nlen
+                    Run mem write u8 with (dst plus out), 61
+                    Increase out by 1
+                    If vlen is greater than 0
+                        Run pqc memcpy with (dst plus out), (cp plus 184), vlen
+                        Increase out by vlen
+                    End if
+                End if
+            End if
+        End if
+        Increase i by 1
+    End while
+    Run mem write u8 with (dst plus out), 0
+    Return out
+End definition
+
+# ==============================================================================
+# HTTP Transfer-Encoding: chunked Decoder (RFC 7230)
+# ==============================================================================
+Define fb2 decode chunked with src as whole number and slen as whole number and dst as whole number and dmax as whole number returning whole number
+    Set pos to 0
+    Set out to 0
+    While pos is below slen
+        # Find end of chunk-size line (CR LF or LF)
+        Set ls to pos
+        While pos is below slen and result of mem read u8 with (src plus pos) is not 10
+            Increase pos by 1
+        End while
+        Set le to pos
+        If le is greater than ls and result of mem read u8 with (src plus le minus 1) is 13
+            Decrease le by 1
+        End if
+        If pos is below slen and result of mem read u8 with (src plus pos) is 10
+            Increase pos by 1
+        End if
+        # Ignore optional ;chunk-ext
+        Set sc to ls
+        While sc is below le and result of mem read u8 with (src plus sc) is not 59
+            Increase sc by 1
+        End while
+        Set csz to result of fb2 parse hex with (src plus ls, sc minus ls)
+        If csz is below 0
+            Return 0 minus 1
+        End if
+        If csz is 0
+            Break
+        End if
+        If pos plus csz is greater than slen
+            Set csz to slen minus pos
+        End if
+        Set cp to csz
+        If out plus cp is greater than dmax
+            Set cp to dmax minus out
+        End if
+        If cp is greater than 0
+            Run pqc memcpy with (dst plus out), (src plus pos), cp
+            Increase out by cp
+        End if
+        Increase pos by csz
+        # Skip trailing CR LF after chunk data
+        If pos is below slen and result of mem read u8 with (src plus pos) is 13
+            Increase pos by 1
+        End if
+        If pos is below slen and result of mem read u8 with (src plus pos) is 10
+            Increase pos by 1
+        End if
+    End while
+    Return out
+End definition
+
+# ==============================================================================
+# Pure-Flow RFC 1952 gzip + RFC 1951 DEFLATE Decompressor
+# Supports: Stored blocks (BTYPE=0), Fixed Huffman (BTYPE=1), Dynamic Huffman (BTYPE=2),
+# LZ77 back-references, and IEEE 802.3 CRC32 + ISIZE verification!
+# Scratch layout at fb2 + 143360 (8192 B):
+#   +0   .. +63   : Bitstream state (+0 src, +8 slen, +16 bpos, +24 bitbuf, +32 bitcnt)
+#   +64  .. +1087 : Lit/Len Huffman table (+0 count[16] x 2B = 32B, +32 sym[288] x 2B = 576B)
+#   +1088.. +1407 : Dist Huffman table (+0 count[16] x 2B = 32B, +32 sym[32] x 2B = 64B)
+#   +1408.. +1663 : Code-Len Huffman table (+0 count[16] x 2B = 32B, +32 sym[19] x 2B = 38B)
+#   +1664.. +2047 : Lengths array (320 bytes: lit/len + dist code lengths)
+#   +2048.. +2111 : Code-length lengths (19 bytes) + offsets scratch (32 B)
+# ==============================================================================
+Define fb2 inf bits with st as whole number and n as whole number returning whole number
+    If n is 0
+        Return 0
+    End if
+    Set src to result of mem read u64 with (st plus 0)
+    Set slen to result of mem read u64 with (st plus 8)
+    Set bpos to result of mem read u64 with (st plus 16)
+    Set bbuf to result of mem read u64 with (st plus 24)
+    Set bcnt to result of mem read u64 with (st plus 32)
+    While bcnt is below n
+        If bpos is at least slen
+            Return 0 minus 1
+        End if
+        Set b to result of mem read u8 with (src plus bpos)
+        Increase bpos by 1
+        Set bbuf to result of bor with (bbuf, result of bshl with (b, bcnt))
+        Increase bcnt by 8
+    End while
+    Set mask to (result of bshl with (1, n)) minus 1
+    Set val to result of band with (bbuf, mask)
+    Set bbuf to result of bshr with (bbuf, n)
+    Decrease bcnt by n
+    Run mem write u64 with (st plus 16), bpos
+    Run mem write u64 with (st plus 24), bbuf
+    Run mem write u64 with (st plus 32), bcnt
+    Return val
+End definition
+
+Define fb2 inf align8 with st as whole number
+    Set bbuf to result of mem read u64 with (st plus 24)
+    Set bcnt to result of mem read u64 with (st plus 32)
+    Set drop to result of band with (bcnt, 7)
+    If drop is greater than 0
+        Set bbuf to result of bshr with (bbuf, drop)
+        Decrease bcnt by drop
+        Run mem write u64 with (st plus 24), bbuf
+        Run mem write u64 with (st plus 32), bcnt
+    End if
+End definition
+
+Define fb2 huff build with lens as whole number and nsyms as whole number and tbl as whole number and offs as whole number
+    Run pqc memzero with tbl, 32
+    Set i to 0
+    While i is below nsyms
+        Set l to result of mem read u8 with (lens plus i)
+        If l is greater than 0 and l is at most 15
+            Set c to result of mem read u16 with (tbl plus l multiplied by 2)
+            Run mem write u16 with (tbl plus l multiplied by 2), (c plus 1)
+        End if
+        Increase i by 1
+    End while
+    # Compute starting offset for each bit length
+    Run mem write u16 with (offs plus 0), 0
+    Run mem write u16 with (offs plus 2), 0
+    Set acc to 0
+    Set b to 1
+    While b is at most 15
+        Run mem write u16 with (offs plus b multiplied by 2), acc
+        Increase acc by result of mem read u16 with (tbl plus b multiplied by 2)
+        Increase b by 1
+    End while
+    # Fill sorted symbol table at tbl + 32
+    Set i to 0
+    While i is below nsyms
+        Set l to result of mem read u8 with (lens plus i)
+        If l is greater than 0 and l is at most 15
+            Set idx to result of mem read u16 with (offs plus l multiplied by 2)
+            Run mem write u16 with (tbl plus 32 plus idx multiplied by 2), i
+            Run mem write u16 with (offs plus l multiplied by 2), (idx plus 1)
+        End if
+        Increase i by 1
+    End while
+End definition
+
+Define fb2 huff decode with st as whole number and tbl as whole number returning whole number
+    Set code to 0
+    Set first to 0
+    Set index to 0
+    Set len to 1
+    While len is at most 15
+        Set bit to result of fb2 inf bits with (st, 1)
+        If bit is below 0
+            Return 0 minus 1
+        End if
+        Set code to result of bor with (result of bshl with (code, 1), bit)
+        Set cnt to result of mem read u16 with (tbl plus len multiplied by 2)
+        If code minus first is below cnt
+            Return result of mem read u16 with (tbl plus 32 plus (index plus code minus first) multiplied by 2)
+        End if
+        Increase index by cnt
+        Set first to result of bshl with (first plus cnt, 1)
+        Increase len by 1
+    End while
+    Return 0 minus 1
+End definition
+
+Define fb2 len base with sym as whole number returning whole number
+    # sym in 257..285
+    If sym is 257
+        Return 3
+    Otherwise if sym is 258
+        Return 4
+    Otherwise if sym is 259
+        Return 5
+    Otherwise if sym is 260
+        Return 6
+    Otherwise if sym is 261
+        Return 7
+    Otherwise if sym is 262
+        Return 8
+    Otherwise if sym is 263
+        Return 9
+    Otherwise if sym is 264
+        Return 10
+    Otherwise if sym is 265
+        Return 11
+    Otherwise if sym is 266
+        Return 13
+    Otherwise if sym is 267
+        Return 15
+    Otherwise if sym is 268
+        Return 17
+    Otherwise if sym is 269
+        Return 19
+    Otherwise if sym is 270
+        Return 23
+    Otherwise if sym is 271
+        Return 27
+    Otherwise if sym is 272
+        Return 31
+    Otherwise if sym is 273
+        Return 35
+    Otherwise if sym is 274
+        Return 43
+    Otherwise if sym is 275
+        Return 51
+    Otherwise if sym is 276
+        Return 59
+    Otherwise if sym is 277
+        Return 67
+    Otherwise if sym is 278
+        Return 83
+    Otherwise if sym is 279
+        Return 99
+    Otherwise if sym is 280
+        Return 115
+    Otherwise if sym is 281
+        Return 131
+    Otherwise if sym is 282
+        Return 163
+    Otherwise if sym is 283
+        Return 195
+    Otherwise if sym is 284
+        Return 227
+    End if
+    Return 258
+End definition
+
+Define fb2 len extra with sym as whole number returning whole number
+    If sym is at most 264 or sym is 285
+        Return 0
+    End if
+    Return result of gfx idiv with (sym minus 261, 4)
+End definition
+
+Define fb2 dist base with dsym as whole number returning whole number
+    If dsym is 0
+        Return 1
+    Otherwise if dsym is 1
+        Return 2
+    Otherwise if dsym is 2
+        Return 3
+    Otherwise if dsym is 3
+        Return 4
+    Otherwise if dsym is 4
+        Return 5
+    Otherwise if dsym is 5
+        Return 7
+    Otherwise if dsym is 6
+        Return 9
+    Otherwise if dsym is 7
+        Return 13
+    Otherwise if dsym is 8
+        Return 17
+    Otherwise if dsym is 9
+        Return 25
+    Otherwise if dsym is 10
+        Return 33
+    Otherwise if dsym is 11
+        Return 49
+    Otherwise if dsym is 12
+        Return 65
+    Otherwise if dsym is 13
+        Return 97
+    Otherwise if dsym is 14
+        Return 129
+    Otherwise if dsym is 15
+        Return 193
+    Otherwise if dsym is 16
+        Return 257
+    Otherwise if dsym is 17
+        Return 385
+    Otherwise if dsym is 18
+        Return 513
+    Otherwise if dsym is 19
+        Return 769
+    Otherwise if dsym is 20
+        Return 1025
+    Otherwise if dsym is 21
+        Return 1537
+    Otherwise if dsym is 22
+        Return 2049
+    Otherwise if dsym is 23
+        Return 3073
+    Otherwise if dsym is 24
+        Return 4097
+    Otherwise if dsym is 25
+        Return 6145
+    Otherwise if dsym is 26
+        Return 8193
+    Otherwise if dsym is 27
+        Return 12289
+    Otherwise if dsym is 28
+        Return 16385
+    End if
+    Return 24577
+End definition
+
+Define fb2 dist extra with dsym as whole number returning whole number
+    If dsym is at most 3
+        Return 0
+    End if
+    Return result of gfx idiv with (dsym minus 2, 2)
+End definition
+
+Define fb2 clen order with idx as whole number returning whole number
+    If idx is 0
+        Return 16
+    Otherwise if idx is 1
+        Return 17
+    Otherwise if idx is 2
+        Return 18
+    Otherwise if idx is 3
+        Return 0
+    Otherwise if idx is 4
+        Return 8
+    Otherwise if idx is 5
+        Return 7
+    Otherwise if idx is 6
+        Return 9
+    Otherwise if idx is 7
+        Return 6
+    Otherwise if idx is 8
+        Return 10
+    Otherwise if idx is 9
+        Return 5
+    Otherwise if idx is 10
+        Return 11
+    Otherwise if idx is 11
+        Return 4
+    Otherwise if idx is 12
+        Return 12
+    Otherwise if idx is 13
+        Return 3
+    Otherwise if idx is 14
+        Return 13
+    Otherwise if idx is 15
+        Return 2
+    Otherwise if idx is 16
+        Return 14
+    Otherwise if idx is 17
+        Return 1
+    End if
+    Return 15
+End definition
+
+Define fb2 gunzip with fb2 as whole number and src as whole number and slen as whole number and dst as whole number and dmax as whole number returning whole number
+    # Verify RFC 1952 gzip header (at least 18 bytes: 10 header + 8 trailer)
+    If slen is below 18
+        Return 0 minus 1
+    End if
+    If result of mem read u8 with (src plus 0) is not 31 or result of mem read u8 with (src plus 1) is not 139 or result of mem read u8 with (src plus 2) is not 8
+        Return 0 minus 1
+    End if
+    Set flg to result of mem read u8 with (src plus 3)
+    Set pos to 10
+    # FEXTRA (bit 2 = 4)
+    If result of band with (flg, 4) is not 0
+        If pos plus 2 is greater than slen
+            Return 0 minus 1
+        End if
+        Set xlen to result of mem read u16 with (src plus pos)
+        Increase pos by 2 plus xlen
+    End if
+    # FNAME (bit 3 = 8)
+    If result of band with (flg, 8) is not 0
+        While pos is below slen and result of mem read u8 with (src plus pos) is not 0
+            Increase pos by 1
+        End while
+        Increase pos by 1
+    End if
+    # FCOMMENT (bit 4 = 16)
+    If result of band with (flg, 16) is not 0
+        While pos is below slen and result of mem read u8 with (src plus pos) is not 0
+            Increase pos by 1
+        End while
+        Increase pos by 1
+    End if
+    # FHCRC (bit 1 = 2)
+    If result of band with (flg, 2) is not 0
+        Increase pos by 2
+    End if
+    If pos is at least slen minus 8
+        Return 0 minus 1
+    End if
+
+    # Initialize DEFLATE bitstream
+    Set st to fb2 plus 143360
+    Set ltbl to st plus 64
+    Set dtbl to st plus 1088
+    Set ctbl to st plus 1408
+    Set lens to st plus 1664
+    Set clens to st plus 2048
+    Set offs to st plus 2080
+    Run mem write u64 with (st plus 0), src
+    Run mem write u64 with (st plus 8), (slen minus 8)
+    Run mem write u64 with (st plus 16), pos
+    Run mem write u64 with (st plus 24), 0
+    Run mem write u64 with (st plus 32), 0
+
+    Set out to 0
+    Set bfinal to 0
+    While bfinal is 0
+        Set bfinal to result of fb2 inf bits with (st, 1)
+        Set btype to result of fb2 inf bits with (st, 2)
+        If bfinal is below 0 or btype is below 0 or btype is 3
+            Return 0 minus 2
+        End if
+        If btype is 0
+            # Stored (uncompressed) block
+            Run fb2 inf align8 with st
+            Set bpos to result of mem read u64 with (st plus 16)
+            Set bcnt to result of mem read u64 with (st plus 32)
+            # Rewind any buffered whole bytes
+            Set rewind to result of bshr with (bcnt, 3)
+            Decrease bpos by rewind
+            Run mem write u64 with (st plus 16), bpos
+            Run mem write u64 with (st plus 24), 0
+            Run mem write u64 with (st plus 32), 0
+            If bpos plus 4 is greater than slen minus 8
+                Return 0 minus 3
+            End if
+            Set blen to result of mem read u16 with (src plus bpos)
+            Set nlen to result of mem read u16 with (src plus bpos plus 2)
+            If result of band with (result of bxor with (blen, nlen), 65535) is not 65535
+                Return 0 minus 3
+            End if
+            Increase bpos by 4
+            If bpos plus blen is greater than slen minus 8 or out plus blen is greater than dmax
+                Return 0 minus 3
+            End if
+            If blen is greater than 0
+                Run pqc memcpy with (dst plus out), (src plus bpos), blen
+                Increase out by blen
+                Increase bpos by blen
+            End if
+            Run mem write u64 with (st plus 16), bpos
+        Otherwise
+            If btype is 1
+                # Fixed Huffman code lengths (RFC 1951 3.2.6)
+                Set i to 0
+                While i is below 144
+                    Run mem write u8 with (lens plus i), 8
+                    Increase i by 1
+                End while
+                While i is below 256
+                    Run mem write u8 with (lens plus i), 9
+                    Increase i by 1
+                End while
+                While i is below 280
+                    Run mem write u8 with (lens plus i), 7
+                    Increase i by 1
+                End while
+                While i is below 288
+                    Run mem write u8 with (lens plus i), 8
+                    Increase i by 1
+                End while
+                Run fb2 huff build with lens, 288, ltbl, offs
+                Set i to 0
+                While i is below 32
+                    Run mem write u8 with (lens plus i), 5
+                    Increase i by 1
+                End while
+                Run fb2 huff build with lens, 32, dtbl, offs
+            Otherwise
+                # Dynamic Huffman (BTYPE=2)
+                Set hlit to result of fb2 inf bits with (st, 5) plus 257
+                Set hdist to result of fb2 inf bits with (st, 5) plus 1
+                Set hclen to result of fb2 inf bits with (st, 4) plus 4
+                Run pqc memzero with clens, 32
+                Set ci to 0
+                While ci is below hclen
+                    Set cv to result of fb2 inf bits with (st, 3)
+                    If cv is below 0
+                        Return 0 minus 4
+                    End if
+                    Set ord to result of fb2 clen order with (ci)
+                    Run mem write u8 with (clens plus ord), cv
+                    Increase ci by 1
+                End while
+                Run fb2 huff build with clens, 19, ctbl, offs
+                Set total to hlit plus hdist
+                Run pqc memzero with lens, 320
+                Set li to 0
+                While li is below total
+                    Set cs to result of fb2 huff decode with (st, ctbl)
+                    If cs is below 0
+                        Return 0 minus 4
+                    End if
+                    If cs is below 16
+                        Run mem write u8 with (lens plus li), cs
+                        Increase li by 1
+                    Otherwise if cs is 16
+                        If li is 0
+                            Return 0 minus 4
+                        End if
+                        Set rep to result of fb2 inf bits with (st, 2) plus 3
+                        Set pv to result of mem read u8 with (lens plus li minus 1)
+                        While rep is greater than 0 and li is below total
+                            Run mem write u8 with (lens plus li), pv
+                            Increase li by 1
+                            Decrease rep by 1
+                        End while
+                    Otherwise if cs is 17
+                        Set rep to result of fb2 inf bits with (st, 3) plus 3
+                        While rep is greater than 0 and li is below total
+                            Run mem write u8 with (lens plus li), 0
+                            Increase li by 1
+                            Decrease rep by 1
+                        End while
+                    Otherwise
+                        Set rep to result of fb2 inf bits with (st, 7) plus 11
+                        While rep is greater than 0 and li is below total
+                            Run mem write u8 with (lens plus li), 0
+                            Increase li by 1
+                            Decrease rep by 1
+                        End while
+                    End if
+                End while
+                Run fb2 huff build with lens, hlit, ltbl, offs
+                Run fb2 huff build with (lens plus hlit), hdist, dtbl, offs
+            End if
+
+            # Decode Huffman symbol stream
+            While true
+                Set sym to result of fb2 huff decode with (st, ltbl)
+                If sym is below 0
+                    Return 0 minus 5
+                End if
+                If sym is below 256
+                    If out is at least dmax
+                        Return 0 minus 6
+                    End if
+                    Run mem write u8 with (dst plus out), sym
+                    Increase out by 1
+                Otherwise if sym is 256
+                    Break
+                Otherwise
+                    Set lb to result of fb2 len base with (sym)
+                    Set le to result of fb2 len extra with (sym)
+                    Set eb to result of fb2 inf bits with (st, le)
+                    If eb is below 0
+                        Return 0 minus 5
+                    End if
+                    Set mlen to lb plus eb
+                    Set dsym to result of fb2 huff decode with (st, dtbl)
+                    If dsym is below 0 or dsym is at least 30
+                        Return 0 minus 5
+                    End if
+                    Set db to result of fb2 dist base with (dsym)
+                    Set de to result of fb2 dist extra with (dsym)
+                    Set deb to result of fb2 inf bits with (st, de)
+                    If deb is below 0
+                        Return 0 minus 5
+                    End if
+                    Set dist to db plus deb
+                    If dist is 0 or dist is greater than out or out plus mlen is greater than dmax
+                        Return 0 minus 6
+                    End if
+                    Set mi to 0
+                    While mi is below mlen
+                        Set mb to result of mem read u8 with (dst plus out minus dist)
+                        Run mem write u8 with (dst plus out), mb
+                        Increase out by 1
+                        Increase mi by 1
+                    End while
+                End if
+            End while
+        End if
+    End while
+
+    # Verify RFC 1952 trailer: CRC32 + ISIZE
+    Set exp crc to result of mem read u32 with (src plus slen minus 8)
+    Set exp sz to result of mem read u32 with (src plus slen minus 4)
+    Set got crc to result of fb2 crc32 compute with (fb2, dst, out)
+    If got crc is not exp crc or result of band with (out, 4294967295) is not exp sz
+        Run mem write u64 with (fb2 plus 680), 0
+        Return 0 minus 7
+    End if
+    Run mem write u64 with (fb2 plus 680), 1
+    Return out
+End definition
+
+# ==============================================================================
+# File Download Manager (saves to FlowOS storage via fsh file write + UI toast)
+# ==============================================================================
+Define fb2 store download with fb2 as whole number and name ptr as whole number and name len as whole number and data ptr as whole number and data len as whole number returning whole number
+    Set sh st to result of mem read u64 with (fb2 plus 104)
+    Set saved to 0
+    If sh st is not 0 and name len is greater than 0
+        Set saved to result of fsh file write with (sh st, name ptr, name len, data ptr, data len, 1)
+    End if
+    Set dc to result of mem read u64 with (fb2 plus 40)
+    Set slot to result of bmod with (dc, 8)
+    Set dp to fb2 plus 73728 plus slot multiplied by 512
+    Run pqc memzero with dp, 512
+    Run mem write u64 with (dp plus 0), 1
+    Set nl to name len
+    If nl is greater than 60
+        Set nl to 60
+    End if
+    Run mem write u64 with (dp plus 8), nl
+    If nl is greater than 0
+        Run pqc memcpy with (dp plus 16), name ptr, nl
+    End if
+    Run mem write u64 with (dp plus 80), data len
+    Run mem write u64 with (dp plus 88), saved
+    If dc is below 8
+        Run mem write u64 with (fb2 plus 40), (dc plus 1)
+    End if
+
+    # Build visible download toast: "Downloaded <name> (<size> B) to FlowOS storage"
+    Set tp to fb2 plus 256
+    Set p to result of fb2 copy lit with (tp, "Downloaded ", 120)
+    If nl is greater than 0 and p plus nl is below 90
+        Run pqc memcpy with (tp plus p), name ptr, nl
+        Increase p by nl
+    End if
+    Increase p by result of fb2 copy lit with (tp plus p, " (", 120 minus p)
+    Increase p by result of fb2 write dec with (data len, tp plus p)
+    Increase p by result of fb2 copy lit with (tp plus p, " B) -> VaultFS", 120 minus p)
+    Run mem write u64 with (fb2 plus 48), 1
+    Run mem write u64 with (fb2 plus 56), p
+    Return saved
+End definition
+
+# ==============================================================================
+# HTTP/1.x Response Processor (Status, Redirect Location, Cookies, Chunked, Gzip, Downloads)
+# Writes final body into fb2 + 110592 (http_dec, max 32 KiB) and returns body len.
+# If redirect (301/302/307/308), writes Location URL into loc_out (max 120 B) and loc_len_out.
+# ==============================================================================
+Define fb2 process http response with fb2 as whole number and raw as whole number and rlen as whole number and host ptr as whole number and host len as whole number and loc out as whole number and loc len out as whole number returning whole number
+    Run mem write u64 with loc len out, 0
+    Run mem write u64 with (fb2 plus 640), 0
+    Run mem write u64 with (fb2 plus 656), 0
+    Run mem write u64 with (fb2 plus 664), 0
+    Run mem write u64 with (fb2 plus 672), 0
+
+    # Parse status line: "HTTP/1.1 200 OK"
+    Set p to 0
+    While p is below rlen and result of mem read u8 with (raw plus p) is not 32 and result of mem read u8 with (raw plus p) is not 10
+        Increase p by 1
+    End while
+    While p is below rlen and result of mem read u8 with (raw plus p) is 32
+        Increase p by 1
+    End while
+    Set status to result of fb2 parse dec with (raw plus p, 4)
+    Run mem write u64 with (fb2 plus 640), status
+
+    # Advance to first header line
+    While p is below rlen and result of mem read u8 with (raw plus p) is not 10
+        Increase p by 1
+    End while
+    If p is below rlen
+        Increase p by 1
+    End if
+
+    Set chk chunked to 0
+    Set chk gzip to 0
+    Set chk dl to 0
+    Set dl name ptr to fb2 plus 315648
+    Set dl name len to 0
+
+    # Parse headers until blank line
+    While p is below rlen
+        Set ls to p
+        While p is below rlen and result of mem read u8 with (raw plus p) is not 10
+            Increase p by 1
+        End while
+        Set le to p
+        If le is greater than ls and result of mem read u8 with (raw plus le minus 1) is 13
+            Decrease le by 1
+        End if
+        If p is below rlen
+            Increase p by 1
+        End if
+        If le is ls
+            Break
+        End if
+        # Split header name : value
+        Set col to ls
+        While col is below le and result of mem read u8 with (raw plus col) is not 58
+            Increase col by 1
+        End while
+        If col is below le
+            Set hn ptr to raw plus ls
+            Set hn len to col minus ls
+            Set vs to col plus 1
+            While vs is below le and result of fb2 chk space with (result of mem read u8 with (raw plus vs)) is 1
+                Increase vs by 1
+            End while
+            Set hv ptr to raw plus vs
+            Set hv len to le minus vs
+
+            If result of fb2 eq ci with (hn ptr, hn len, "location") is 1
+                Set ll to hv len
+                If ll is greater than 118
+                    Set ll to 118
+                End if
+                Run pqc memcpy with loc out, hv ptr, ll
+                Run mem write u8 with (loc out plus ll), 0
+                Run mem write u64 with loc len out, ll
+            Otherwise if result of fb2 eq ci with (hn ptr, hn len, "transfer-encoding") is 1
+                If result of fb2 prefix ci with (hv ptr, hv len, "chunked") is 1
+                    Set chk chunked to 1
+                End if
+            Otherwise if result of fb2 eq ci with (hn ptr, hn len, "content-encoding") is 1
+                If result of fb2 prefix ci with (hv ptr, hv len, "gzip") is 1
+                    Set chk gzip to 1
+                End if
+            Otherwise if result of fb2 eq ci with (hn ptr, hn len, "set-cookie") is 1
+                Set ign to result of fb2 cookie parse hdr with (fb2, host ptr, host len, hv ptr, hv len)
+            Otherwise if result of fb2 eq ci with (hn ptr, hn len, "content-disposition") is 1
+                If result of fb2 prefix ci with (hv ptr, hv len, "attachment") is 1
+                    Set chk dl to 1
+                    # Extract filename="..." or filename=...
+                    Set fi to 0
+                    While fi plus 9 is at most hv len
+                        If result of fb2 prefix ci with (hv ptr plus fi, hv len minus fi, "filename=") is 1
+                            Set fs to fi plus 9
+                            If fs is below hv len and result of mem read u8 with (hv ptr plus fs) is 34
+                                Increase fs by 1
+                            End if
+                            Set fe to fs
+                            While fe is below hv len and result of mem read u8 with (hv ptr plus fe) is not 34 and result of mem read u8 with (hv ptr plus fe) is not 59
+                                Increase fe by 1
+                            End while
+                            Set dl name len to fe minus fs
+                            If dl name len is greater than 38
+                                Set dl name len to 38
+                            End if
+                            If dl name len is greater than 0
+                                Run pqc memcpy with dl name ptr, (hv ptr plus fs), dl name len
+                            End if
+                            Break
+                        End if
+                        Increase fi by 1
+                    End while
+                    If dl name len is 0
+                        Set dl name len to result of fb2 copy lit with (dl name ptr, "download.bin", 38)
+                    End if
+                End if
+            End if
+        End if
+    End while
+
+    Run mem write u64 with (fb2 plus 656), chk chunked
+    Run mem write u64 with (fb2 plus 664), chk gzip
+
+    # Body starts at raw + p
+    Set body ptr to raw plus p
+    Set body len to rlen minus p
+    If body len is below 0
+        Set body len to 0
+    End if
+
+    Set dec buf to fb2 plus 110592
+    Set stage ptr to body ptr
+    Set stage len to body len
+
+    If chk chunked is 1
+        Set tmp ch to fb2 plus 321024
+        Set clen to result of fb2 decode chunked with (stage ptr, stage len, tmp ch, 32768)
+        If clen is below 0
+            Return 0 minus 1
+        End if
+        Set stage ptr to tmp ch
+        Set stage len to clen
+    End if
+
+    If chk gzip is 1
+        Set glen to result of fb2 gunzip with (fb2, stage ptr, stage len, dec buf, 32768)
+        If glen is below 0
+            Return 0 minus 2
+        End if
+        Set stage ptr to dec buf
+        Set stage len to glen
+    Otherwise
+        If stage len is greater than 32768
+            Set stage len to 32768
+        End if
+        If stage len is greater than 0
+            Run pqc memcpy with dec buf, stage ptr, stage len
+        End if
+        Set stage ptr to dec buf
+    End if
+    Run mem write u8 with (dec buf plus stage len), 0
+    Run mem write u64 with (fb2 plus 672), stage len
+
+    If chk dl is 1
+        Set ign to result of fb2 store download with (fb2, dl name ptr, dl name len, dec buf, stage len)
+    End if
+    Return stage len
+End definition

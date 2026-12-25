@@ -1,0 +1,1700 @@
+# ==============================================================================
+# FlowOS v2.1.0 — FlowJS v2 Runtime & Real DOM Bindings
+# 100% Pure Flow — zero C, zero Rust, 100% PMM-backed inside fb2 + 249856 (64 KiB).
+# Supports:
+#   - let / const / var, numbers, strings, booleans, arrays, objects, functions
+#   - if / else, while, for loops, arithmetic & comparison operators
+#   - JSON.parse() / JSON.stringify(), fetch(url), console.log(...)
+#   - document.getElementById(), document.querySelector()
+#   - el.innerText, el.innerHTML, el.value, el.style.{color,backgroundColor,display}
+#   - el.addEventListener("click" | "input", fn) + live DOM mutation & re-layout
+# ==============================================================================
+
+Define fb2 js ptr with fb2 as whole number returning whole number
+    Return fb2 plus 249856
+End definition
+
+Define fb2 js reset with fb2 as whole number
+    Set js to result of fb2 js ptr with (fb2)
+    Run pqc memzero with js, 65536
+End definition
+
+# Value slot (256 B): +0 type (0=undef,1=int,2=str,3=bool,4=arr,5=obj,7=dom), +8 ival, +16 slen, +24..+255 sval
+Define fb2 js val slot with fb2 as whole number and depth as whole number returning whole number
+    Set d to depth
+    If d is greater than 15
+        Set d to 15
+    End if
+    Return fb2 plus 249856 plus 60672 plus d multiplied by 256
+End definition
+
+Define fb2 js val put int with vp as whole number and v as whole number
+    Run mem write u64 with (vp plus 0), 1
+    Run mem write u64 with (vp plus 8), v
+    Run mem write u64 with (vp plus 16), 0
+End definition
+
+Define fb2 js val put bool with vp as whole number and b as whole number
+    Run mem write u64 with (vp plus 0), 3
+    If b is not 0
+        Run mem write u64 with (vp plus 8), 1
+    Otherwise
+        Run mem write u64 with (vp plus 8), 0
+    End if
+    Run mem write u64 with (vp plus 16), 0
+End definition
+
+Define fb2 js val put str with vp as whole number and sptr as whole number and slen as whole number
+    Run mem write u64 with (vp plus 0), 2
+    Run mem write u64 with (vp plus 8), 0
+    Set n to slen
+    If n is greater than 224
+        Set n to 224
+    End if
+    Run mem write u64 with (vp plus 16), n
+    If n is greater than 0
+        Run pqc memcpy with (vp plus 24), sptr, n
+    End if
+    Run mem write u8 with (vp plus 24 plus n), 0
+End definition
+
+Define fb2 js val fmt str with fb2 as whole number and vp as whole number and dst as whole number and dmax as whole number returning whole number
+    Set t to result of mem read u64 with (vp plus 0)
+    If t is 2
+        Set n to result of mem read u64 with (vp plus 16)
+        If n is greater than dmax
+            Set n to dmax
+        End if
+        If n is greater than 0
+            Run pqc memcpy with dst, (vp plus 24), n
+        End if
+        Run mem write u8 with (dst plus n), 0
+        Return n
+    Otherwise if t is 1
+        Return result of fb2 write dec with (result of mem read u64 with (vp plus 8), dst)
+    Otherwise if t is 3
+        If result of mem read u64 with (vp plus 8) is not 0
+            Return result of fb2 copy lit with (dst, "true", dmax)
+        End if
+        Return result of fb2 copy lit with (dst, "false", dmax)
+    Otherwise if t is 4 or t is 5
+        Return result of fb2 js json stringify with (fb2, vp, dst, dmax)
+    Otherwise if t is 7
+        Return result of fb2 copy lit with (dst, "[DOMElement]", dmax)
+    End if
+    Return result of fb2 copy lit with (dst, "undefined", dmax)
+End definition
+
+Define fb2 js val truthy with vp as whole number returning whole number
+    Set t to result of mem read u64 with (vp plus 0)
+    If t is 0
+        Return 0
+    Otherwise if t is 1 or t is 3
+        If result of mem read u64 with (vp plus 8) is not 0
+            Return 1
+        End if
+        Return 0
+    Otherwise if t is 2
+        If result of mem read u64 with (vp plus 16) is greater than 0
+            Return 1
+        End if
+        Return 0
+    Otherwise if t is 7
+        If result of mem read u64 with (vp plus 8) is at least 0
+            Return 1
+        End if
+        Return 0
+    End if
+    Return 1
+End definition
+
+# ==============================================================================
+# Variables, Arrays, Objects, Functions, Console
+# ==============================================================================
+Define fb2 js var find with fb2 as whole number and nptr as whole number and nlen as whole number returning whole number
+    Set js to result of fb2 js ptr with (fb2)
+    Set vc to result of mem read u64 with (js plus 0)
+    Set i to 0
+    While i is below vc
+        Set vp to js plus 256 plus i multiplied by 256
+        If result of fb2 eq mem with (vp plus 16, result of mem read u64 with (vp plus 8), nptr, nlen) is 1
+            Return i
+        End if
+        Increase i by 1
+    End while
+    Return 0 minus 1
+End definition
+
+Define fb2 js var put with fb2 as whole number and nptr as whole number and nlen as whole number and valp as whole number returning whole number
+    Set js to result of fb2 js ptr with (fb2)
+    Set idx to result of fb2 js var find with (fb2, nptr, nlen)
+    If idx is below 0
+        Set vc to result of mem read u64 with (js plus 0)
+        If vc is at least 64
+            Return 0 minus 1
+        End if
+        Set idx to vc
+        Run mem write u64 with (js plus 0), (vc plus 1)
+    End if
+    Set vp to js plus 256 plus idx multiplied by 256
+    Run mem write u64 with (vp plus 0), 1
+    Set nl to nlen
+    If nl is greater than 30
+        Set nl to 30
+    End if
+    Run mem write u64 with (vp plus 8), nl
+    Run pqc memcpy with (vp plus 16), nptr, nl
+    Run mem write u8 with (vp plus 16 plus nl), 0
+    Run mem write u64 with (vp plus 48), (result of mem read u64 with (valp plus 0))
+    Run mem write u64 with (vp plus 56), (result of mem read u64 with (valp plus 8))
+    Set sl to result of mem read u64 with (valp plus 16)
+    If sl is greater than 180
+        Set sl to 180
+    End if
+    Run mem write u64 with (vp plus 64), sl
+    If sl is greater than 0
+        Run pqc memcpy with (vp plus 72), (valp plus 24), sl
+    End if
+    Run mem write u8 with (vp plus 72 plus sl), 0
+    Return idx
+End definition
+
+Define fb2 js var get with fb2 as whole number and nptr as whole number and nlen as whole number and outp as whole number returning whole number
+    Set idx to result of fb2 js var find with (fb2, nptr, nlen)
+    If idx is below 0
+        Run mem write u64 with (outp plus 0), 0
+        Return 0
+    End if
+    Set js to result of fb2 js ptr with (fb2)
+    Set vp to js plus 256 plus idx multiplied by 256
+    Run mem write u64 with (outp plus 0), (result of mem read u64 with (vp plus 48))
+    Run mem write u64 with (outp plus 8), (result of mem read u64 with (vp plus 56))
+    Set sl to result of mem read u64 with (vp plus 64)
+    Run mem write u64 with (outp plus 16), sl
+    If sl is greater than 0
+        Run pqc memcpy with (outp plus 24), (vp plus 72), sl
+    End if
+    Run mem write u8 with (outp plus 24 plus sl), 0
+    Return 1
+End definition
+
+Define fb2 js arr new with fb2 as whole number returning whole number
+    Set js to result of fb2 js ptr with (fb2)
+    Set ac to result of mem read u64 with (js plus 8)
+    If ac is at least 16
+        Return 0 minus 1
+    End if
+    Set ap to js plus 16640 plus ac multiplied by 1024
+    Run pqc memzero with ap, 1024
+    Run mem write u64 with (js plus 8), (ac plus 1)
+    Return ac
+End definition
+
+Define fb2 js arr push with fb2 as whole number and aid as whole number and valp as whole number returning whole number
+    If aid is below 0 or aid is at least 16
+        Return 0
+    End if
+    Set ap to result of fb2 js ptr with (fb2) plus 16640 plus aid multiplied by 1024
+    Set ln to result of mem read u64 with (ap plus 0)
+    If ln is at least 12
+        Return ln
+    End if
+    Set ep to ap plus 64 plus ln multiplied by 80
+    Run mem write u64 with (ep plus 0), (result of mem read u64 with (valp plus 0))
+    Run mem write u64 with (ep plus 8), (result of mem read u64 with (valp plus 8))
+    Set sl to result of mem read u64 with (valp plus 16)
+    If sl is greater than 52
+        Set sl to 52
+    End if
+    Run mem write u64 with (ep plus 16), sl
+    If sl is greater than 0
+        Run pqc memcpy with (ep plus 24), (valp plus 24), sl
+    End if
+    Run mem write u8 with (ep plus 24 plus sl), 0
+    Run mem write u64 with (ap plus 0), (ln plus 1)
+    Return ln plus 1
+End definition
+
+Define fb2 js arr get with fb2 as whole number and aid as whole number and idx as whole number and outp as whole number
+    Run mem write u64 with (outp plus 0), 0
+    If aid is below 0 or aid is at least 16 or idx is below 0
+        Return
+    End if
+    Set ap to result of fb2 js ptr with (fb2) plus 16640 plus aid multiplied by 1024
+    Set ln to result of mem read u64 with (ap plus 0)
+    If idx is at least ln
+        Return
+    End if
+    Set ep to ap plus 64 plus idx multiplied by 80
+    Run mem write u64 with (outp plus 0), (result of mem read u64 with (ep plus 0))
+    Run mem write u64 with (outp plus 8), (result of mem read u64 with (ep plus 8))
+    Set sl to result of mem read u64 with (ep plus 16)
+    Run mem write u64 with (outp plus 16), sl
+    If sl is greater than 0
+        Run pqc memcpy with (outp plus 24), (ep plus 24), sl
+    End if
+    Run mem write u8 with (outp plus 24 plus sl), 0
+End definition
+
+Define fb2 js obj new with fb2 as whole number returning whole number
+    Set js to result of fb2 js ptr with (fb2)
+    Set oc to result of mem read u64 with (js plus 16)
+    If oc is at least 16
+        Return 0 minus 1
+    End if
+    Set op to js plus 33024 plus oc multiplied by 1024
+    Run pqc memzero with op, 1024
+    Run mem write u64 with (js plus 16), (oc plus 1)
+    Return oc
+End definition
+
+Define fb2 js obj put with fb2 as whole number and oid as whole number and kptr as whole number and klen as whole number and valp as whole number
+    If oid is below 0 or oid is at least 16
+        Return
+    End if
+    Set op to result of fb2 js ptr with (fb2) plus 33024 plus oid multiplied by 1024
+    Set ln to result of mem read u64 with (op plus 0)
+    Set idx to 0 minus 1
+    Set i to 0
+    While i is below ln
+        Set ep to op plus 64 plus i multiplied by 96
+        If result of fb2 eq mem with (ep plus 8, result of mem read u64 with (ep plus 0), kptr, klen) is 1
+            Set idx to i
+            Break
+        End if
+        Increase i by 1
+    End while
+    If idx is below 0
+        If ln is at least 10
+            Return
+        End if
+        Set idx to ln
+        Run mem write u64 with (op plus 0), (ln plus 1)
+    End if
+    Set ep to op plus 64 plus idx multiplied by 96
+    Set kl to klen
+    If kl is greater than 22
+        Set kl to 22
+    End if
+    Run mem write u64 with (ep plus 0), kl
+    Run pqc memcpy with (ep plus 8), kptr, kl
+    Run mem write u8 with (ep plus 8 plus kl), 0
+    Run mem write u64 with (ep plus 32), (result of mem read u64 with (valp plus 0))
+    Run mem write u64 with (ep plus 40), (result of mem read u64 with (valp plus 8))
+    Set sl to result of mem read u64 with (valp plus 16)
+    If sl is greater than 38
+        Set sl to 38
+    End if
+    Run mem write u64 with (ep plus 48), sl
+    If sl is greater than 0
+        Run pqc memcpy with (ep plus 56), (valp plus 24), sl
+    End if
+    Run mem write u8 with (ep plus 56 plus sl), 0
+End definition
+
+Define fb2 js obj get with fb2 as whole number and oid as whole number and kptr as whole number and klen as whole number and outp as whole number
+    Run mem write u64 with (outp plus 0), 0
+    If oid is below 0 or oid is at least 16
+        Return
+    End if
+    Set op to result of fb2 js ptr with (fb2) plus 33024 plus oid multiplied by 1024
+    Set ln to result of mem read u64 with (op plus 0)
+    Set i to 0
+    While i is below ln
+        Set ep to op plus 64 plus i multiplied by 96
+        If result of fb2 eq mem with (ep plus 8, result of mem read u64 with (ep plus 0), kptr, klen) is 1
+            Run mem write u64 with (outp plus 0), (result of mem read u64 with (ep plus 32))
+            Run mem write u64 with (outp plus 8), (result of mem read u64 with (ep plus 40))
+            Set sl to result of mem read u64 with (ep plus 48)
+            Run mem write u64 with (outp plus 16), sl
+            If sl is greater than 0
+                Run pqc memcpy with (outp plus 24), (ep plus 56), sl
+            End if
+            Run mem write u8 with (outp plus 24 plus sl), 0
+            Return
+        End if
+        Increase i by 1
+    End while
+End definition
+
+Define fb2 js console push with fb2 as whole number and ptr as whole number and len as whole number
+    Set js to result of fb2 js ptr with (fb2)
+    Set cc to result of mem read u64 with (js plus 40)
+    Set slot to result of bmod with (cc, 8)
+    Set cp to js plus 59648 plus slot multiplied by 128
+    Set n to len
+    If n is greater than 118
+        Set n to 118
+    End if
+    Run mem write u64 with (cp plus 0), n
+    If n is greater than 0
+        Run pqc memcpy with (cp plus 8), ptr, n
+    End if
+    Run mem write u8 with (cp plus 8 plus n), 0
+    Run mem write u64 with (js plus 40), (cc plus 1)
+    Run com1 puts with "[FLOW-JS2] CONSOLE: "
+    Set i to 0
+    While i is below n
+        Run com1 putc with (result of mem read u8 with (ptr plus i))
+        Increase i by 1
+    End while
+    Run com1 putc with 10
+End definition
+
+# ==============================================================================
+# JSON.parse() & JSON.stringify()
+# ==============================================================================
+Define fb2 js json stringify with fb2 as whole number and vp as whole number and dst as whole number and dmax as whole number returning whole number
+    Set t to result of mem read u64 with (vp plus 0)
+    If t is 1
+        Return result of fb2 write dec with (result of mem read u64 with (vp plus 8), dst)
+    Otherwise if t is 3
+        If result of mem read u64 with (vp plus 8) is not 0
+            Return result of fb2 copy lit with (dst, "true", dmax)
+        End if
+        Return result of fb2 copy lit with (dst, "false", dmax)
+    Otherwise if t is 2
+        Set sl to result of mem read u64 with (vp plus 16)
+        If sl plus 2 is greater than dmax
+            Set sl to dmax minus 2
+        End if
+        Run mem write u8 with dst, 34
+        If sl is greater than 0
+            Run pqc memcpy with (dst plus 1), (vp plus 24), sl
+        End if
+        Run mem write u8 with (dst plus 1 plus sl), 34
+        Run mem write u8 with (dst plus 2 plus sl), 0
+        Return sl plus 2
+    Otherwise if t is 4
+        Set aid to result of mem read u64 with (vp plus 8)
+        Set ap to result of fb2 js ptr with (fb2) plus 16640 plus aid multiplied by 1024
+        Set ln to result of mem read u64 with (ap plus 0)
+        Set p to 0
+        Run mem write u8 with (dst plus p), 91
+        Increase p by 1
+        Set i to 0
+        Set tmpv to result of fb2 js val slot with (fb2, 14)
+        While i is below ln and p plus 8 is below dmax
+            If i is greater than 0
+                Run mem write u8 with (dst plus p), 44
+                Increase p by 1
+            End if
+            Run fb2 js arr get with fb2, aid, i, tmpv
+            Increase p by result of fb2 js json stringify with (fb2, tmpv, dst plus p, dmax minus p minus 2)
+            Increase i by 1
+        End while
+        Run mem write u8 with (dst plus p), 93
+        Increase p by 1
+        Run mem write u8 with (dst plus p), 0
+        Return p
+    Otherwise if t is 5
+        Set oid to result of mem read u64 with (vp plus 8)
+        Set op to result of fb2 js ptr with (fb2) plus 33024 plus oid multiplied by 1024
+        Set ln to result of mem read u64 with (op plus 0)
+        Set p to 0
+        Run mem write u8 with (dst plus p), 123
+        Increase p by 1
+        Set i to 0
+        Set tmpv to result of fb2 js val slot with (fb2, 14)
+        While i is below ln and p plus 12 is below dmax
+            If i is greater than 0
+                Run mem write u8 with (dst plus p), 44
+                Increase p by 1
+            End if
+            Set ep to op plus 64 plus i multiplied by 96
+            Set kl to result of mem read u64 with (ep plus 0)
+            Run mem write u8 with (dst plus p), 34
+            Increase p by 1
+            Run pqc memcpy with (dst plus p), (ep plus 8), kl
+            Increase p by kl
+            Run mem write u8 with (dst plus p), 34
+            Run mem write u8 with (dst plus p plus 1), 58
+            Increase p by 2
+            Run mem write u64 with (tmpv plus 0), (result of mem read u64 with (ep plus 32))
+            Run mem write u64 with (tmpv plus 8), (result of mem read u64 with (ep plus 40))
+            Set sl to result of mem read u64 with (ep plus 48)
+            Run mem write u64 with (tmpv plus 16), sl
+            If sl is greater than 0
+                Run pqc memcpy with (tmpv plus 24), (ep plus 56), sl
+            End if
+            Increase p by result of fb2 js json stringify with (fb2, tmpv, dst plus p, dmax minus p minus 2)
+            Increase i by 1
+        End while
+        Run mem write u8 with (dst plus p), 125
+        Increase p by 1
+        Run mem write u8 with (dst plus p), 0
+        Return p
+    End if
+    Return result of fb2 copy lit with (dst, "null", dmax)
+End definition
+
+Define fb2 js json parse val with fb2 as whole number and ptr as whole number and len as whole number and pos ptr as whole number and outp as whole number
+    Set p to result of mem read u64 with (pos ptr)
+    While p is below len and result of fb2 chk space with (result of mem read u8 with (ptr plus p)) is 1
+        Increase p by 1
+    End while
+    Run mem write u64 with (outp plus 0), 0
+    If p is at least len
+        Run mem write u64 with pos ptr, p
+        Return
+    End if
+    Set ch to result of mem read u8 with (ptr plus p)
+    If ch is 34
+        # String
+        Increase p by 1
+        Set s to p
+        While p is below len and result of mem read u8 with (ptr plus p) is not 34
+            Increase p by 1
+        End while
+        Run fb2 js val put str with outp, (ptr plus s), (p minus s)
+        If p is below len
+            Increase p by 1
+        End if
+        Run mem write u64 with pos ptr, p
+        Return
+    Otherwise if ch is 123
+        # Object {...}
+        Increase p by 1
+        Set oid to result of fb2 js obj new with (fb2)
+        Set val tmp to result of fb2 js val slot with (fb2, 13)
+        While p is below len
+            While p is below len and (result of fb2 chk space with (result of mem read u8 with (ptr plus p)) is 1 or result of mem read u8 with (ptr plus p) is 44)
+                Increase p by 1
+            End while
+            If p is at least len or result of mem read u8 with (ptr plus p) is 125
+                If p is below len
+                    Increase p by 1
+                End if
+                Break
+            End if
+            # Key (quoted or bare)
+            Set ks to p
+            If result of mem read u8 with (ptr plus p) is 34 or result of mem read u8 with (ptr plus p) is 39
+                Set q to result of mem read u8 with (ptr plus p)
+                Increase p by 1
+                Set ks to p
+                While p is below len and result of mem read u8 with (ptr plus p) is not q
+                    Increase p by 1
+                End while
+                Set ke to p
+                If p is below len
+                    Increase p by 1
+                End if
+            Otherwise
+                While p is below len and result of mem read u8 with (ptr plus p) is not 58 and result of fb2 chk space with (result of mem read u8 with (ptr plus p)) is 0
+                    Increase p by 1
+                End while
+                Set ke to p
+            End if
+            While p is below len and result of mem read u8 with (ptr plus p) is not 58
+                Increase p by 1
+            End while
+            If p is below len
+                Increase p by 1
+            End if
+            Run mem write u64 with pos ptr, p
+            Run fb2 js json parse val with fb2, ptr, len, pos ptr, val tmp
+            Set p to result of mem read u64 with (pos ptr)
+            If oid is at least 0
+                Run fb2 js obj put with fb2, oid, (ptr plus ks), (ke minus ks), val tmp
+            End if
+        End while
+        Run mem write u64 with (outp plus 0), 5
+        Run mem write u64 with (outp plus 8), oid
+        Run mem write u64 with pos ptr, p
+        Return
+    Otherwise if ch is 91
+        # Array [...]
+        Increase p by 1
+        Set aid to result of fb2 js arr new with (fb2)
+        Set val tmp to result of fb2 js val slot with (fb2, 13)
+        While p is below len
+            While p is below len and (result of fb2 chk space with (result of mem read u8 with (ptr plus p)) is 1 or result of mem read u8 with (ptr plus p) is 44)
+                Increase p by 1
+            End while
+            If p is at least len or result of mem read u8 with (ptr plus p) is 93
+                If p is below len
+                    Increase p by 1
+                End if
+                Break
+            End if
+            Run mem write u64 with pos ptr, p
+            Run fb2 js json parse val with fb2, ptr, len, pos ptr, val tmp
+            Set p to result of mem read u64 with (pos ptr)
+            If aid is at least 0
+                Set ign to result of fb2 js arr push with (fb2, aid, val tmp)
+            End if
+        End while
+        Run mem write u64 with (outp plus 0), 4
+        Run mem write u64 with (outp plus 8), aid
+        Run mem write u64 with pos ptr, p
+        Return
+    Otherwise if result of fb2 prefix ci with (ptr plus p, len minus p, "true") is 1
+        Run fb2 js val put bool with outp, 1
+        Run mem write u64 with pos ptr, (p plus 4)
+        Return
+    Otherwise if result of fb2 prefix ci with (ptr plus p, len minus p, "false") is 1
+        Run fb2 js val put bool with outp, 0
+        Run mem write u64 with pos ptr, (p plus 5)
+        Return
+    Otherwise if result of fb2 prefix ci with (ptr plus p, len minus p, "null") is 1
+        Run mem write u64 with (outp plus 0), 0
+        Run mem write u64 with pos ptr, (p plus 4)
+        Return
+    Otherwise
+        # Number
+        Set s to p
+        If ch is 45
+            Increase p by 1
+        End if
+        While p is below len and result of mem read u8 with (ptr plus p) is at least 48 and result of mem read u8 with (ptr plus p) is at most 57
+            Increase p by 1
+        End while
+        Run fb2 js val put int with outp, (result of fb2 parse dec with (ptr plus s, p minus s))
+        Run mem write u64 with pos ptr, p
+        Return
+    End if
+End definition
+
+# ==============================================================================
+# Real DOM Selectors: getElementById & querySelector
+# ==============================================================================
+Define fb2 dom find id with fb2 as whole number and id ptr as whole number and id len as whole number returning whole number
+    Set ncnt to result of mem read u64 with (fb2 plus 688)
+    Set i to 0
+    While i is below ncnt
+        Set np to result of fb2 dom ptr with (fb2, i)
+        If result of fb2 eq mem with (np plus 40, result of mem read u64 with (np plus 32), id ptr, id len) is 1
+            Return i
+        End if
+        Increase i by 1
+    End while
+    Return 0 minus 1
+End definition
+
+Define fb2 dom query selector with fb2 as whole number and sptr as whole number and slen as whole number returning whole number
+    If slen is 0
+        Return 0 minus 1
+    End if
+    Set fc to result of mem read u8 with (sptr)
+    If fc is 35
+        Return result of fb2 dom find id with (fb2, sptr plus 1, slen minus 1)
+    End if
+    Set ncnt to result of mem read u64 with (fb2 plus 688)
+    If fc is 46
+        Set i to 0
+        While i is below ncnt
+            Set np to result of fb2 dom ptr with (fb2, i)
+            If result of fb2 node has class with (np, sptr plus 1, slen minus 1) is 1
+                Return i
+            End if
+            Increase i by 1
+        End while
+        Return 0 minus 1
+    End if
+    Set tid to result of fb2 tag id with (sptr, slen)
+    If tid is greater than 0
+        Set i to 0
+        While i is below ncnt
+            If result of mem read u64 with (result of fb2 dom ptr with (fb2, i)) is tid
+                Return i
+            End if
+            Increase i by 1
+        End while
+    End if
+    Return 0 minus 1
+End definition
+
+Define fb2 dom put prop with fb2 as whole number and nidx as whole number and prop ptr as whole number and prop len as whole number and valp as whole number
+    If nidx is below 0
+        Return
+    End if
+    Set np to result of fb2 dom ptr with (fb2, nidx)
+    Set tmp s to fb2 plus 317000
+    Set sl to result of fb2 js val fmt str with (fb2, valp, tmp s, 156)
+    If result of fb2 eq ci with (prop ptr, prop len, "innertext") is 1 or result of fb2 eq ci with (prop ptr, prop len, "innerhtml") is 1 or result of fb2 eq ci with (prop ptr, prop len, "value") is 1
+        Run mem write u64 with (np plus 184), sl
+        If sl is greater than 0
+            Run pqc memcpy with (np plus 192), tmp s, sl
+        End if
+        Run mem write u8 with (np plus 192 plus sl), 0
+        Run mem write u64 with (fb2 plus 720), 1
+        Set js to result of fb2 js ptr with (fb2)
+        Run mem write u64 with (js plus 56), (result of mem read u64 with (js plus 56) plus 1)
+    Otherwise if result of fb2 eq ci with (prop ptr, prop len, "style.color") is 1
+        Set c to result of fb2 css parse color with (tmp s, sl)
+        If c is at least 0
+            Run mem write u64 with (np plus 352), c
+            Run mem write u64 with (fb2 plus 720), 1
+        End if
+    Otherwise if result of fb2 eq ci with (prop ptr, prop len, "style.backgroundcolor") is 1
+        Set c to result of fb2 css parse color with (tmp s, sl)
+        If c is at least 0
+            Run mem write u64 with (np plus 360), c
+            Run mem write u64 with (fb2 plus 720), 1
+        End if
+    Otherwise if result of fb2 eq ci with (prop ptr, prop len, "style.display") is 1
+        If result of fb2 eq ci with (tmp s, sl, "none") is 1
+            Run mem write u64 with (np plus 408), 3
+        Otherwise if result of fb2 eq ci with (tmp s, sl, "flex") is 1
+            Run mem write u64 with (np plus 408), 2
+        Otherwise if result of fb2 eq ci with (tmp s, sl, "inline") is 1
+            Run mem write u64 with (np plus 408), 1
+        Otherwise
+            Run mem write u64 with (np plus 408), 0
+        End if
+        Run mem write u64 with (fb2 plus 720), 1
+    End if
+End definition
+
+# ==============================================================================
+# Expression & Statement Evaluator (FlowJS v2)
+# ==============================================================================
+Define fb2 js trim range with ptr as whole number and s ptr as whole number and e ptr as whole number
+    Set s to result of mem read u64 with (s ptr)
+    Set e to result of mem read u64 with (e ptr)
+    While s is below e and result of fb2 chk space with (result of mem read u8 with (ptr plus s)) is 1
+        Increase s by 1
+    End while
+    While e is greater than s and result of fb2 chk space with (result of mem read u8 with (ptr plus e minus 1)) is 1
+        Decrease e by 1
+    End while
+    Run mem write u64 with s ptr, s
+    Run mem write u64 with e ptr, e
+End definition
+
+# Find top-level operator (outside quotes, parens, brackets, braces)
+Define fb2 js find op2 with ptr as whole number and len as whole number and c1 as whole number and c2 as whole number returning whole number
+    Set par to 0
+    Set brk to 0
+    Set brc to 0
+    Set q to 0
+    Set i to 0
+    While i plus 1 is below len
+        Set ch to result of mem read u8 with (ptr plus i)
+        If q is not 0
+            If ch is q
+                Set q to 0
+            End if
+        Otherwise if ch is 34 or ch is 39
+            Set q to ch
+        Otherwise if ch is 40
+            Increase par by 1
+        Otherwise if ch is 41
+            Decrease par by 1
+        Otherwise if ch is 91
+            Increase brk by 1
+        Otherwise if ch is 93
+            Decrease brk by 1
+        Otherwise if ch is 123
+            Increase brc by 1
+        Otherwise if ch is 125
+            Decrease brc by 1
+        Otherwise if par is 0 and brk is 0 and brc is 0
+            If ch is c1 and result of mem read u8 with (ptr plus i plus 1) is c2
+                Return i
+            End if
+        End if
+        Increase i by 1
+    End while
+    Return 0 minus 1
+End definition
+
+Define fb2 js find op1 with ptr as whole number and len as whole number and c1 as whole number and dir right as whole number returning whole number
+    Set par to 0
+    Set brk to 0
+    Set brc to 0
+    Set q to 0
+    Set found to 0 minus 1
+    Set i to 0
+    While i is below len
+        Set ch to result of mem read u8 with (ptr plus i)
+        If q is not 0
+            If ch is q
+                Set q to 0
+            End if
+        Otherwise if ch is 34 or ch is 39
+            Set q to ch
+        Otherwise if ch is 40
+            Increase par by 1
+        Otherwise if ch is 41
+            Decrease par by 1
+        Otherwise if ch is 91
+            Increase brk by 1
+        Otherwise if ch is 93
+            Decrease brk by 1
+        Otherwise if ch is 123
+            Increase brc by 1
+        Otherwise if ch is 125
+            Decrease brc by 1
+        Otherwise if par is 0 and brk is 0 and brc is 0 and ch is c1
+            # Avoid matching unary '-' at index 0, or '==' / '!=' / '<=' / '>=' when looking for '='
+            Set ok to 1
+            If c1 is 45 and i is 0
+                Set ok to 0
+            End if
+            If c1 is 61
+                If i is greater than 0
+                    Set pv to result of mem read u8 with (ptr plus i minus 1)
+                    If pv is 61 or pv is 33 or pv is 60 or pv is 62 or pv is 43 or pv is 45
+                        Set ok to 0
+                    End if
+                End if
+                If i plus 1 is below len and result of mem read u8 with (ptr plus i plus 1) is 61
+                    Set ok to 0
+                End if
+            End if
+            If ok is 1
+                If dir right is 0
+                    Return i
+                End if
+                Set found to i
+            End if
+        End if
+        Increase i by 1
+    End while
+    Return found
+End definition
+
+Define fb2 js find fn with fb2 as whole number and nptr as whole number and nlen as whole number returning whole number
+    Set js to result of fb2 js ptr with (fb2)
+    Set fc to result of mem read u64 with (js plus 24)
+    Set i to 0
+    While i is below fc
+        Set fp to js plus 49408 plus i multiplied by 512
+        If result of mem read u64 with (fp plus 0) is 1 and result of fb2 eq mem with (fp plus 16, result of mem read u64 with (fp plus 8), nptr, nlen) is 1
+            Return i
+        End if
+        Increase i by 1
+    End while
+    Return 0 minus 1
+End definition
+
+Define fb2 js reg listener with fb2 as whole number and nidx as whole number and etype as whole number and fn idx as whole number and bptr as whole number and blen as whole number
+    Set js to result of fb2 js ptr with (fb2)
+    Set ec to result of mem read u64 with (js plus 32)
+    If ec is at least 16
+        Return
+    End if
+    Set ep to js plus 57600 plus ec multiplied by 128
+    Run mem write u64 with (ep plus 0), 1
+    Run mem write u64 with (ep plus 8), nidx
+    Run mem write u64 with (ep plus 16), etype
+    Run mem write u64 with (ep plus 24), fn idx
+    Run mem write u64 with (ep plus 32), bptr
+    Run mem write u64 with (ep plus 40), blen
+    Run mem write u64 with (js plus 32), (ec plus 1)
+End definition
+
+Define fb2 js eval expr with fb2 as whole number and ptr as whole number and len as whole number and outp as whole number and depth as whole number
+    Run mem write u64 with (outp plus 0), 0
+    If depth is greater than 10
+        Return
+    End if
+    Set s to 0
+    Set e to len
+    While s is below e and result of fb2 chk space with (result of mem read u8 with (ptr plus s)) is 1
+        Increase s by 1
+    End while
+    While e is greater than s and result of fb2 chk space with (result of mem read u8 with (ptr plus e minus 1)) is 1
+        Decrease e by 1
+    End while
+    Set ep to ptr plus s
+    Set el to e minus s
+    If el is 0
+        Return
+    End if
+
+    # Strip outer balanced parentheses (...)
+    If result of mem read u8 with (ep) is 40 and result of mem read u8 with (ep plus el minus 1) is 41
+        Set d to 0
+        Set wrap to 1
+        Set i to 0
+        While i is below el minus 1
+            Set ch to result of mem read u8 with (ep plus i)
+            If ch is 40
+                Increase d by 1
+            Otherwise if ch is 41
+                Decrease d by 1
+                If d is 0
+                    Set wrap to 0
+                    Break
+                End if
+            End if
+            Increase i by 1
+        End while
+        If wrap is 1
+            Run fb2 js eval expr with fb2, (ep plus 1), (el minus 2), outp, (depth plus 1)
+            Return
+        End if
+    End if
+
+    # Logical || and &&
+    Set op to result of fb2 js find op2 with (ep, el, 124, 124)
+    If op is at least 0
+        Set lv to result of fb2 js val slot with (fb2, depth plus 1)
+        Set rv to result of fb2 js val slot with (fb2, depth plus 2)
+        Run fb2 js eval expr with fb2, ep, op, lv, (depth plus 2)
+        Run fb2 js eval expr with fb2, (ep plus op plus 2), (el minus op minus 2), rv, (depth plus 2)
+        Set tr to 0
+        If result of fb2 js val truthy with (lv) is 1 or result of fb2 js val truthy with (rv) is 1
+            Set tr to 1
+        End if
+        Run fb2 js val put bool with outp, tr
+        Return
+    End if
+    Set op to result of fb2 js find op2 with (ep, el, 38, 38)
+    If op is at least 0
+        Set lv to result of fb2 js val slot with (fb2, depth plus 1)
+        Set rv to result of fb2 js val slot with (fb2, depth plus 2)
+        Run fb2 js eval expr with fb2, ep, op, lv, (depth plus 2)
+        Run fb2 js eval expr with fb2, (ep plus op plus 2), (el minus op minus 2), rv, (depth plus 2)
+        Set tr to 0
+        If result of fb2 js val truthy with (lv) is 1 and result of fb2 js val truthy with (rv) is 1
+            Set tr to 1
+        End if
+        Run fb2 js val put bool with outp, tr
+        Return
+    End if
+
+    # Comparisons: ==, !=, <=, >=, <, >
+    Set cmp op to 0
+    Set cmp pos to result of fb2 js find op2 with (ep, el, 61, 61)
+    Set cmp w to 2
+    If cmp pos is at least 0
+        Set cmp op to 1
+        If cmp pos plus 2 is below el and result of mem read u8 with (ep plus cmp pos plus 2) is 61
+            Set cmp w to 3
+        End if
+    Otherwise
+        Set cmp pos to result of fb2 js find op2 with (ep, el, 33, 61)
+        If cmp pos is at least 0
+            Set cmp op to 2
+            If cmp pos plus 2 is below el and result of mem read u8 with (ep plus cmp pos plus 2) is 61
+                Set cmp w to 3
+            End if
+        Otherwise
+            Set cmp pos to result of fb2 js find op2 with (ep, el, 60, 61)
+            If cmp pos is at least 0
+                Set cmp op to 3
+            Otherwise
+                Set cmp pos to result of fb2 js find op2 with (ep, el, 62, 61)
+                If cmp pos is at least 0
+                    Set cmp op to 4
+                Otherwise
+                    Set cmp pos to result of fb2 js find op1 with (ep, el, 60, 0)
+                    If cmp pos is at least 0
+                        Set cmp op to 5
+                        Set cmp w to 1
+                    Otherwise
+                        Set cmp pos to result of fb2 js find op1 with (ep, el, 62, 0)
+                        If cmp pos is at least 0
+                            Set cmp op to 6
+                            Set cmp w to 1
+                        End if
+                    End if
+                End if
+            End if
+        End if
+    End if
+    If cmp op is greater than 0
+        Set lv to result of fb2 js val slot with (fb2, depth plus 1)
+        Set rv to result of fb2 js val slot with (fb2, depth plus 2)
+        Run fb2 js eval expr with fb2, ep, cmp pos, lv, (depth plus 2)
+        Run fb2 js eval expr with fb2, (ep plus cmp pos plus cmp w), (el minus cmp pos minus cmp w), rv, (depth plus 2)
+        Set res to 0
+        If result of mem read u64 with (lv plus 0) is 2 or result of mem read u64 with (rv plus 0) is 2
+            Set eq to result of fb2 eq mem with (lv plus 24, result of mem read u64 with (lv plus 16), rv plus 24, result of mem read u64 with (rv plus 16))
+            If cmp op is 1
+                Set res to eq
+            Otherwise if cmp op is 2
+                Set res to 1 minus eq
+            End if
+        Otherwise
+            Set va to result of mem read u64 with (lv plus 8)
+            Set b to result of mem read u64 with (rv plus 8)
+            If cmp op is 1 and va is b
+                Set res to 1
+            Otherwise if cmp op is 2 and va is not b
+                Set res to 1
+            Otherwise if cmp op is 3 and va is at most b
+                Set res to 1
+            Otherwise if cmp op is 4 and va is at least b
+                Set res to 1
+            Otherwise if cmp op is 5 and va is below b
+                Set res to 1
+            Otherwise if cmp op is 6 and va is greater than b
+                Set res to 1
+            End if
+        End if
+        Run fb2 js val put bool with outp, res
+        Return
+    End if
+
+    # Addition / String concatenation (+) and Subtraction (-)
+    Set ppos to result of fb2 js find op1 with (ep, el, 43, 1)
+    Set mpos to result of fb2 js find op1 with (ep, el, 45, 1)
+    If ppos is at least 0 and ppos is greater than mpos
+        Set lv to result of fb2 js val slot with (fb2, depth plus 1)
+        Set rv to result of fb2 js val slot with (fb2, depth plus 2)
+        Run fb2 js eval expr with fb2, ep, ppos, lv, (depth plus 2)
+        Run fb2 js eval expr with fb2, (ep plus ppos plus 1), (el minus ppos minus 1), rv, (depth plus 2)
+        If result of mem read u64 with (lv plus 0) is 2 or result of mem read u64 with (rv plus 0) is 2
+            Set cbuf to fb2 plus 317256
+            Set l1 to result of fb2 js val fmt str with (fb2, lv, cbuf, 110)
+            Set l2 to result of fb2 js val fmt str with (fb2, rv, cbuf plus l1, 110)
+            Run fb2 js val put str with outp, cbuf, (l1 plus l2)
+        Otherwise
+            Run fb2 js val put int with outp, (result of mem read u64 with (lv plus 8) plus result of mem read u64 with (rv plus 8))
+        End if
+        Return
+    End if
+    If mpos is at least 0
+        Set lv to result of fb2 js val slot with (fb2, depth plus 1)
+        Set rv to result of fb2 js val slot with (fb2, depth plus 2)
+        Run fb2 js eval expr with fb2, ep, mpos, lv, (depth plus 2)
+        Run fb2 js eval expr with fb2, (ep plus mpos plus 1), (el minus mpos minus 1), rv, (depth plus 2)
+        Run fb2 js val put int with outp, (result of mem read u64 with (lv plus 8) minus result of mem read u64 with (rv plus 8))
+        Return
+    End if
+
+    # Multiplication (*), Division (/), Modulo (%)
+    Set mulp to result of fb2 js find op1 with (ep, el, 42, 1)
+    If mulp is at least 0
+        Set lv to result of fb2 js val slot with (fb2, depth plus 1)
+        Set rv to result of fb2 js val slot with (fb2, depth plus 2)
+        Run fb2 js eval expr with fb2, ep, mulp, lv, (depth plus 2)
+        Run fb2 js eval expr with fb2, (ep plus mulp plus 1), (el minus mulp minus 1), rv, (depth plus 2)
+        Run fb2 js val put int with outp, (result of mem read u64 with (lv plus 8) multiplied by result of mem read u64 with (rv plus 8))
+        Return
+    End if
+    Set divp to result of fb2 js find op1 with (ep, el, 47, 1)
+    If divp is at least 0
+        Set lv to result of fb2 js val slot with (fb2, depth plus 1)
+        Set rv to result of fb2 js val slot with (fb2, depth plus 2)
+        Run fb2 js eval expr with fb2, ep, divp, lv, (depth plus 2)
+        Run fb2 js eval expr with fb2, (ep plus divp plus 1), (el minus divp minus 1), rv, (depth plus 2)
+        Set d to result of mem read u64 with (rv plus 8)
+        If d is 0
+            Set d to 1
+        End if
+        Run fb2 js val put int with outp, (result of gfx idiv with (result of mem read u64 with (lv plus 8), d))
+        Return
+    End if
+    Set modp to result of fb2 js find op1 with (ep, el, 37, 1)
+    If modp is at least 0
+        Set lv to result of fb2 js val slot with (fb2, depth plus 1)
+        Set rv to result of fb2 js val slot with (fb2, depth plus 2)
+        Run fb2 js eval expr with fb2, ep, modp, lv, (depth plus 2)
+        Run fb2 js eval expr with fb2, (ep plus modp plus 1), (el minus modp minus 1), rv, (depth plus 2)
+        Set d to result of mem read u64 with (rv plus 8)
+        If d is 0
+            Set d to 1
+        End if
+        Run fb2 js val put int with outp, (result of bmod with (result of mem read u64 with (lv plus 8), d))
+        Return
+    End if
+
+    # Unary !
+    Set fc to result of mem read u8 with (ep)
+    If fc is 33
+        Set tv to result of fb2 js val slot with (fb2, depth plus 1)
+        Run fb2 js eval expr with fb2, (ep plus 1), (el minus 1), tv, (depth plus 2)
+        Run fb2 js val put bool with outp, (1 minus result of fb2 js val truthy with (tv))
+        Return
+    End if
+
+    # String literal '...' or "..."
+    If (fc is 34 or fc is 39) and result of mem read u8 with (ep plus el minus 1) is fc and el is at least 2
+        Run fb2 js val put str with outp, (ep plus 1), (el minus 2)
+        Return
+    End if
+
+    # Array literal [...] or Object literal {...}
+    If fc is 91 or fc is 123
+        Set jp to fb2 plus 317504
+        Run mem write u64 with jp, 0
+        Run fb2 js json parse val with fb2, ep, el, jp, outp
+        Return
+    End if
+
+    # Booleans & numbers
+    If result of fb2 eq ci with (ep, el, "true") is 1
+        Run fb2 js val put bool with outp, 1
+        Return
+    Otherwise if result of fb2 eq ci with (ep, el, "false") is 1
+        Run fb2 js val put bool with outp, 0
+        Return
+    Otherwise if (fc is at least 48 and fc is at most 57) or (fc is 45 and el is greater than 1)
+        Run fb2 js val put int with outp, (result of fb2 parse dec with (ep, el))
+        Return
+    End if
+
+    # Built-in calls: document.getElementById(...), document.querySelector(...), JSON.parse(...), JSON.stringify(...), fetch(...)
+    If result of fb2 prefix ci with (ep, el, "document.getElementById(") is 1 and result of mem read u8 with (ep plus el minus 1) is 41
+        Set av to result of fb2 js val slot with (fb2, depth plus 1)
+        Run fb2 js eval expr with fb2, (ep plus 24), (el minus 25), av, (depth plus 2)
+        Set nid to result of fb2 dom find id with (fb2, av plus 24, result of mem read u64 with (av plus 16))
+        Run mem write u64 with (outp plus 0), 7
+        Run mem write u64 with (outp plus 8), nid
+        Return
+    End if
+    If result of fb2 prefix ci with (ep, el, "document.querySelector(") is 1 and result of mem read u8 with (ep plus el minus 1) is 41
+        Set av to result of fb2 js val slot with (fb2, depth plus 1)
+        Run fb2 js eval expr with fb2, (ep plus 23), (el minus 24), av, (depth plus 2)
+        Set nid to result of fb2 dom query selector with (fb2, av plus 24, result of mem read u64 with (av plus 16))
+        Run mem write u64 with (outp plus 0), 7
+        Run mem write u64 with (outp plus 8), nid
+        Return
+    End if
+    If result of fb2 prefix ci with (ep, el, "JSON.parse(") is 1 and result of mem read u8 with (ep plus el minus 1) is 41
+        Set av to result of fb2 js val slot with (fb2, depth plus 1)
+        Run fb2 js eval expr with fb2, (ep plus 11), (el minus 12), av, (depth plus 2)
+        Set jp to fb2 plus 317504
+        Run mem write u64 with jp, 0
+        Run fb2 js json parse val with fb2, (av plus 24), (result of mem read u64 with (av plus 16)), jp, outp
+        Return
+    End if
+    If result of fb2 prefix ci with (ep, el, "JSON.stringify(") is 1 and result of mem read u8 with (ep plus el minus 1) is 41
+        Set av to result of fb2 js val slot with (fb2, depth plus 1)
+        Run fb2 js eval expr with fb2, (ep plus 15), (el minus 16), av, (depth plus 2)
+        Set sbuf to fb2 plus 317520
+        Set sl to result of fb2 js json stringify with (fb2, av, sbuf, 220)
+        Run fb2 js val put str with outp, sbuf, sl
+        Return
+    End if
+    If result of fb2 prefix ci with (ep, el, "fetch(") is 1 and result of mem read u8 with (ep plus el minus 1) is 41
+        Set av to result of fb2 js val slot with (fb2, depth plus 1)
+        Run fb2 js eval expr with fb2, (ep plus 6), (el minus 7), av, (depth plus 2)
+        Set oid to result of fb2 js obj new with (fb2)
+        Set sv to result of fb2 js val slot with (fb2, depth plus 2)
+        Run fb2 js val put int with sv, 200
+        Run fb2 js obj put with fb2, oid, (fb2 plus 317800), (result of fb2 copy lit with (fb2 plus 317800, "status", 16)), sv
+        Run fb2 js val put bool with sv, 1
+        Run fb2 js obj put with fb2, oid, (fb2 plus 317800), (result of fb2 copy lit with (fb2 plus 317800, "ok", 16)), sv
+        Set blen to result of mem read u64 with (fb2 plus 672)
+        If blen is greater than 36
+            Set blen to 36
+        End if
+        If blen is greater than 0
+            Run fb2 js val put str with sv, (fb2 plus 110592), blen
+        Otherwise
+            Set dl to result of fb2 copy lit with (fb2 plus 317820, "{ok:true,engine:FlowJS2}", 36)
+            Run fb2 js val put str with sv, (fb2 plus 317820), dl
+        End if
+        Run fb2 js obj put with fb2, oid, (fb2 plus 317800), (result of fb2 copy lit with (fb2 plus 317800, "text", 16)), sv
+        Run mem write u64 with (outp plus 0), 5
+        Run mem write u64 with (outp plus 8), oid
+        Return
+    End if
+
+    # Indexing: arr[i] or obj["key"]
+    If result of mem read u8 with (ep plus el minus 1) is 93
+        Set lb to result of fb2 js find op1 with (ep, el, 91, 1)
+        If lb is greater than 0
+            Set bv to result of fb2 js val slot with (fb2, depth plus 1)
+            Set iv to result of fb2 js val slot with (fb2, depth plus 2)
+            Run fb2 js eval expr with fb2, ep, lb, bv, (depth plus 2)
+            Run fb2 js eval expr with fb2, (ep plus lb plus 1), (el minus lb minus 2), iv, (depth plus 2)
+            Set bt to result of mem read u64 with (bv plus 0)
+            If bt is 4
+                Run fb2 js arr get with fb2, (result of mem read u64 with (bv plus 8)), (result of mem read u64 with (iv plus 8)), outp
+                Return
+            Otherwise if bt is 5
+                Run fb2 js obj get with fb2, (result of mem read u64 with (bv plus 8)), (iv plus 24), (result of mem read u64 with (iv plus 16)), outp
+                Return
+            End if
+        End if
+    End if
+
+    # Property access: x.prop (e.g. arr.length, obj.key, el.innerText, el.value)
+    Set dotp to result of fb2 js find op1 with (ep, el, 46, 1)
+    If dotp is greater than 0
+        Set pp to ep plus dotp plus 1
+        Set pl to el minus dotp minus 1
+        Set bv to result of fb2 js val slot with (fb2, depth plus 1)
+        Run fb2 js eval expr with fb2, ep, dotp, bv, (depth plus 2)
+        Set bt to result of mem read u64 with (bv plus 0)
+        If result of fb2 eq ci with (pp, pl, "length") is 1
+            If bt is 2
+                Run fb2 js val put int with outp, (result of mem read u64 with (bv plus 16))
+                Return
+            Otherwise if bt is 4
+                Set ap to result of fb2 js ptr with (fb2) plus 16640 plus (result of mem read u64 with (bv plus 8)) multiplied by 1024
+                Run fb2 js val put int with outp, (result of mem read u64 with (ap plus 0))
+                Return
+            End if
+        Otherwise if bt is 5
+            Run fb2 js obj get with fb2, (result of mem read u64 with (bv plus 8)), pp, pl, outp
+            Return
+        Otherwise if bt is 7
+            Set nid to result of mem read u64 with (bv plus 8)
+            If nid is at least 0
+                Set np to result of fb2 dom ptr with (fb2, nid)
+                If result of fb2 eq ci with (pp, pl, "innertext") is 1 or result of fb2 eq ci with (pp, pl, "innerhtml") is 1 or result of fb2 eq ci with (pp, pl, "value") is 1
+                    Run fb2 js val put str with outp, (np plus 192), (result of mem read u64 with (np plus 184))
+                    Return
+                End if
+            End if
+        End if
+    End if
+
+    # User-defined function call: fn(a, b)
+    If result of mem read u8 with (ep plus el minus 1) is 41
+        Set lp to result of fb2 js find op1 with (ep, el, 40, 0)
+        If lp is greater than 0
+            Set fidx to result of fb2 js find fn with (fb2, ep, lp)
+            If fidx is at least 0
+                Set js to result of fb2 js ptr with (fb2)
+                Set fp to js plus 49408 plus fidx multiplied by 512
+                Set pcnt to result of mem read u64 with (fp plus 48)
+                # Bind arguments by comma split
+                Set args ptr to ep plus lp plus 1
+                Set args len to el minus lp minus 2
+                Set ai to 0
+                Set apos to 0
+                Set av to result of fb2 js val slot with (fb2, depth plus 1)
+                While ai is below pcnt and apos is below args len
+                    Set ast to apos
+                    Set pd to 0
+                    While apos is below args len
+                        Set c to result of mem read u8 with (args ptr plus apos)
+                        If c is 40
+                            Increase pd by 1
+                        Otherwise if c is 41
+                            Decrease pd by 1
+                        Otherwise if c is 44 and pd is 0
+                            Break
+                        End if
+                        Increase apos by 1
+                    End while
+                    Run fb2 js eval expr with fb2, (args ptr plus ast), (apos minus ast), av, (depth plus 2)
+                    Set pslot to fp plus 56 plus ai multiplied by 32
+                    Set ign to result of fb2 js var put with (fb2, (pslot plus 8), (result of mem read u64 with (pslot plus 0)), av)
+                    If apos is below args len
+                        Increase apos by 1
+                    End if
+                    Increase ai by 1
+                End while
+                Run mem write u64 with (js plus 64), 0
+                Run fb2 js exec block with fb2, (result of mem read u64 with (fp plus 184)), (result of mem read u64 with (fp plus 192)), (depth plus 1)
+                If result of mem read u64 with (js plus 64) is 1
+                    Run mem write u64 with (outp plus 0), (result of mem read u64 with (js plus 72))
+                    Run mem write u64 with (outp plus 8), (result of mem read u64 with (js plus 80))
+                    Set rsl to result of mem read u64 with (js plus 88)
+                    Run mem write u64 with (outp plus 16), rsl
+                    If rsl is greater than 0
+                        Run pqc memcpy with (outp plus 24), (js plus 128), rsl
+                    End if
+                    Run mem write u64 with (js plus 64), 0
+                End if
+                Return
+            End if
+        End if
+    End if
+
+    # Variable lookup
+    Set ign to result of fb2 js var get with (fb2, ep, el, outp)
+End definition
+
+# Find matching closing delimiter (e.g. ')' or '}') starting at index of opening delimiter
+Define fb2 js match delim with ptr as whole number and len as whole number and start as whole number and open c as whole number and close c as whole number returning whole number
+    Set d to 0
+    Set q to 0
+    Set i to start
+    While i is below len
+        Set ch to result of mem read u8 with (ptr plus i)
+        If q is not 0
+            If ch is q
+                Set q to 0
+            End if
+        Otherwise if ch is 34 or ch is 39
+            Set q to ch
+        Otherwise if ch is open c
+            Increase d by 1
+        Otherwise if ch is close c
+            Decrease d by 1
+            If d is 0
+                Return i
+            End if
+        End if
+        Increase i by 1
+    End while
+    Return len minus 1
+End definition
+
+Define fb2 js exec stmt with fb2 as whole number and ptr as whole number and len as whole number and depth as whole number
+    Set s to 0
+    Set e to len
+    While s is below e and result of fb2 chk space with (result of mem read u8 with (ptr plus s)) is 1
+        Increase s by 1
+    End while
+    While e is greater than s and (result of fb2 chk space with (result of mem read u8 with (ptr plus e minus 1)) is 1 or result of mem read u8 with (ptr plus e minus 1) is 59)
+        Decrease e by 1
+    End while
+    Set sp to ptr plus s
+    Set sl to e minus s
+    If sl is 0
+        Return
+    End if
+    Set js to result of fb2 js ptr with (fb2)
+
+    # return expr
+    If result of fb2 prefix ci with (sp, sl, "return ") is 1 or result of fb2 eq ci with (sp, sl, "return") is 1
+        Set rv to result of fb2 js val slot with (fb2, depth plus 1)
+        If sl is greater than 7
+            Run fb2 js eval expr with fb2, (sp plus 7), (sl minus 7), rv, (depth plus 2)
+        Otherwise
+            Run mem write u64 with (rv plus 0), 0
+        End if
+        Run mem write u64 with (js plus 64), 1
+        Run mem write u64 with (js plus 72), (result of mem read u64 with (rv plus 0))
+        Run mem write u64 with (js plus 80), (result of mem read u64 with (rv plus 8))
+        Set rsl to result of mem read u64 with (rv plus 16)
+        If rsl is greater than 120
+            Set rsl to 120
+        End if
+        Run mem write u64 with (js plus 88), rsl
+        If rsl is greater than 0
+            Run pqc memcpy with (js plus 128), (rv plus 24), rsl
+        End if
+        Return
+    End if
+
+    # console.log(...)
+    If result of fb2 prefix ci with (sp, sl, "console.log(") is 1 and result of mem read u8 with (sp plus sl minus 1) is 41
+        Set av to result of fb2 js val slot with (fb2, depth plus 1)
+        Run fb2 js eval expr with fb2, (sp plus 12), (sl minus 13), av, (depth plus 2)
+        Set cbuf to fb2 plus 317860
+        Set cl to result of fb2 js val fmt str with (fb2, av, cbuf, 118)
+        Run fb2 js console push with fb2, cbuf, cl
+        Return
+    End if
+
+    # let / const / var declaration
+    If result of fb2 prefix ci with (sp, sl, "let ") is 1 or result of fb2 prefix ci with (sp, sl, "var ") is 1
+        Increase sp by 4
+        Decrease sl by 4
+    Otherwise if result of fb2 prefix ci with (sp, sl, "const ") is 1
+        Increase sp by 6
+        Decrease sl by 6
+    End if
+
+    # x++ or x--
+    If sl is greater than 2 and result of mem read u8 with (sp plus sl minus 1) is 43 and result of mem read u8 with (sp plus sl minus 2) is 43
+        Set vv to result of fb2 js val slot with (fb2, depth plus 1)
+        Set ign to result of fb2 js var get with (fb2, sp, (sl minus 2), vv)
+        Run fb2 js val put int with vv, (result of mem read u64 with (vv plus 8) plus 1)
+        Set ign to result of fb2 js var put with (fb2, sp, (sl minus 2), vv)
+        Return
+    End if
+    If sl is greater than 2 and result of mem read u8 with (sp plus sl minus 1) is 45 and result of mem read u8 with (sp plus sl minus 2) is 45
+        Set vv to result of fb2 js val slot with (fb2, depth plus 1)
+        Set ign to result of fb2 js var get with (fb2, sp, (sl minus 2), vv)
+        Run fb2 js val put int with vv, (result of mem read u64 with (vv plus 8) minus 1)
+        Set ign to result of fb2 js var put with (fb2, sp, (sl minus 2), vv)
+        Return
+    End if
+
+    # Method calls: arr.push(val), el.addEventListener("click", fn)
+    Set dotp to result of fb2 js find op1 with (sp, sl, 46, 1)
+    Set eqp to result of fb2 js find op1 with (sp, sl, 61, 0)
+    If eqp is below 0 and dotp is greater than 0
+        Set mptr to sp plus dotp plus 1
+        Set mlen to sl minus dotp minus 1
+        If result of fb2 prefix ci with (mptr, mlen, "push(") is 1 and result of mem read u8 with (mptr plus mlen minus 1) is 41
+            Set bv to result of fb2 js val slot with (fb2, depth plus 1)
+            Set av to result of fb2 js val slot with (fb2, depth plus 2)
+            Run fb2 js eval expr with fb2, sp, dotp, bv, (depth plus 2)
+            Run fb2 js eval expr with fb2, (mptr plus 5), (mlen minus 6), av, (depth plus 2)
+            If result of mem read u64 with (bv plus 0) is 4
+                Set ign to result of fb2 js arr push with (fb2, (result of mem read u64 with (bv plus 8)), av)
+            End if
+            Return
+        Otherwise if result of fb2 prefix ci with (mptr, mlen, "addEventListener(") is 1 and result of mem read u8 with (mptr plus mlen minus 1) is 41
+            Set bv to result of fb2 js val slot with (fb2, depth plus 1)
+            Run fb2 js eval expr with fb2, sp, dotp, bv, (depth plus 2)
+            If result of mem read u64 with (bv plus 0) is 7
+                Set nid to result of mem read u64 with (bv plus 8)
+                Set aptr to mptr plus 17
+                Set alen to mlen minus 18
+                Set cm to result of fb2 js find op1 with (aptr, alen, 44, 0)
+                If cm is greater than 0
+                    Set evv to result of fb2 js val slot with (fb2, depth plus 2)
+                    Run fb2 js eval expr with fb2, aptr, cm, evv, (depth plus 2)
+                    Set etype to 1
+                    If result of fb2 eq ci with (evv plus 24, result of mem read u64 with (evv plus 16), "input") is 1
+                        Set etype to 2
+                    End if
+                    Set hptr to aptr plus cm plus 1
+                    Set hlen to alen minus cm minus 1
+                    While hlen is greater than 0 and result of fb2 chk space with (result of mem read u8 with (hptr)) is 1
+                        Increase hptr by 1
+                        Decrease hlen by 1
+                    End while
+                    While hlen is greater than 0 and result of fb2 chk space with (result of mem read u8 with (hptr plus hlen minus 1)) is 1
+                        Decrease hlen by 1
+                    End while
+                    # Check if inline function() { ... } or () => { ... }
+                    Set lb to result of fb2 js find op1 with (hptr, hlen, 123, 0)
+                    If lb is at least 0 and result of mem read u8 with (hptr plus hlen minus 1) is 125
+                        Run fb2 js reg listener with fb2, nid, etype, (0 minus 1), (hptr plus lb plus 1), (hlen minus lb minus 2)
+                    Otherwise
+                        Set fidx to result of fb2 js find fn with (fb2, hptr, hlen)
+                        If fidx is at least 0
+                            Run fb2 js reg listener with fb2, nid, etype, fidx, 0, 0
+                        End if
+                    End if
+                End if
+            End if
+            Return
+        End if
+    End if
+
+    # Compound assignment +=
+    Set peq to result of fb2 js find op2 with (sp, sl, 43, 61)
+    If peq is greater than 0
+        Set ls to 0
+        Set le to peq
+        While le is greater than ls and result of fb2 chk space with (result of mem read u8 with (sp plus le minus 1)) is 1
+            Decrease le by 1
+        End while
+        Set lv to result of fb2 js val slot with (fb2, depth plus 1)
+        Set rv to result of fb2 js val slot with (fb2, depth plus 2)
+        Set ign to result of fb2 js var get with (fb2, sp, le, lv)
+        Run fb2 js eval expr with fb2, (sp plus peq plus 2), (sl minus peq minus 2), rv, (depth plus 2)
+        If result of mem read u64 with (lv plus 0) is 2 or result of mem read u64 with (rv plus 0) is 2
+            Set cbuf to fb2 plus 317256
+            Set l1 to result of fb2 js val fmt str with (fb2, lv, cbuf, 110)
+            Set l2 to result of fb2 js val fmt str with (fb2, rv, cbuf plus l1, 110)
+            Run fb2 js val put str with lv, cbuf, (l1 plus l2)
+        Otherwise
+            Run fb2 js val put int with lv, (result of mem read u64 with (lv plus 8) plus result of mem read u64 with (rv plus 8))
+        End if
+        Set ign to result of fb2 js var put with (fb2, sp, le, lv)
+        Return
+    End if
+
+    # Assignment: lhs = rhs (supports var = rhs, obj.k = rhs, el.innerText = rhs, el.style.color = rhs, document.getElementById(...).innerText = rhs)
+    If eqp is greater than 0
+        Set lhs len to eqp
+        While lhs len is greater than 0 and result of fb2 chk space with (result of mem read u8 with (sp plus lhs len minus 1)) is 1
+            Decrease lhs len by 1
+        End while
+        Set rv to result of fb2 js val slot with (fb2, depth plus 1)
+        Run fb2 js eval expr with fb2, (sp plus eqp plus 1), (sl minus eqp minus 1), rv, (depth plus 2)
+
+        # Check for .style.<prop> on LHS
+        Set ldot to result of fb2 js find op1 with (sp, lhs len, 46, 1)
+        If ldot is greater than 0
+            Set p1 ptr to sp plus ldot plus 1
+            Set p1 len to lhs len minus ldot minus 1
+            # Check if preceding token ends with .style
+            Set sdot to result of fb2 js find op1 with (sp, ldot, 46, 1)
+            If sdot is greater than 0 and result of fb2 eq ci with (sp plus sdot plus 1, ldot minus sdot minus 1, "style") is 1
+                Set bv to result of fb2 js val slot with (fb2, depth plus 2)
+                Run fb2 js eval expr with fb2, sp, sdot, bv, (depth plus 3)
+                If result of mem read u64 with (bv plus 0) is 7
+                    Run fb2 dom put prop with fb2, (result of mem read u64 with (bv plus 8)), (sp plus sdot plus 1), (lhs len minus sdot minus 1), rv
+                End if
+                Return
+            End if
+            Set bv to result of fb2 js val slot with (fb2, depth plus 2)
+            Run fb2 js eval expr with fb2, sp, ldot, bv, (depth plus 3)
+            Set bt to result of mem read u64 with (bv plus 0)
+            If bt is 7
+                Run fb2 dom put prop with fb2, (result of mem read u64 with (bv plus 8)), p1 ptr, p1 len, rv
+                Return
+            Otherwise if bt is 5
+                Run fb2 js obj put with fb2, (result of mem read u64 with (bv plus 8)), p1 ptr, p1 len, rv
+                Return
+            End if
+        End if
+        Set ign to result of fb2 js var put with (fb2, sp, lhs len, rv)
+        Return
+    End if
+
+    # Standalone expression (e.g. function call)
+    Set dv to result of fb2 js val slot with (fb2, depth plus 1)
+    Run fb2 js eval expr with fb2, sp, sl, dv, (depth plus 2)
+End definition
+
+Define fb2 js exec block with fb2 as whole number and ptr as whole number and len as whole number and depth as whole number
+    If depth is greater than 8
+        Return
+    End if
+    Set js to result of fb2 js ptr with (fb2)
+    Set pos to 0
+    While pos is below len
+        If result of mem read u64 with (js plus 64) is 1
+            Break
+        End if
+        While pos is below len and (result of fb2 chk space with (result of mem read u8 with (ptr plus pos)) is 1 or result of mem read u8 with (ptr plus pos) is 59)
+            Increase pos by 1
+        End while
+        If pos is at least len
+            Break
+        End if
+        # Line comment //
+        If pos plus 1 is below len and result of mem read u8 with (ptr plus pos) is 47 and result of mem read u8 with (ptr plus pos plus 1) is 47
+            While pos is below len and result of mem read u8 with (ptr plus pos) is not 10
+                Increase pos by 1
+            End while
+        Otherwise if result of fb2 prefix ci with (ptr plus pos, len minus pos, "function ") is 1
+            # Function declaration: function name(p1, p2) { body }
+            Increase pos by 9
+            While pos is below len and result of fb2 chk space with (result of mem read u8 with (ptr plus pos)) is 1
+                Increase pos by 1
+            End while
+            Set ns to pos
+            While pos is below len and result of mem read u8 with (ptr plus pos) is not 40 and result of fb2 chk space with (result of mem read u8 with (ptr plus pos)) is 0
+                Increase pos by 1
+            End while
+            Set ne to pos
+            While pos is below len and result of mem read u8 with (ptr plus pos) is not 40
+                Increase pos by 1
+            End while
+            Set pe to result of fb2 js match delim with (ptr, len, pos, 40, 41)
+            Set ps to pos plus 1
+            Set pos to pe plus 1
+            While pos is below len and result of mem read u8 with (ptr plus pos) is not 123
+                Increase pos by 1
+            End while
+            Set bend to result of fb2 js match delim with (ptr, len, pos, 123, 125)
+            Set fc to result of mem read u64 with (js plus 24)
+            If fc is below 16
+                Set fp to js plus 49408 plus fc multiplied by 512
+                Run pqc memzero with fp, 512
+                Run mem write u64 with (fp plus 0), 1
+                Set nl to ne minus ns
+                If nl is greater than 30
+                    Set nl to 30
+                End if
+                Run mem write u64 with (fp plus 8), nl
+                Run pqc memcpy with (fp plus 16), (ptr plus ns), nl
+                # Parse params
+                Set pc to 0
+                Set pi to ps
+                While pi is below pe and pc is below 4
+                    While pi is below pe and (result of fb2 chk space with (result of mem read u8 with (ptr plus pi)) is 1 or result of mem read u8 with (ptr plus pi) is 44)
+                        Increase pi by 1
+                    End while
+                    Set pks to pi
+                    While pi is below pe and result of mem read u8 with (ptr plus pi) is not 44 and result of fb2 chk space with (result of mem read u8 with (ptr plus pi)) is 0
+                        Increase pi by 1
+                    End while
+                    If pi is greater than pks
+                        Set pslot to fp plus 56 plus pc multiplied by 32
+                        Set pl to pi minus pks
+                        If pl is greater than 22
+                            Set pl to 22
+                        End if
+                        Run mem write u64 with (pslot plus 0), pl
+                        Run pqc memcpy with (pslot plus 8), (ptr plus pks), pl
+                        Increase pc by 1
+                    End if
+                End while
+                Run mem write u64 with (fp plus 48), pc
+                Run mem write u64 with (fp plus 184), (ptr plus pos plus 1)
+                Run mem write u64 with (fp plus 192), (bend minus pos minus 1)
+                Run mem write u64 with (js plus 24), (fc plus 1)
+            End if
+            Set pos to bend plus 1
+        Otherwise if result of fb2 prefix ci with (ptr plus pos, len minus pos, "if") is 1 and pos plus 2 is below len and (result of mem read u8 with (ptr plus pos plus 2) is 40 or result of fb2 chk space with (result of mem read u8 with (ptr plus pos plus 2)) is 1)
+            # if (cond) { then } [else { els }]
+            Increase pos by 2
+            While pos is below len and result of mem read u8 with (ptr plus pos) is not 40
+                Increase pos by 1
+            End while
+            Set ce to result of fb2 js match delim with (ptr, len, pos, 40, 41)
+            Set cv to result of fb2 js val slot with (fb2, depth plus 1)
+            Run fb2 js eval expr with fb2, (ptr plus pos plus 1), (ce minus pos minus 1), cv, (depth plus 2)
+            Set cond to result of fb2 js val truthy with (cv)
+            Set pos to ce plus 1
+            While pos is below len and result of mem read u8 with (ptr plus pos) is not 123
+                Increase pos by 1
+            End while
+            Set te to result of fb2 js match delim with (ptr, len, pos, 123, 125)
+            If cond is 1
+                Run fb2 js exec block with fb2, (ptr plus pos plus 1), (te minus pos minus 1), (depth plus 1)
+            End if
+            Set pos to te plus 1
+            Set sp2 to pos
+            While sp2 is below len and result of fb2 chk space with (result of mem read u8 with (ptr plus sp2)) is 1
+                Increase sp2 by 1
+            End while
+            If result of fb2 prefix ci with (ptr plus sp2, len minus sp2, "else") is 1
+                Set pos to sp2 plus 4
+                While pos is below len and result of mem read u8 with (ptr plus pos) is not 123
+                    Increase pos by 1
+                End while
+                Set ee to result of fb2 js match delim with (ptr, len, pos, 123, 125)
+                If cond is 0
+                    Run fb2 js exec block with fb2, (ptr plus pos plus 1), (ee minus pos minus 1), (depth plus 1)
+                End if
+                Set pos to ee plus 1
+            End if
+        Otherwise if result of fb2 prefix ci with (ptr plus pos, len minus pos, "while") is 1 and pos plus 5 is below len and (result of mem read u8 with (ptr plus pos plus 5) is 40 or result of fb2 chk space with (result of mem read u8 with (ptr plus pos plus 5)) is 1)
+            Increase pos by 5
+            While pos is below len and result of mem read u8 with (ptr plus pos) is not 40
+                Increase pos by 1
+            End while
+            Set ce to result of fb2 js match delim with (ptr, len, pos, 40, 41)
+            Set cs to pos plus 1
+            Set pos to ce plus 1
+            While pos is below len and result of mem read u8 with (ptr plus pos) is not 123
+                Increase pos by 1
+            End while
+            Set bend to result of fb2 js match delim with (ptr, len, pos, 123, 125)
+            Set guard to 0
+            Set cv to result of fb2 js val slot with (fb2, depth plus 1)
+            While guard is below 200
+                If result of mem read u64 with (js plus 64) is 1
+                    Break
+                End if
+                Run fb2 js eval expr with fb2, (ptr plus cs), (ce minus cs), cv, (depth plus 2)
+                If result of fb2 js val truthy with (cv) is 0
+                    Break
+                End if
+                Run fb2 js exec block with fb2, (ptr plus pos plus 1), (bend minus pos minus 1), (depth plus 1)
+                Increase guard by 1
+            End while
+            Set pos to bend plus 1
+        Otherwise if result of fb2 prefix ci with (ptr plus pos, len minus pos, "for") is 1 and pos plus 3 is below len and (result of mem read u8 with (ptr plus pos plus 3) is 40 or result of fb2 chk space with (result of mem read u8 with (ptr plus pos plus 3)) is 1)
+            # for (init; cond; step) { body }
+            Increase pos by 3
+            While pos is below len and result of mem read u8 with (ptr plus pos) is not 40
+                Increase pos by 1
+            End while
+            Set fe to result of fb2 js match delim with (ptr, len, pos, 40, 41)
+            Set hptr to ptr plus pos plus 1
+            Set hlen to fe minus pos minus 1
+            Set s1 to result of fb2 js find op1 with (hptr, hlen, 59, 0)
+            Set s2 to 0 minus 1
+            If s1 is at least 0
+                Set s2 to result of fb2 js find op1 with (hptr plus s1 plus 1, hlen minus s1 minus 1, 59, 0)
+                If s2 is at least 0
+                    Increase s2 by s1 plus 1
+                End if
+            End if
+            Set pos to fe plus 1
+            While pos is below len and result of mem read u8 with (ptr plus pos) is not 123
+                Increase pos by 1
+            End while
+            Set bend to result of fb2 js match delim with (ptr, len, pos, 123, 125)
+            If s1 is at least 0 and s2 is greater than s1
+                Run fb2 js exec stmt with fb2, hptr, s1, (depth plus 1)
+                Set guard to 0
+                Set cv to result of fb2 js val slot with (fb2, depth plus 1)
+                While guard is below 200
+                    If result of mem read u64 with (js plus 64) is 1
+                        Break
+                    End if
+                    Run fb2 js eval expr with fb2, (hptr plus s1 plus 1), (s2 minus s1 minus 1), cv, (depth plus 2)
+                    If result of fb2 js val truthy with (cv) is 0
+                        Break
+                    End if
+                    Run fb2 js exec block with fb2, (ptr plus pos plus 1), (bend minus pos minus 1), (depth plus 1)
+                    Run fb2 js exec stmt with fb2, (hptr plus s2 plus 1), (hlen minus s2 minus 1), (depth plus 1)
+                    Increase guard by 1
+                End while
+            End if
+            Set pos to bend plus 1
+        Otherwise
+            # Regular statement terminated by ';' or newline at depth 0
+            Set ss to pos
+            Set par to 0
+            Set brk to 0
+            Set brc to 0
+            Set q to 0
+            While pos is below len
+                Set ch to result of mem read u8 with (ptr plus pos)
+                If q is not 0
+                    If ch is q
+                        Set q to 0
+                    End if
+                Otherwise if ch is 34 or ch is 39
+                    Set q to ch
+                Otherwise if ch is 40
+                    Increase par by 1
+                Otherwise if ch is 41
+                    Decrease par by 1
+                Otherwise if ch is 91
+                    Increase brk by 1
+                Otherwise if ch is 93
+                    Decrease brk by 1
+                Otherwise if ch is 123
+                    Increase brc by 1
+                Otherwise if ch is 125
+                    Decrease brc by 1
+                Otherwise if par is 0 and brk is 0 and brc is 0 and (ch is 59 or ch is 10)
+                    Break
+                End if
+                Increase pos by 1
+            End while
+            Run fb2 js exec stmt with fb2, (ptr plus ss), (pos minus ss), (depth plus 1)
+            If pos is below len
+                Increase pos by 1
+            End if
+        End if
+    End while
+End definition
+
+Define fb2 js exec scripts with fb2 as whole number
+    Run fb2 js reset with fb2
+    Set js to result of fb2 js ptr with (fb2)
+    Set sc to result of mem read u64 with (fb2 plus 712)
+    Set i to 0
+    While i is below sc
+        Set sslot to fb2 plus 316000 plus i multiplied by 16
+        Set sptr to result of mem read u64 with (sslot plus 0)
+        Set slen to result of mem read u64 with (sslot plus 8)
+        If sptr is not 0 and slen is greater than 0
+            Run fb2 js exec block with fb2, sptr, slen, 0
+            Run mem write u64 with (js plus 48), (result of mem read u64 with (js plus 48) plus 1)
+        End if
+        Increase i by 1
+    End while
+    If sc is greater than 0
+        Run com1 putln with "[FLOW-JS] SCRIPT_EXECUTED_OK"
+    End if
+End definition
+
+Define fb2 js dispatch event with fb2 as whole number and nidx as whole number and etype as whole number returning whole number
+    Set fired to 0
+    Set js to result of fb2 js ptr with (fb2)
+    Set ec to result of mem read u64 with (js plus 32)
+    Set i to 0
+    While i is below ec
+        Set ep to js plus 57600 plus i multiplied by 128
+        If result of mem read u64 with (ep plus 0) is 1 and result of mem read u64 with (ep plus 8) is nidx and result of mem read u64 with (ep plus 16) is etype
+            Set fidx to result of mem read u64 with (ep plus 24)
+            If fidx is at least 0
+                Set fp to js plus 49408 plus fidx multiplied by 512
+                Run mem write u64 with (js plus 64), 0
+                Run fb2 js exec block with fb2, (result of mem read u64 with (fp plus 184)), (result of mem read u64 with (fp plus 192)), 0
+            Otherwise
+                Set bptr to result of mem read u64 with (ep plus 32)
+                Set blen to result of mem read u64 with (ep plus 40)
+                If bptr is not 0 and blen is greater than 0
+                    Run mem write u64 with (js plus 64), 0
+                    Run fb2 js exec block with fb2, bptr, blen, 0
+                End if
+            End if
+            Increase fired by 1
+        End if
+        Increase i by 1
+    End while
+    # Also check inline onclick="..." attribute if etype == 1
+    If etype is 1 and nidx is at least 0
+        Set np to result of fb2 dom ptr with (fb2, nidx)
+        Set ocp to result of mem read u64 with (np plus 472)
+        Set ocl to result of mem read u64 with (np plus 480)
+        If ocp is not 0 and ocl is greater than 0
+            Run mem write u64 with (js plus 64), 0
+            Run fb2 js exec block with fb2, ocp, ocl, 0
+            Increase fired by 1
+        End if
+    End if
+    Return fired
+End definition
