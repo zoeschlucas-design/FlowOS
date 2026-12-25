@@ -7,7 +7,7 @@
 #   +16     : selected_disk (0..disk_count-1)
 #   +24     : selected_part (0..part_count-1, or -1)
 #   +32     : part_count (0..16)
-#   +40     : confirm_mode (0=none, 1=delete part, 2=install FlowOS)
+#   +40     : confirm_mode (0=none, 1=delete part, 2=wipe whole disk, 3=dual-boot install)
 #   +48     : install_state (0=idle, 1=installing, 2=complete, 3=error)
 #   +56     : install_progress (0..100)
 #   +64     : status_msg (96 B NUL-terminated ASCII)
@@ -17,12 +17,19 @@
 #   +184    : dkey ptr
 #   +192    : vfs_base ptr
 #   +200    : scr ptr
+#   +208    : first_usable_lba
+#   +216    : last_usable_lba
+#   +224    : real_part_count
+#   +232    : free_gap_count
+#   +240    : protected_count
+#   +248    : dualboot_esp_lba
+#   +256    : dualboot_vfs_lba
 #   +512    : disks[8] (each 128 B):
 #               +0=bus_type (1=NVMe, 2=AHCI, 3=ATA), +8=port, +16=abar, +24=sectors,
 #               +32=size_mb, +40=has_gpt, +48=model[48], +96=is_live_usb
 #   +1536   : parts[16] (each 128 B):
 #               +0=gpt_idx, +8=type_id, +16=start_lba, +24=end_lba, +32=size_mb,
-#               +40=name[48], +88=guid_lo, +96=guid_hi
+#               +40=name[48], +88=guid_lo, +96=guid_hi, +104=flags (1=Protected, 2=Unallocated, 4=NTFS, 8=DualBootReady, 16=FlowOS)
 #   +4096   : 4 KiB sector I/O scratch
 #   +8192   : 16 KiB GPT partition entry array (128 x 128 B = 32 sectors)
 #   +24576  : 1 KiB IEEE 802.3 CRC32 lookup table (256 x u32)
@@ -172,6 +179,7 @@ End definition
 #   1 = EFI System, 2 = Windows / MS Basic Data, 3 = Microsoft Reserved,
 #   4 = Linux Filesystem, 5 = FlowOS VaultFS, 0 = Unknown
 # ----------------------------------------------------------------------------
+
 Define inst classify gpt guid with ep as whole number returning whole number
     Set g0 to result of mem read u32 with (ep plus 0)
     Set g1 to result of mem read u32 with (ep plus 4)
@@ -185,13 +193,17 @@ Define inst classify gpt guid with ep as whole number returning whole number
     If result of mem read u64 with (ep plus 0) is 5500116415172267863 and result of mem read u64 with (ep plus 8) is 5207097028836786304
         Return 5
     End if
-    # Microsoft Basic Data (Windows): EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
+    # Microsoft Basic Data (Windows / NTFS): EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
     If g0 is 3956318370 and g1 is 1144240613 and g2 is 3060318343 and g3 is 3348702903
         Return 2
     End if
-    # Microsoft Reserved: E3C9E316-0B5C-4DB8-817D-F92DF00215AE
+    # Microsoft Reserved (MSR): E3C9E316-0B5C-4DB8-817D-F92DF00215AE
     If g0 is 3821658902 and g1 is 1303907164 and g2 is 771325313 and g3 is 2920612592
         Return 3
+    End if
+    # Windows Recovery Environment: DE94BBA4-06D1-4D40-A16A-BFD50179D6AC
+    If g0 is 3734289316 and g1 is 1296041681 and g2 is 3586091681 and g3 is 2899736833
+        Return 7
     End if
     # Linux Filesystem: 0FC63DAF-8483-4772-8E79-3D69D8477DE4
     If g0 is 264650159 and g1 is 1198687363 and g2 is 1765636494 and g3 is 3833415640
@@ -200,14 +212,79 @@ Define inst classify gpt guid with ep as whole number returning whole number
     Return 0
 End definition
 
+Define inst align up mib with lba as whole number returning whole number
+    Set rem to result of band with (lba, 2047)
+    If rem is not 0
+        Return lba plus (2048 minus rem)
+    End if
+    Return lba
+End definition
+
+Define inst name starts flowos with nptr as whole number returning whole number
+    Set c0 to result of mem read u8 with (nptr plus 0)
+    Set c1 to result of mem read u8 with (nptr plus 1)
+    Set c2 to result of mem read u8 with (nptr plus 2)
+    Set c3 to result of mem read u8 with (nptr plus 3)
+    Set c4 to result of mem read u8 with (nptr plus 4)
+    Set c5 to result of mem read u8 with (nptr plus 5)
+    If c0 is not 70 and c0 is not 102
+        Return 0
+    End if
+    If c1 is not 76 and c1 is not 108
+        Return 0
+    End if
+    If c2 is not 79 and c2 is not 111
+        Return 0
+    End if
+    If c3 is not 87 and c3 is not 119
+        Return 0
+    End if
+    If c4 is not 79 and c4 is not 111
+        Return 0
+    End if
+    If c5 is not 83 and c5 is not 115
+        Return 0
+    End if
+    Return 1
+End definition
+
+Define inst sort parts lba with inst st as whole number and cnt as whole number
+    If cnt is below 2
+        Return
+    End if
+    Set tmp to inst st plus 4608
+    Set i to 0
+    While i is below (cnt minus 1)
+        Set j to 0
+        While j is below (cnt minus 1 minus i)
+            Set pa to inst st plus 1536 plus j multiplied by 128
+            Set pb to pa plus 128
+            Set sa to result of mem read u64 with (pa plus 16)
+            Set sb to result of mem read u64 with (pb plus 16)
+            If sa is greater than sb
+                Run pqc memcpy with tmp, pa, 128
+                Run pqc memcpy with pa, pb, 128
+                Run pqc memcpy with pb, tmp, 128
+            End if
+            Increase j by 1
+        End while
+        Increase i by 1
+    End while
+End definition
+
 # ----------------------------------------------------------------------------
-# Parse GPT (or MBR fallback) Partition Table of Selected Disk
+# Parse GPT (or MBR fallback) Partition Table + Unallocated Space Gap Detector
 # ----------------------------------------------------------------------------
 Define inst parse partitions with inst st as whole number returning whole number
     Set didx to result of mem read u64 with (inst st plus 16)
     Set dcnt to result of mem read u64 with (inst st plus 8)
     Run mem write u64 with (inst st plus 32), 0
     Run mem write u64 with (inst st plus 24), (0 minus 1)
+    Run mem write u64 with (inst st plus 208), 34
+    Run mem write u64 with (inst st plus 216), 0
+    Run mem write u64 with (inst st plus 224), 0
+    Run mem write u64 with (inst st plus 232), 0
+    Run mem write u64 with (inst st plus 240), 0
     If didx is below 0 or didx is at least dcnt
         Return 0
     End if
@@ -215,6 +292,7 @@ Define inst parse partitions with inst st as whole number returning whole number
     Set sbuf to inst st plus 4096
     Set arr to inst st plus 8192
     Set dent to inst st plus 512 plus didx multiplied by 128
+    Set tot sec to result of mem read u64 with (dent plus 24)
 
     # Read LBA 1 (GPT Header)
     If result of inst disk read sector with (inst st, didx, 1, sbuf) is not 1
@@ -223,6 +301,17 @@ Define inst parse partitions with inst st as whole number returning whole number
     Set pcnt to 0
     If result of mem read u64 with (sbuf) is 6075990659671082565
         Run mem write u64 with (dent plus 40), 1
+        Set first usable to result of mem read u64 with (sbuf plus 40)
+        Set last usable to result of mem read u64 with (sbuf plus 48)
+        If first usable is below 34
+            Set first usable to 34
+        End if
+        If last usable is 0 or last usable is greater than (tot sec minus 34)
+            Set last usable to tot sec minus 34
+        End if
+        Run mem write u64 with (inst st plus 208), first usable
+        Run mem write u64 with (inst st plus 216), last usable
+
         Set plba to result of mem read u64 with (sbuf plus 72)
         Set num e to result of mem read u32 with (sbuf plus 80)
         If num e is greater than 128
@@ -237,8 +326,9 @@ Define inst parse partitions with inst st as whole number returning whole number
             Set rok to result of inst disk read sector with (inst st, didx, (plba plus s), (arr plus s multiplied by 512))
             Increase s by 1
         End while
+
         Set ei to 0
-        While ei is below num e and pcnt is below 16
+        While ei is below num e and pcnt is below 14
             Set ep to arr plus ei multiplied by 128
             Set glo to result of mem read u64 with (ep plus 0)
             Set ghi to result of mem read u64 with (ep plus 8)
@@ -251,11 +341,13 @@ Define inst parse partitions with inst st as whole number returning whole number
                 If elba is at least slba
                     Set psec to elba minus slba plus 1
                 End if
+                Set pmb to result of bshr with (psec, 11)
+                Set ptid to result of inst classify gpt guid with (ep)
                 Run mem write u64 with (dst plus 0), ei
-                Run mem write u64 with (dst plus 8), (result of inst classify gpt guid with (ep))
+                Run mem write u64 with (dst plus 8), ptid
                 Run mem write u64 with (dst plus 16), slba
                 Run mem write u64 with (dst plus 24), elba
-                Run mem write u64 with (dst plus 32), (result of bshr with (psec, 11))
+                Run mem write u64 with (dst plus 32), pmb
                 Run mem write u64 with (dst plus 88), glo
                 Run mem write u64 with (dst plus 96), ghi
                 # Decode UTF-16LE partition name (offset 56..127, up to 36 chars)
@@ -272,10 +364,150 @@ Define inst parse partitions with inst st as whole number returning whole number
                     End if
                     Increase ni by 1
                 End while
+
+                # Classify protection & dual-boot readiness flags
+                Set pflags to 0
+                Set isflow to result of inst name starts flowos with (dst plus 40)
+                If ptid is 1
+                    If isflow is 1
+                        Set pflags to 16
+                    Otherwise
+                        Set pflags to 1
+                    End if
+                Otherwise if ptid is 3 or ptid is 7
+                    Set pflags to 1
+                Otherwise if ptid is 5
+                    Set pflags to 16
+                Otherwise if ptid is 2
+                    # Probe partition LBA+0 offset +3 for NTFS signature ("NTFS    ")
+                    Set has ntfs to 0
+                    If result of inst disk read sector with (inst st, didx, slba, sbuf) is 1
+                        If result of mem read u64 with (sbuf plus 3) is 2314885531676595278
+                            Set has ntfs to 1
+                        End if
+                    End if
+                    If has ntfs is 1
+                        If isflow is 1 and pmb is at least 80
+                            Set pflags to 12
+                        Otherwise
+                            Set pflags to 5
+                        End if
+                    Otherwise
+                        If pmb is at least 80
+                            Set pflags to 8
+                        End if
+                    End if
+                Otherwise
+                    If pmb is at least 80
+                        Set pflags to 8
+                    End if
+                End if
+                Run mem write u64 with (dst plus 104), pflags
                 Increase pcnt by 1
             End if
             Increase ei by 1
         End while
+
+        Run mem write u64 with (inst st plus 224), pcnt
+        Set real cnt to pcnt
+        Run inst sort parts lba with inst st, real cnt
+
+        # Scan all gaps between first_usable and last_usable for Unallocated Free Space >= 64 MiB (131072 sectors)
+        Set cursor to first usable
+        If cursor is below 2048
+            Set cursor to 2048
+        End if
+        Set gap cnt to 0
+        Set gi to 0
+        While gi is below real cnt
+            Set pcur to inst st plus 1536 plus gi multiplied by 128
+            Set ps to result of mem read u64 with (pcur plus 16)
+            Set pe to result of mem read u64 with (pcur plus 24)
+            Set gs to result of inst align up mib with (cursor)
+            If ps is greater than gs and (ps minus gs) is at least 131072 and pcnt is below 16
+                Set ge to ps minus 1
+                Set gsec to ge minus gs plus 1
+                Set gmb to result of bshr with (gsec, 11)
+                Set gdst to inst st plus 1536 plus pcnt multiplied by 128
+                Run pqc memzero with gdst, 128
+                Run mem write u64 with (gdst plus 0), 255
+                Run mem write u64 with (gdst plus 8), 8
+                Run mem write u64 with (gdst plus 16), gs
+                Run mem write u64 with (gdst plus 24), ge
+                Run mem write u64 with (gdst plus 32), gmb
+                Run inst copy str mem with (gdst plus 40), "Unallocated Free Space", 48
+                Set gfl to 2
+                If gmb is at least 80
+                    Set gfl to 10
+                End if
+                Run mem write u64 with (gdst plus 104), gfl
+                Increase pcnt by 1
+                Increase gap cnt by 1
+            End if
+            If pe plus 1 is greater than cursor
+                Set cursor to pe plus 1
+            End if
+            Increase gi by 1
+        End while
+
+        # Trailing Unallocated Free Space after last partition up to last_usable_lba
+        Set gs to result of inst align up mib with (cursor)
+        If last usable is at least gs and (last usable minus gs plus 1) is at least 131072 and pcnt is below 16
+            Set gsec to last usable minus gs plus 1
+            Set gmb to result of bshr with (gsec, 11)
+            Set gdst to inst st plus 1536 plus pcnt multiplied by 128
+            Run pqc memzero with gdst, 128
+            Run mem write u64 with (gdst plus 0), 255
+            Run mem write u64 with (gdst plus 8), 8
+            Run mem write u64 with (gdst plus 16), gs
+            Run mem write u64 with (gdst plus 24), last usable
+            Run mem write u64 with (gdst plus 32), gmb
+            Run inst copy str mem with (gdst plus 40), "Unallocated Free Space", 48
+            Set gfl to 2
+            If gmb is at least 80
+                Set gfl to 10
+            End if
+            Run mem write u64 with (gdst plus 104), gfl
+            Increase pcnt by 1
+            Increase gap cnt by 1
+        End if
+
+        # Sort combined list (real partitions + unallocated gaps) by physical LBA order
+        Run inst sort parts lba with inst st, pcnt
+        Run mem write u64 with (inst st plus 232), gap cnt
+
+        # Count protected partitions & auto-select best Dual-Boot target
+        Set prot cnt to 0
+        Set best unalloc to 0 minus 1
+        Set best ready to 0 minus 1
+        Set ci to 0
+        While ci is below pcnt
+            Set cp to inst st plus 1536 plus ci multiplied by 128
+            Set ctid to result of mem read u64 with (cp plus 8)
+            Set cfl to result of mem read u64 with (cp plus 104)
+            If result of band with (cfl, 1) is not 0
+                Increase prot cnt by 1
+            End if
+            If result of band with (cfl, 8) is not 0
+                If ctid is 8 and best unalloc is below 0
+                    Set best unalloc to ci
+                End if
+                If best ready is below 0
+                    Set best ready to ci
+                End if
+            End if
+            Increase ci by 1
+        End while
+        Run mem write u64 with (inst st plus 240), prot cnt
+        Run mem write u64 with (inst st plus 32), pcnt
+        If best unalloc is at least 0
+            Run mem write u64 with (inst st plus 24), best unalloc
+        Otherwise if best ready is at least 0
+            Run mem write u64 with (inst st plus 24), best ready
+        Otherwise if pcnt is greater than 0
+            Run mem write u64 with (inst st plus 24), 0
+        End if
+        Return pcnt
     Otherwise
         Run mem write u64 with (dent plus 40), 0
         # Check LBA 0 for legacy MBR partitions (signature 0xAA55)
@@ -295,6 +527,7 @@ Define inst parse partitions with inst st as whole number returning whole number
                         Run mem write u64 with (dst plus 16), mstart
                         Run mem write u64 with (dst plus 24), (mstart plus mlen minus 1)
                         Run mem write u64 with (dst plus 32), (result of bshr with (mlen, 11))
+                        Run mem write u64 with (dst plus 104), 1
                         Run inst copy str mem with (dst plus 40), "Legacy MBR Partition", 48
                         Increase pcnt by 1
                     End if
@@ -311,9 +544,6 @@ Define inst parse partitions with inst st as whole number returning whole number
     Return pcnt
 End definition
 
-# ----------------------------------------------------------------------------
-# Enumerate All Physical Block Devices (NVMe, AHCI SATA, ATA PIO)
-# ----------------------------------------------------------------------------
 Define inst enumerate disks with inst st as whole number returning whole number
     Set nvme st to result of mem read u64 with (inst st plus 168)
     Set dcnt to 0
@@ -431,6 +661,7 @@ End definition
 # ----------------------------------------------------------------------------
 # Write Primary & Backup GPT Headers + Partition Entry Array (with valid CRC32)
 # ----------------------------------------------------------------------------
+
 Define inst write gpt arr with inst st as whole number and didx as whole number and disk guid ptr as whole number returning whole number
     Set dent to inst st plus 512 plus didx multiplied by 128
     Set tot sec to result of mem read u64 with (dent plus 24)
@@ -550,6 +781,92 @@ End definition
 # ----------------------------------------------------------------------------
 # Real Partition Management: Delete Partition & Create Partition
 # ----------------------------------------------------------------------------
+
+# ----------------------------------------------------------------------------
+# Non-Destructive GPT Update (Preserves LBA 0 Protective MBR & Existing Entries)
+# ----------------------------------------------------------------------------
+Define inst write gpt preserve mbr with inst st as whole number and didx as whole number and disk guid ptr as whole number and first u as whole number and last u as whole number returning whole number
+    Set dent to inst st plus 512 plus didx multiplied by 128
+    Set tot sec to result of mem read u64 with (dent plus 24)
+    If tot sec is below 4096
+        Return 0
+    End if
+    Set arr to inst st plus 8192
+    Set sbuf to inst st plus 4096
+
+    Set arr crc to result of inst crc32 calc with (inst st, arr, 16384)
+    Set last lba to tot sec minus 1
+    Set bk part lba to tot sec minus 33
+
+    # 1. Build & Write Primary GPT Header at LBA 1 (LBA 0 Protective MBR untouched!)
+    Run pqc memzero with sbuf, 512
+    Run mem write u64 with (sbuf plus 0), 6075990659671082565
+    Run mem write u32 with (sbuf plus 8), 65536
+    Run mem write u32 with (sbuf plus 12), 92
+    Run mem write u32 with (sbuf plus 16), 0
+    Run mem write u32 with (sbuf plus 20), 0
+    Run mem write u64 with (sbuf plus 24), 1
+    Run mem write u64 with (sbuf plus 32), last lba
+    Run mem write u64 with (sbuf plus 40), first u
+    Run mem write u64 with (sbuf plus 48), last u
+    Run pqc memcpy with (sbuf plus 56), disk guid ptr, 16
+    Run mem write u64 with (sbuf plus 72), 2
+    Run mem write u32 with (sbuf plus 80), 128
+    Run mem write u32 with (sbuf plus 84), 128
+    Run mem write u32 with (sbuf plus 88), arr crc
+    Set ph crc to result of inst crc32 calc with (inst st, sbuf, 92)
+    Run mem write u32 with (sbuf plus 16), ph crc
+    If result of inst disk write sector with (inst st, didx, 1, sbuf) is not 1
+        Return 0
+    End if
+
+    # 2. Write Primary Partition Entry Array at LBA 2..33 (32 sectors)
+    Set s to 0
+    While s is below 32
+        If result of inst disk write sector with (inst st, didx, (2 plus s), (arr plus s multiplied by 512)) is not 1
+            Return 0
+        End if
+        Increase s by 1
+    End while
+
+    # 3. Write Backup Partition Entry Array at LBA (tot_sec - 33)..(tot_sec - 2)
+    Set s to 0
+    While s is below 32
+        If result of inst disk write sector with (inst st, didx, (bk part lba plus s), (arr plus s multiplied by 512)) is not 1
+            Return 0
+        End if
+        Increase s by 1
+    End while
+
+    # 4. Build & Write Backup GPT Header at LBA (tot_sec - 1)
+    Run pqc memzero with sbuf, 512
+    Run mem write u64 with (sbuf plus 0), 6075990659671082565
+    Run mem write u32 with (sbuf plus 8), 65536
+    Run mem write u32 with (sbuf plus 12), 92
+    Run mem write u32 with (sbuf plus 16), 0
+    Run mem write u32 with (sbuf plus 20), 0
+    Run mem write u64 with (sbuf plus 24), last lba
+    Run mem write u64 with (sbuf plus 32), 1
+    Run mem write u64 with (sbuf plus 40), first u
+    Run mem write u64 with (sbuf plus 48), last u
+    Run pqc memcpy with (sbuf plus 56), disk guid ptr, 16
+    Run mem write u64 with (sbuf plus 72), bk part lba
+    Run mem write u32 with (sbuf plus 80), 128
+    Run mem write u32 with (sbuf plus 84), 128
+    Run mem write u32 with (sbuf plus 88), arr crc
+    Set bh crc to result of inst crc32 calc with (inst st, sbuf, 92)
+    Run mem write u32 with (sbuf plus 16), bh crc
+    If result of inst disk write sector with (inst st, didx, last lba, sbuf) is not 1
+        Return 0
+    End if
+
+    Run mem write u64 with (dent plus 40), 1
+    Return 1
+End definition
+
+# ----------------------------------------------------------------------------
+# Real Partition Management: Delete Partition (Protected Windows Guard)
+# ----------------------------------------------------------------------------
 Define inst delete selected partition with inst st as whole number returning whole number
     Set didx to result of mem read u64 with (inst st plus 16)
     Set pidx to result of mem read u64 with (inst st plus 24)
@@ -563,18 +880,30 @@ Define inst delete selected partition with inst st as whole number returning who
         Return 0
     End if
     Set pinfo to inst st plus 1536 plus pidx multiplied by 128
+    Set ptid to result of mem read u64 with (pinfo plus 8)
+    Set pflags to result of mem read u64 with (pinfo plus 104)
+    If ptid is 8
+        Run inst write status with inst st, "Unallocated Free Space is already empty."
+        Return 0
+    End if
+    If result of band with (pflags, 1) is not 0
+        Run inst write status with inst st, "Blocked: Protected Windows/UEFI partition cannot be deleted."
+        Return 0
+    End if
     Set gpt idx to result of mem read u64 with (pinfo plus 0)
-    # Read existing Disk GUID from LBA 1
+    # Read existing Disk GUID & usable LBA bounds from LBA 1
     Set sbuf to inst st plus 4096
     If result of inst disk read sector with (inst st, didx, 1, sbuf) is not 1
         Return 0
     End if
     Set dguid to inst st plus 4608
     Run pqc memcpy with dguid, (sbuf plus 56), 16
+    Set first u to result of mem read u64 with (sbuf plus 40)
+    Set last u to result of mem read u64 with (sbuf plus 48)
     # Zero the GPT entry in arr (already loaded by inst_parse_partitions)
     Set arr to inst st plus 8192
     Run pqc memzero with (arr plus gpt idx multiplied by 128), 128
-    If result of inst write gpt arr with (inst st, didx, dguid) is not 1
+    If result of inst write gpt preserve mbr with (inst st, didx, dguid, first u, last u) is not 1
         Run inst write status with inst st, "Error writing updated GPT after partition deletion."
         Return 0
     End if
@@ -723,6 +1052,7 @@ Define inst fat32 write file data with inst st as whole number and didx as whole
     Return 1
 End definition
 
+
 Define inst format fat32 esp with inst st as whole number and didx as whole number and esp lba as whole number and esp sec as whole number returning whole number
     Set boot info to result of mem read u64 with (inst st plus 160)
     Set efi ptr to result of mem read u64 with (boot info plus 960)
@@ -744,7 +1074,7 @@ Define inst format fat32 esp with inst st as whole number and didx as whole numb
     Set data lba to esp lba plus data off
     Set tot clus to esp sec minus data off
 
-    # Cluster allocation: 2=Root, 3=/EFI, 4=/EFI/BOOT, 5=/EFI/FLOWOS, 6+=5 boot files
+    # Cluster allocation: 2=Root, 3=/EFI, 4=/EFI/BOOT, 5=/EFI/FLOWOS, 6+=6 boot files
     Set n efi to result of bshr with ((efi sz plus 511), 9)
     Set n kern to result of bshr with ((kern sz plus 511), 9)
     Set n sig to result of bshr with ((sig sz plus 511), 9)
@@ -753,7 +1083,8 @@ Define inst format fat32 esp with inst st as whole number and didx as whole numb
     Set c esig to c ekern plus n kern
     Set c rkern to c esig plus n sig
     Set c rsig to c rkern plus n kern
-    Set nxt free to c rsig plus n sig
+    Set c fefi to c rsig plus n sig
+    Set nxt free to c fefi plus n efi
     Set free cnt to tot clus minus (nxt free minus 2)
 
     If nxt free is greater than 16000
@@ -860,6 +1191,7 @@ Define inst format fat32 esp with inst st as whole number and didx as whole numb
     Run inst fat32 link chain with fat buf, c esig, n sig
     Run inst fat32 link chain with fat buf, c rkern, n kern
     Run inst fat32 link chain with fat buf, c rsig, n sig
+    Run inst fat32 link chain with fat buf, c fefi, n efi
 
     Set act fsec to result of bshr with ((nxt free plus 127), 7)
     Set fat1 lba to esp lba plus rsvd sec
@@ -915,11 +1247,12 @@ Define inst format fat32 esp with inst st as whole number and didx as whole numb
     Run inst fat32 write dirent with (sbuf plus 32), "..         ", 16, 3, 0
     Run inst fat32 write dirent with (sbuf plus 64), "KERNEL  ELF", 32, c ekern, kern sz
     Run inst fat32 write dirent with (sbuf plus 96), "KERNEL  SIG", 32, c esig, sig sz
+    Run inst fat32 write dirent with (sbuf plus 128), "BOOTX64 EFI", 32, c fefi, efi sz
     If result of inst disk write sector with (inst st, didx, (data lba plus 3), sbuf) is not 1
         Return 0
     End if
 
-    # 6. Copy All 5 Boot Payload Files to FAT32 Data Clusters
+    # 6. Copy All 6 Boot Payload Files to FAT32 Data Clusters
     If result of inst fat32 write file data with (inst st, didx, data lba, c efi, efi ptr, efi sz) is not 1
         Return 0
     End if
@@ -935,18 +1268,250 @@ Define inst format fat32 esp with inst st as whole number and didx as whole numb
     If result of inst fat32 write file data with (inst st, didx, data lba, c rsig, sig ptr, sig sz) is not 1
         Return 0
     End if
+    If result of inst fat32 write file data with (inst st, didx, data lba, c fefi, efi ptr, efi sz) is not 1
+        Return 0
+    End if
 
-    Run com1 putln with "[FLOW-INSTALL] FAT32_ESP_FORMATTED FILES=5"
+    Run com1 putln with "[FLOW-INSTALL] FAT32_ESP_FORMATTED FILES=6"
     Return 1
 End definition
 
 # ----------------------------------------------------------------------------
-# Full Clean & Install FlowOS onto Target Disk
-#   1. Writes Protective MBR + Primary/Backup GPT with valid IEEE 802.3 CRC32
-#      Part 1: 64 MiB EF00 EFI System Partition ("FlowOS ESP") at LBA 2048
-#      Part 2: Remaining disk space ("FlowOS VaultFS")
-#   2. Formats Part 1 as FAT32 ESP with BOOTX64.EFI, KERNEL.ELF, KERNEL.SIG
-#   3. Initializes Part 2 with an encrypted FlowOS VaultFS v3 superblock
+# Non-Destructive Dual-Boot Installer (Mode A: Unallocated Space, Mode B: Empty Partition)
+#   - Preserves ALL existing Windows EFI, MSR, NTFS C:, and Recovery partitions byte-for-byte!
+#   - Writes ONLY updated Primary/Backup GPT headers+arrays + FlowOS sectors inside [t_start..t_end].
+# ----------------------------------------------------------------------------
+Define inst install dualboot with inst st as whole number and didx as whole number and pidx as whole number returning whole number
+    Set dcnt to result of mem read u64 with (inst st plus 8)
+    Set pcnt to result of mem read u64 with (inst st plus 32)
+    If didx is below 0 or didx is at least dcnt or pidx is below 0 or pidx is at least pcnt
+        Run mem write u64 with (inst st plus 48), 3
+        Run inst write status with inst st, "Select Unallocated Free Space or an empty target partition first."
+        Return 0
+    End if
+
+    Set dent to inst st plus 512 plus didx multiplied by 128
+    If result of mem read u64 with (dent plus 40) is not 1
+        Run mem write u64 with (inst st plus 48), 3
+        Run inst write status with inst st, "Dual-Boot requires an existing GPT disk (use Wipe Whole Disk for blank drives)."
+        Return 0
+    End if
+
+    Set pinfo to inst st plus 1536 plus pidx multiplied by 128
+    Set ptid to result of mem read u64 with (pinfo plus 8)
+    Set pflags to result of mem read u64 with (pinfo plus 104)
+    Set tgt gpt idx to result of mem read u64 with (pinfo plus 0)
+    Set t slba to result of mem read u64 with (pinfo plus 16)
+    Set t elba to result of mem read u64 with (pinfo plus 24)
+
+    If result of band with (pflags, 1) is not 0
+        Run mem write u64 with (inst st plus 48), 3
+        Run inst write status with inst st, "Blocked: Protected Windows/UEFI partition cannot be overwritten."
+        Return 0
+    End if
+
+    # Mode A = Unallocated Free Space (ptid == 8), Mode B = Selected Empty Partition
+    Set mode id to 2
+    If ptid is 8
+        Set mode id to 1
+    End if
+
+    # Carve 64 MiB FlowOS Boot ESP (131072 sectors) + remaining FlowOS VaultFS (>= 16 MiB = 32768 sectors)
+    Set esp lba to result of inst align up mib with (t slba)
+    Set esp sec to 131072
+    Set esp elba to esp lba plus esp sec minus 1
+    Set vfs lba to esp elba plus 1
+    Set vfs elba to t elba
+    If vfs elba is below (vfs lba plus 32767)
+        Run mem write u64 with (inst st plus 48), 3
+        Run inst write status with inst st, "Selected space too small (minimum 80 MiB required for Dual-Boot)."
+        Return 0
+    End if
+
+    # Read Primary GPT Header at LBA 1 to preserve exact Disk GUID & usable LBA bounds
+    Set sbuf to inst st plus 4096
+    If result of inst disk read sector with (inst st, didx, 1, sbuf) is not 1
+        Run mem write u64 with (inst st plus 48), 3
+        Run inst write status with inst st, "Failed to read existing Primary GPT Header."
+        Return 0
+    End if
+    If result of mem read u64 with (sbuf) is not 6075990659671082565
+        Run mem write u64 with (inst st plus 48), 3
+        Run inst write status with inst st, "Primary GPT signature invalid - aborting safely."
+        Return 0
+    End if
+    Set dguid to inst st plus 4608
+    Run pqc memcpy with dguid, (sbuf plus 56), 16
+    Set first u to result of mem read u64 with (sbuf plus 40)
+    Set last u to result of mem read u64 with (sbuf plus 48)
+    If esp lba is below first u or vfs elba is greater than last u
+        Run mem write u64 with (inst st plus 48), 3
+        Run inst write status with inst st, "Target LBA range outside GPT usable bounds - aborting safely."
+        Return 0
+    End if
+
+    # Re-read all 32 sectors of existing GPT Partition Entry Array into arr
+    Set arr to inst st plus 8192
+    Set plba to result of mem read u64 with (sbuf plus 72)
+    If plba is 0
+        Set plba to 2
+    End if
+    Set rs to 0
+    While rs is below 32
+        If result of inst disk read sector with (inst st, didx, (plba plus rs), (arr plus rs multiplied by 512)) is not 1
+            Run mem write u64 with (inst st plus 48), 3
+            Run inst write status with inst st, "Failed to read existing GPT entry array."
+            Return 0
+        End if
+        Increase rs by 1
+    End while
+
+    # Ironclad Overlap Safety Check against EVERY existing GPT entry (excluding target slot in Mode B)
+    Set slot0 to 0 minus 1
+    Set slot1 to 0 minus 1
+    If mode id is 2
+        Set slot0 to tgt gpt idx
+    End if
+    Set ei to 0
+    While ei is below 128
+        Set ep to arr plus ei multiplied by 128
+        Set glo to result of mem read u64 with (ep plus 0)
+        Set ghi to result of mem read u64 with (ep plus 8)
+        If glo is 0 and ghi is 0
+            If slot0 is below 0
+                Set slot0 to ei
+            Otherwise if slot1 is below 0
+                Set slot1 to ei
+            End if
+        Otherwise
+            If mode id is 1 or ei is not tgt gpt idx
+                Set es to result of mem read u64 with (ep plus 32)
+                Set ee to result of mem read u64 with (ep plus 40)
+                If vfs elba is at least es and esp lba is at most ee
+                    Run mem write u64 with (inst st plus 48), 3
+                    Run inst write status with inst st, "Safety abort: target overlaps an existing GPT partition!"
+                    Return 0
+                End if
+            End if
+        End if
+        Increase ei by 1
+    End while
+
+    If slot0 is below 0 or slot1 is below 0
+        Run mem write u64 with (inst st plus 48), 3
+        Run inst write status with inst st, "No free GPT partition slots available (128-entry table full)."
+        Return 0
+    End if
+
+    Run mem write u64 with (inst st plus 40), 0
+    Run mem write u64 with (inst st plus 48), 1
+    Run mem write u64 with (inst st plus 56), 20
+    Run inst write status with inst st, "Appending FlowOS Boot + VaultFS to GPT (Windows untouched)..."
+
+    # Populate slot0: FlowOS Boot (EFI System Partition C12A7328-F81F-11D2-BA4B-00A0C93EC93B)
+    Set e0 to arr plus slot0 multiplied by 128
+    Run pqc memzero with e0, 128
+    Run mem write u64 with (e0 plus 0), 1284361659022471976
+    Run mem write u64 with (e0 plus 8), 4308043554250312634
+    Run inst gen guid with (e0 plus 16), (401 plus slot0)
+    Run mem write u64 with (e0 plus 32), esp lba
+    Run mem write u64 with (e0 plus 40), esp elba
+    Run inst write gpt entry name with e0, "FlowOS Boot"
+
+    # Populate slot1: FlowOS VaultFS (464C4F57-5641-4C54-8000-5A4F45534348)
+    Set e1 to arr plus slot1 multiplied by 128
+    Run pqc memzero with e1, 128
+    Run mem write u64 with (e1 plus 0), 5500116415172267863
+    Run mem write u64 with (e1 plus 8), 5207097028836786304
+    Run inst gen guid with (e1 plus 16), (502 plus slot1)
+    Run mem write u64 with (e1 plus 32), vfs lba
+    Run mem write u64 with (e1 plus 40), vfs elba
+    Run inst write gpt entry name with e1, "FlowOS VaultFS"
+
+    # Write updated Primary & Backup GPT Headers + Entry Arrays (LBA 0 MBR & Windows sectors untouched!)
+    If result of inst write gpt preserve mbr with (inst st, didx, dguid, first u, last u) is not 1
+        Run mem write u64 with (inst st plus 48), 3
+        Run inst write status with inst st, "Failed to update Primary/Backup GPT headers."
+        Return 0
+    End if
+    Run com1 putln with "[FLOW-INSTALL] GPT_WRITTEN CRC32_OK"
+
+    # Format FlowOS Boot (strictly inside esp_lba..esp_elba) as FAT32 ESP
+    Run mem write u64 with (inst st plus 56), 55
+    Run inst write status with inst st, "Formatting FlowOS Boot FAT32 ESP (Windows EFI untouched)..."
+    If result of inst format fat32 esp with (inst st, didx, esp lba, esp sec) is not 1
+        Run mem write u64 with (inst st plus 48), 3
+        Return 0
+    End if
+
+    # Initialize FlowOS VaultFS (strictly inside vfs_lba..vfs_lba+12) with XChaCha20-Poly1305 superblock
+    Run mem write u64 with (inst st plus 56), 85
+    Run inst write status with inst st, "Initializing encrypted FlowOS VaultFS v3 partition..."
+    Set dkey to result of mem read u64 with (inst st plus 184)
+    Set vfs base to result of mem read u64 with (inst st plus 192)
+    Set scr to result of mem read u64 with (inst st plus 200)
+    Set vbuf to inst st plus 28672
+    Run pqc memzero with vbuf, 6656
+    Run mem write u64 with (vbuf plus 0), 3626318868538641478
+    Run mem write u64 with (vbuf plus 8), 3
+    Run mem write u64 with (vbuf plus 16), 6144
+    Run mem write u64 with (vbuf plus 24), (result of cpu rdrand64)
+    Run mem write u64 with (vbuf plus 32), (result of cpu rdseed64)
+    Run mem write u64 with (vbuf plus 40), (result of cpu rdtsc)
+    Run aead xchacha20 poly1305 seal with dkey, (vbuf plus 24), vbuf, 24, vfs base, 6144, (vbuf plus 512), (vbuf plus 48), scr
+    Set vs to 0
+    While vs is below 13
+        If result of inst disk write sector with (inst st, didx, (vfs lba plus vs), (vbuf plus vs multiplied by 512)) is not 1
+            Run mem write u64 with (inst st plus 48), 3
+            Run inst write status with inst st, "Failed to write VaultFS v3 superblock."
+            Return 0
+        End if
+        Increase vs by 1
+    End while
+    Run com1 putln with "[FLOW-INSTALL] VAULTFS_PART_READY"
+
+    Run mem write u64 with (inst st plus 248), esp lba
+    Run mem write u64 with (inst st plus 256), vfs lba
+    Set np to result of inst parse partitions with (inst st)
+    Run mem write u64 with (inst st plus 48), 2
+    Run mem write u64 with (inst st plus 56), 100
+    Run inst write status with inst st, "Dual-Boot Complete - Windows preserved! Remove USB & reboot."
+
+    Run com1 puts with "[FLOW-INSTALL] DUALBOOT_TARGET MODE="
+    If mode id is 1
+        Run com1 puts with "A"
+    Otherwise
+        Run com1 puts with "B"
+    End if
+    Run com1 puts with " ESP_LBA="
+    Run com1 put dec with esp lba
+    Run com1 puts with " VFS_LBA="
+    Run com1 put dec with vfs lba
+    Run com1 putln with ""
+    Run com1 putln with "[FLOW-INSTALL] DUALBOOT_GPT_PRESERVED_OK"
+    Return 1
+End definition
+
+# Automated Dual-Boot Test Entrypoint (Suite 14): finds GPT disk with Unallocated Space and installs non-destructively
+Define inst test dualboot auto with inst st as whole number returning whole number
+    Set dcnt to result of inst enumerate disks with (inst st)
+    Set didx to result of mem read u64 with (inst st plus 16)
+    Set pcnt to result of mem read u64 with (inst st plus 32)
+    Set prot to result of mem read u64 with (inst st plus 240)
+    Set gaps to result of mem read u64 with (inst st plus 232)
+    Run com1 puts with "[FLOW-INSTALL] DUALBOOT_SCAN PROTECTED="
+    Run com1 put dec with prot
+    Run com1 puts with " FREE_GAPS="
+    Run com1 put dec with gaps
+    Run com1 puts with " PARTS="
+    Run com1 put dec with pcnt
+    Run com1 putln with ""
+    Set pidx to result of mem read u64 with (inst st plus 24)
+    Return result of inst install dualboot with (inst st, didx, pidx)
+End definition
+
+# ----------------------------------------------------------------------------
+# Full Clean & Install FlowOS onto Target Disk (Wipe Whole Disk Mode)
 # ----------------------------------------------------------------------------
 Define inst install flowos disk with inst st as whole number and didx as whole number returning whole number
     Set dcnt to result of mem read u64 with (inst st plus 8)

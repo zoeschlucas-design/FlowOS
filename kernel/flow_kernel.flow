@@ -765,7 +765,7 @@ Define k boot stage with ctx as whole number and pct as whole number and label a
 
     # Clean consumer bottom badge
     Run gfx fill circle with ctx, 404, 718, 4, green
-    Run gfx draw str with ctx, 416, 711, "PQC Verified  |  v2.2.1  |  Zoesch Technologies", (result of gfx rgb with (240, 246, 255))
+    Run gfx draw str with ctx, 416, 711, "PQC Verified  |  v2.3.0  |  Zoesch Technologies", (result of gfx rgb with (240, 246, 255))
     Run gfx present with ctx
     Run com1 puts with "[FLOW-BOOT] STAGE "
     Run com1 put dec with pct
@@ -996,7 +996,7 @@ Define kernel main with boot info as whole number
 
     # 7. Populate initial Flow Terminal scrollback
     Run pqc memzero with term base, 768
-    Run term push line with term base, "FlowOS v2.2.1 (x86-64)"
+    Run term push line with term base, "FlowOS v2.3.0 (x86-64)"
     Run term push line with term base, "[OK] SLH-DSA Signed Boot + ML-KEM-768 + AEAD"
     If loaded is 1
         Run term push line with term base, "[OK] VaultFS loaded from persistent ATA disk!"
@@ -1539,8 +1539,16 @@ Define kernel main with boot info as whole number
                         Set dc2 to result of inst enumerate disks with (inst st)
                     End if
                     Set view id to 10
-                    Run term push line with term base, "Opened Bare-Metal Disk Installer & GPT Manager"
+                    Run term push line with term base, "Opened Dual-Boot Partition Manager & Bare-Metal Installer"
                     Run com1 putln with "[FLOW-INSTALL] UI_RENDERED_OK"
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "test-dualboot-install") is 1
+                    Run mem write u64 with (uist plus 152), 0
+                    Run mem write u64 with (uist plus 216), 0
+                    If inst st is not 0
+                        Set dbok to result of inst test dualboot auto with (inst st)
+                    End if
+                    Set view id to 10
+                    Run term push line with term base, "FlowOS non-destructive dual-boot install finished"
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "install-disk 0 confirm") is 1 or result of k str eq mem with (cmd buf, cmd len, "install-disk 1 confirm") is 1 or result of k str eq mem with (cmd buf, cmd len, "install-disk 2 confirm") is 1 or result of k str eq mem with (cmd buf, cmd len, "install-disk auto confirm") is 1
                     Run mem write u64 with (uist plus 152), 0
                     Run mem write u64 with (uist plus 216), 0

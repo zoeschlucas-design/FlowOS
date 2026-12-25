@@ -101,7 +101,7 @@ Define bios render ui with ctx as whole number and ram mb as whole number and ks
 
         # Minimal bottom security badge (clean, consumer-friendly)
         Run gfx fill circle with ctx, 400, 718, 4, green
-        Run gfx draw str with ctx, 412, 711, "PQC Verified  |  v2.2.1  |  Zoesch Technologies", (result of gfx rgb with (240, 246, 255))
+        Run gfx draw str with ctx, 412, 711, "PQC Verified  |  v2.3.0  |  Zoesch Technologies", (result of gfx rgb with (240, 246, 255))
         Run com1 putln with "[FLOW-BIOS] BOOT_SPLASH_RENDERED"
         Run gfx present with ctx
         Return

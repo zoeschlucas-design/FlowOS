@@ -1,4 +1,4 @@
-# FlowOS Windows-Setup-Style "Install FlowOS" UI & GPT Partition Manager
+# FlowOS Non-Destructive Dual-Boot Partition Manager & Bare-Metal Installer UI
 # FlowOS Native - zero C, zero Rust, zero external ASM.
 
 Define ui inst draw size with ctx as whole number and x as whole number and y as whole number and mb as whole number and col as whole number
@@ -23,16 +23,23 @@ Define ui render installer app with ctx as whole number and ks as whole number a
     Set white to result of gfx rgb with (28, 28, 30)
     Set purew to result of gfx rgb with (255, 255, 255)
     Set cardbg to result of gfx rgb with (242, 242, 247)
-    Set green to result of gfx rgb with (24, 138, 66)
+    Set green to result of gfx rgb with (22, 146, 76)
+    Set greenbg to result of gfx rgb with (216, 246, 228)
+    Set amber to result of gfx rgb with (180, 98, 12)
+    Set amberbg to result of gfx rgb with (254, 238, 210)
     Set red to result of gfx rgb with (208, 48, 56)
+    Set winblue to result of gfx rgb with (34, 112, 216)
+    Set eficol to result of gfx rgb with (214, 150, 30)
+    Set msrcol to result of gfx rgb with (138, 144, 160)
+    Set flowcol to result of gfx rgb with (16, 158, 224)
 
-    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "Install FlowOS to Disk", "v1.3.0 GPT & FAT32 ESP", active
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "Install FlowOS — Dual-Boot Partition Manager", "FlowOS v2.3.0 GPT & FAT32 ESP", active
 
     # Header bar inside window
     Set hx to wx plus 20
-    Set hy to wy plus 48
-    Run gfx draw heading with ctx, hx, hy, "Bare-Metal Disk Installer & GPT Partition Manager", txt
-    Run gfx draw str with ctx, hx, (hy plus 26), "Select an internal NVMe or AHCI SATA drive to inspect partitions or install FlowOS standalone.", muted
+    Set hy to wy plus 46
+    Run gfx draw heading with ctx, hx, hy, "Dual-Boot Partition Manager & Bare-Metal Installer", txt
+    Run gfx draw str with ctx, hx, (hy plus 24), "Install FlowOS into Unallocated Space or an empty partition while keeping Windows 100% untouched.", muted
 
     If inst st is 0
         Run gfx draw str with ctx, hx, (hy plus 70), "Installer state unavailable (UEFI PMM not initialized).", red
@@ -47,15 +54,15 @@ Define ui render installer app with ctx as whole number and ks as whole number a
     Set istate to result of mem read u64 with (inst st plus 48)
     Set iprog to result of mem read u64 with (inst st plus 56)
 
-    # Left Column: Physical Disks (x: wx+20..wx+272, y: wy+102..wy+546)
+    # Left Column: Physical Disks (x: wx+20..wx+264, y: wy+96..wy+548)
     Set lx to wx plus 20
-    Set ly to wy plus 102
-    Set lw to 252
-    Set lh to 444
-    Run gfx fill rrect alpha with ctx, lx, ly, lw, lh, cardbg, 210
+    Set ly to wy plus 96
+    Set lw to 244
+    Set lh to 452
+    Run gfx fill rrect alpha with ctx, lx, ly, lw, lh, cardbg, 212
     Run gfx draw str with ctx, (lx plus 12), (ly plus 10), "PHYSICAL DISKS", muted
-    Set c0 to result of gfx draw dec with (ctx, (lx plus 128), (ly plus 10), dcnt, acc)
-    Run gfx draw str with ctx, (c0 plus 4), (ly plus 10), "detected", muted
+    Set c0 to result of gfx draw dec with (ctx, (lx plus 124), (ly plus 10), dcnt, acc)
+    Run gfx draw str with ctx, (c0 plus 4), (ly plus 10), "found", muted
 
     If dcnt is 0
         Run gfx draw str with ctx, (lx plus 14), (ly plus 44), "No physical disks found.", muted
@@ -72,107 +79,257 @@ Define ui render installer app with ctx as whole number and ks as whole number a
             Set row txt to white
             Set row sub to muted
             If di is sdisk
-                Run gfx fill rrect alpha with ctx, (lx plus 8), ry, (lw minus 16), 56, acc, 235
+                Run gfx fill rrect alpha with ctx, (lx plus 8), ry, (lw minus 16), 56, acc, 236
                 Set row txt to purew
                 Set row sub to result of gfx rgb with (224, 238, 255)
             Otherwise
-                Run gfx fill rrect alpha with ctx, (lx plus 8), ry, (lw minus 16), 56, purew, 225
+                Run gfx fill rrect alpha with ctx, (lx plus 8), ry, (lw minus 16), 56, purew, 226
             End if
 
-            # Bus tag + Disk index
             If bus is 1
-                Run gfx draw str with ctx, (lx plus 16), (ry plus 6), "[NVMe]", row txt
+                Run gfx draw str with ctx, (lx plus 14), (ry plus 6), "[NVMe]", row txt
             Otherwise if bus is 2
-                Run gfx draw str with ctx, (lx plus 16), (ry plus 6), "[AHCI]", row txt
+                Run gfx draw str with ctx, (lx plus 14), (ry plus 6), "[AHCI]", row txt
             Otherwise
-                Run gfx draw str with ctx, (lx plus 16), (ry plus 6), "[ATA]", row txt
+                Run gfx draw str with ctx, (lx plus 14), (ry plus 6), "[ATA]", row txt
             End if
-            Run gfx draw mem str with ctx, (lx plus 68), (ry plus 6), (dent plus 48), 22, row txt
+            Run gfx draw mem str with ctx, (lx plus 66), (ry plus 6), (dent plus 48), 20, row txt
 
-            # Size + GPT / Live USB tag
-            Run ui inst draw size with ctx, (lx plus 16), (ry plus 28), szmb, row sub
+            Run ui inst draw size with ctx, (lx plus 14), (ry plus 28), szmb, row sub
             If isusb is 1
-                Run gfx draw str with ctx, (lx plus 108), (ry plus 28), "Live USB", row sub
+                Run gfx draw str with ctx, (lx plus 102), (ry plus 28), "Live USB", row sub
             Otherwise if hgpt is 1
-                Run gfx draw str with ctx, (lx plus 108), (ry plus 28), "GPT Table", row sub
+                Run gfx draw str with ctx, (lx plus 102), (ry plus 28), "GPT Disk", row sub
             Otherwise
-                Run gfx draw str with ctx, (lx plus 108), (ry plus 28), "Unformatted", row sub
+                Run gfx draw str with ctx, (lx plus 102), (ry plus 28), "Blank Disk", row sub
             End if
             Increase di by 1
         End while
     End if
 
-    # Right Column: Partition Table on Selected Disk (x: wx+286..wx+860, y: wy+102..wy+412)
-    Set px to wx plus 286
-    Set py to wy plus 102
-    Set pw to ww minus 306
-    Set ph to 306
-    Run gfx fill rrect alpha with ctx, px, py, pw, ph, cardbg, 210
-    Run gfx draw str with ctx, (px plus 14), (py plus 10), "PARTITIONS ON SELECTED DISK", muted
+    # Right Column Coordinates (x: wx+276..wx+860, pw=584)
+    Set px to wx plus 276
+    Set pw to ww minus 296
 
-    # Column headers
-    Set chy to py plus 34
-    Run gfx fill rrect alpha with ctx, (px plus 10), chy, (pw minus 20), 24, (result of gfx rgb with (226, 228, 236)), 230
-    Run gfx draw str with ctx, (px plus 18), (chy plus 4), "#", muted
-    Run gfx draw str with ctx, (px plus 50), (chy plus 4), "Type", muted
-    Run gfx draw str with ctx, (px plus 236), (chy plus 4), "Size", muted
-    Run gfx draw str with ctx, (px plus 328), (chy plus 4), "Partition Name", muted
+    # 1. Visual Horizontal Disk Partition Map Bar (y: wy+96..wy+168, h=72)
+    Set my0 to wy plus 96
+    Run gfx fill rrect alpha with ctx, px, my0, pw, 72, cardbg, 212
+    Run gfx draw str with ctx, (px plus 12), (my0 plus 8), "DISK PARTITION MAP", muted
+    # Legend swatches
+    Run gfx fill rrect alpha with ctx, (px plus 188), (my0 plus 10), 10, 10, eficol, 245
+    Run gfx draw str with ctx, (px plus 202), (my0 plus 8), "EFI", muted
+    Run gfx fill rrect alpha with ctx, (px plus 242), (my0 plus 10), 10, 10, winblue, 245
+    Run gfx draw str with ctx, (px plus 256), (my0 plus 8), "Windows", muted
+    Run gfx fill rrect alpha with ctx, (px plus 330), (my0 plus 10), 10, 10, flowcol, 245
+    Run gfx draw str with ctx, (px plus 344), (my0 plus 8), "FlowOS", muted
+    Run gfx fill rrect alpha with ctx, (px plus 408), (my0 plus 10), 10, 10, green, 245
+    Run gfx draw str with ctx, (px plus 422), (my0 plus 8), "Unallocated / Target", muted
+
+    Set bx0 to px plus 12
+    Set by0 to my0 plus 30
+    Set bw0 to pw minus 24
+    Set bh0 to 30
+    Run gfx fill rrect alpha with ctx, bx0, by0, bw0, bh0, (result of gfx rgb with (216, 220, 230)), 235
 
     If pcnt is 0
-        Run gfx draw str with ctx, (px plus 18), (chy plus 42), "Unallocated / Blank Disk - Ready for FlowOS GPT + FAT32 ESP", green
-        Run gfx draw str with ctx, (px plus 18), (chy plus 66), "Click 'Install FlowOS' to create a 64 MiB UEFI ESP + encrypted VaultFS.", muted
+        Run gfx fill rrect alpha with ctx, bx0, by0, bw0, bh0, green, 220
+        Run gfx draw str with ctx, (bx0 plus 16), (by0 plus 8), "100% Blank / Unallocated Disk", purew
+    Otherwise
+        # Compute total displayed MiB for proportional horizontal partition map
+        Set tot mb to 0
+        Set mi to 0
+        While mi is below pcnt and mi is below 8
+            Set pmi to inst st plus 1536 plus mi multiplied by 128
+            Set mmb to result of mem read u64 with (pmi plus 32)
+            If mmb is below 1
+                Set mmb to 1
+            End if
+            Set tot mb to tot mb plus mmb
+            Increase mi by 1
+        End while
+        If tot mb is below 1
+            Set tot mb to 1
+        End if
+
+        Set cur x to bx0
+        Set rem w to bw0
+        Set mi to 0
+        While mi is below pcnt and mi is below 8
+            Set pmi to inst st plus 1536 plus mi multiplied by 128
+            Set mtid to result of mem read u64 with (pmi plus 8)
+            Set mmb to result of mem read u64 with (pmi plus 32)
+            Set mfl to result of mem read u64 with (pmi plus 104)
+            If mmb is below 1
+                Set mmb to 1
+            End if
+            Set seg w to result of gfx idiv with ((bw0 multiplied by mmb), tot mb)
+            If seg w is below 32
+                Set seg w to 32
+            End if
+            If mi is (pcnt minus 1) or seg w is greater than rem w
+                Set seg w to rem w
+            End if
+            If seg w is greater than 4
+                Set scol to msrcol
+                If mtid is 1
+                    If result of band with (mfl, 16) is not 0
+                        Set scol to flowcol
+                    Otherwise
+                        Set scol to eficol
+                    End if
+                Otherwise if mtid is 2
+                    If result of band with (mfl, 1) is not 0
+                        Set scol to winblue
+                    Otherwise
+                        Set scol to green
+                    End if
+                Otherwise if mtid is 3 or mtid is 7
+                    Set scol to msrcol
+                Otherwise if mtid is 5
+                    Set scol to flowcol
+                Otherwise if mtid is 8
+                    Set scol to green
+                End if
+
+                If mi is spart
+                    Run gfx fill rrect alpha with ctx, cur x, (by0 minus 2), (seg w minus 2), (bh0 plus 4), white, 245
+                    Run gfx fill rrect alpha with ctx, (cur x plus 2), by0, (seg w minus 6), bh0, scol, 245
+                Otherwise
+                    Run gfx fill rrect alpha with ctx, cur x, by0, (seg w minus 2), bh0, scol, 230
+                End if
+
+                If seg w is at least 44
+                    If mtid is 1
+                        If result of band with (mfl, 16) is not 0
+                            Run gfx draw str with ctx, (cur x plus 6), (by0 plus 8), "FlowOS", purew
+                        Otherwise
+                            Run gfx draw str with ctx, (cur x plus 6), (by0 plus 8), "EFI", purew
+                        End if
+                    Otherwise if mtid is 2
+                        If result of band with (mfl, 1) is not 0
+                            Run gfx draw str with ctx, (cur x plus 6), (by0 plus 8), "Win NTFS", purew
+                        Otherwise
+                            Run gfx draw str with ctx, (cur x plus 6), (by0 plus 8), "Target", purew
+                        End if
+                    Otherwise if mtid is 3
+                        Run gfx draw str with ctx, (cur x plus 6), (by0 plus 8), "MSR", purew
+                    Otherwise if mtid is 5
+                        Run gfx draw str with ctx, (cur x plus 6), (by0 plus 8), "VaultFS", purew
+                    Otherwise if mtid is 7
+                        Run gfx draw str with ctx, (cur x plus 6), (by0 plus 8), "WinRE", purew
+                    Otherwise if mtid is 8
+                        Run gfx draw str with ctx, (cur x plus 6), (by0 plus 8), "Free Space", purew
+                    End if
+                End if
+                Set cur x to cur x plus seg w
+                Set rem w to rem w minus seg w
+            End if
+            Increase mi by 1
+        End while
+    End if
+
+    # 2. Selectable Partition Table (y: wy+176..wy+422, h=246)
+    Set py to wy plus 176
+    Set ph to 246
+    Run gfx fill rrect alpha with ctx, px, py, pw, ph, cardbg, 212
+    Run gfx draw str with ctx, (px plus 12), (py plus 8), "PARTITIONS & UNALLOCATED SPACE", muted
+
+    Set chy to py plus 28
+    Run gfx fill rrect alpha with ctx, (px plus 10), chy, (pw minus 20), 22, (result of gfx rgb with (224, 228, 236)), 235
+    Run gfx draw str with ctx, (px plus 18), (chy plus 4), "#", muted
+    Run gfx draw str with ctx, (px plus 44), (chy plus 4), "Label / Partition Type", muted
+    Run gfx draw str with ctx, (px plus 294), (chy plus 4), "Size", muted
+    Run gfx draw str with ctx, (px plus 384), (chy plus 4), "Dual-Boot Safety", muted
+
+    If pcnt is 0
+        Run gfx draw str with ctx, (px plus 18), (chy plus 38), "Blank / Unformatted Disk - Ready for Standalone FlowOS Install", green
+        Run gfx draw str with ctx, (px plus 18), (chy plus 62), "Use 'Wipe Whole Disk' below to create a fresh GPT + FAT32 ESP + VaultFS.", muted
     Otherwise
         Set pi to 0
-        While pi is below pcnt and pi is below 8
-            Set pry to chy plus 28 plus pi multiplied by 28
+        While pi is below pcnt and pi is below 7
+            Set pry to chy plus 26 plus pi multiplied by 26
             Set pinfo to inst st plus 1536 plus pi multiplied by 128
             Set ptid to result of mem read u64 with (pinfo plus 8)
             Set pmb to result of mem read u64 with (pinfo plus 32)
+            Set pflags to result of mem read u64 with (pinfo plus 104)
+
             Set rtxt to white
             If pi is spart
-                Run gfx fill rrect alpha with ctx, (px plus 10), pry, (pw minus 20), 24, acc, 230
+                Run gfx fill rrect alpha with ctx, (px plus 10), pry, (pw minus 20), 24, acc, 232
                 Set rtxt to purew
             Otherwise
-                Run gfx fill rrect alpha with ctx, (px plus 10), pry, (pw minus 20), 24, purew, 210
+                Run gfx fill rrect alpha with ctx, (px plus 10), pry, (pw minus 20), 24, purew, 218
             End if
-            Set d1 to result of gfx draw dec with (ctx, (px plus 18), (pry plus 4), (pi plus 1), rtxt)
-            If ptid is 1
-                Run gfx draw str with ctx, (px plus 50), (pry plus 4), "EFI System (FAT32)", rtxt
-            Otherwise if ptid is 2
-                Run gfx draw str with ctx, (px plus 50), (pry plus 4), "Windows / Basic Data", rtxt
-            Otherwise if ptid is 3
-                Run gfx draw str with ctx, (px plus 50), (pry plus 4), "Microsoft Reserved", rtxt
-            Otherwise if ptid is 4
-                Run gfx draw str with ctx, (px plus 50), (pry plus 4), "Linux Filesystem", rtxt
-            Otherwise if ptid is 5
-                Run gfx draw str with ctx, (px plus 50), (pry plus 4), "FlowOS VaultFS", rtxt
-            Otherwise if ptid is 6
-                Run gfx draw str with ctx, (px plus 50), (pry plus 4), "Legacy MBR", rtxt
+
+            If ptid is 8
+                Run gfx draw str with ctx, (px plus 18), (pry plus 4), "-", rtxt
             Otherwise
-                Run gfx draw str with ctx, (px plus 50), (pry plus 4), "Unknown GPT", rtxt
+                Set d1 to result of gfx draw dec with (ctx, (px plus 18), (pry plus 4), (pi plus 1), rtxt)
             End if
-            Run ui inst draw size with ctx, (px plus 236), (pry plus 4), pmb, rtxt
-            Run gfx draw mem str with ctx, (px plus 328), (pry plus 4), (pinfo plus 40), 28, rtxt
+
+            # Label / Type
+            If ptid is 8
+                Run gfx draw str with ctx, (px plus 44), (pry plus 4), "Unallocated Free Space", rtxt
+            Otherwise if ptid is 1
+                If result of band with (pflags, 16) is not 0
+                    Run gfx draw str with ctx, (px plus 44), (pry plus 4), "FlowOS Boot (FAT32 ESP)", rtxt
+                Otherwise
+                    Run gfx draw str with ctx, (px plus 44), (pry plus 4), "Windows / UEFI EFI System", rtxt
+                End if
+            Otherwise if ptid is 2
+                If result of band with (pflags, 4) is not 0
+                    Run gfx draw str with ctx, (px plus 44), (pry plus 4), "Windows NTFS Partition", rtxt
+                Otherwise
+                    Run gfx draw str with ctx, (px plus 44), (pry plus 4), "Empty Basic Data Partition", rtxt
+                End if
+            Otherwise if ptid is 3
+                Run gfx draw str with ctx, (px plus 44), (pry plus 4), "Microsoft Reserved (MSR)", rtxt
+            Otherwise if ptid is 5
+                Run gfx draw str with ctx, (px plus 44), (pry plus 4), "FlowOS VaultFS (Encrypted)", rtxt
+            Otherwise if ptid is 7
+                Run gfx draw str with ctx, (px plus 44), (pry plus 4), "Windows Recovery (WinRE)", rtxt
+            Otherwise if ptid is 4
+                Run gfx draw str with ctx, (px plus 44), (pry plus 4), "Linux Filesystem", rtxt
+            Otherwise
+                Run gfx draw str with ctx, (px plus 44), (pry plus 4), "GPT Partition", rtxt
+            End if
+
+            Run ui inst draw size with ctx, (px plus 294), (pry plus 4), pmb, rtxt
+
+            # Protection / Readiness Badge Pill
+            If result of band with (pflags, 1) is not 0
+                Run gfx fill rrect alpha with ctx, (px plus 382), (pry plus 3), 178, 18, amberbg, 240
+                Run gfx draw str with ctx, (px plus 392), (pry plus 4), "Protected (Windows)", amber
+            Otherwise if result of band with (pflags, 8) is not 0
+                Run gfx fill rrect alpha with ctx, (px plus 382), (pry plus 3), 178, 18, greenbg, 240
+                Run gfx draw str with ctx, (px plus 392), (pry plus 4), "Ready for Dual-Boot", green
+            Otherwise if result of band with (pflags, 16) is not 0
+                Run gfx fill rrect alpha with ctx, (px plus 382), (pry plus 3), 178, 18, (result of gfx rgb with (216, 238, 254)), 240
+                Run gfx draw str with ctx, (px plus 392), (pry plus 4), "FlowOS Installed", winblue
+            Otherwise
+                Run gfx draw str with ctx, (px plus 386), (pry plus 4), "Unprotected Data", rtxt
+            End if
+
             Increase pi by 1
         End while
     End if
 
-    # Status & Live Progress Card (y: wy+420..wy+546)
-    Set sy to wy plus 420
-    Run gfx fill rrect alpha with ctx, px, sy, pw, 126, cardbg, 210
+    # 3. Status & Live Progress Card (y: wy+430..wy+548, h=118)
+    Set sy to wy plus 430
+    Run gfx fill rrect alpha with ctx, px, sy, pw, 118, cardbg, 212
     If istate is 2
-        Run gfx fill rrect alpha with ctx, (px plus 12), (sy plus 12), (pw minus 24), 34, (result of gfx rgb with (214, 244, 224)), 240
-        Run gfx draw str with ctx, (px plus 22), (sy plus 20), "Installation Complete - Remove USB drive and restart", green
+        Run gfx fill rrect alpha with ctx, (px plus 12), (sy plus 10), (pw minus 24), 32, greenbg, 245
+        Run gfx draw mem str with ctx, (px plus 20), (sy plus 18), (inst st plus 64), 68, green
     Otherwise if istate is 3
-        Run gfx fill rrect alpha with ctx, (px plus 12), (sy plus 12), (pw minus 24), 34, (result of gfx rgb with (252, 222, 224)), 240
-        Run gfx draw mem str with ctx, (px plus 22), (sy plus 20), (inst st plus 64), 66, red
+        Run gfx fill rrect alpha with ctx, (px plus 12), (sy plus 10), (pw minus 24), 32, (result of gfx rgb with (252, 222, 224)), 245
+        Run gfx draw mem str with ctx, (px plus 20), (sy plus 18), (inst st plus 64), 68, red
     Otherwise
-        Run gfx draw str with ctx, (px plus 14), (sy plus 12), "INSTALLER STATUS", muted
-        Run gfx draw mem str with ctx, (px plus 14), (sy plus 32), (inst st plus 64), 68, white
+        Run gfx draw str with ctx, (px plus 14), (sy plus 10), "INSTALLER STATUS", muted
+        Run gfx draw mem str with ctx, (px plus 14), (sy plus 28), (inst st plus 64), 68, white
     End if
 
     # Progress Bar
-    Set pby to sy plus 62
+    Set pby to sy plus 56
     Set pbw to pw minus 28
     Run gfx fill rrect alpha with ctx, (px plus 14), pby, pbw, 16, (result of gfx rgb with (218, 222, 232)), 235
     If iprog is greater than 0
@@ -187,35 +344,46 @@ Define ui render installer app with ctx as whole number and ks as whole number a
         Run gfx fill rrect alpha with ctx, (px plus 14), pby, fw, 16, bcol, 245
     End if
     Set p1 to result of gfx draw dec with (ctx, (px plus 14), (pby plus 24), iprog, white)
-    Run gfx draw str with ctx, (p1 plus 2), (pby plus 24), "%  |  GPT CRC32 + FAT32 ESP + VaultFS v3", muted
+    Run gfx draw str with ctx, (p1 plus 2), (pby plus 24), "%  |  Non-Destructive GPT CRC32 + FAT32 ESP + VaultFS v3", muted
 
-    # Bottom Action Bar (y: wy+562, h=34)
+    # 4. Bottom Action Bar (y: wy+562, h=34)
     Set btny to wy plus 562
-    Run gfx draw btn3d with ctx, px, btny, 122, 34, 88, 96, 112, 64, 72, 86, "Refresh Disks"
-    Run gfx draw btn3d with ctx, (px plus 132), btny, 122, 34, 88, 96, 112, 64, 72, 86, "New Partition"
-    Run gfx draw btn3d with ctx, (px plus 264), btny, 132, 34, 228, 72, 78, 186, 44, 50, "Delete Partition"
-    Run gfx draw btn3d with ctx, (px plus 408), btny, 166, 34, 42, 134, 248, 22, 86, 198, "Install FlowOS"
+    Run gfx draw btn3d with ctx, lx, btny, 118, 34, 88, 96, 112, 64, 72, 86, "Refresh Disks"
+    Run gfx draw btn3d with ctx, (lx plus 126), btny, 118, 34, 88, 96, 112, 64, 72, 86, "New Partition"
+    Run gfx draw btn3d with ctx, px, btny, 276, 34, 24, 154, 86, 16, 114, 60, "Install Dual-Boot Here (Keep Windows)"
+    Run gfx draw btn3d with ctx, (px plus 286), btny, 144, 34, 164, 112, 34, 128, 84, 20, "Delete Partition"
+    Run gfx draw btn3d with ctx, (px plus 440), btny, 144, 34, 224, 64, 70, 180, 38, 44, "Wipe Whole Disk"
 
-    # Mandatory Destructive-Write Confirmation Modal
-    If cmode is 1 or cmode is 2
-        Set mx to wx plus 190
-        Set my to wy plus 180
-        Set mw to 500
-        Set mh to 210
-        Run gfx draw frosted card with ctx, mx, my, mw, mh, 248, 248, 252, 236, 238, 244, 248, 1
-        Run gfx fill rrect alpha with ctx, (mx plus 16), (my plus 16), 34, 34, red, 235
-        Run gfx draw heading with ctx, (mx plus 29), (my plus 22), "!", purew
-        If cmode is 1
-            Run gfx draw heading with ctx, (mx plus 62), (my plus 22), "Confirm Partition Deletion", red
-            Run gfx draw str with ctx, (mx plus 20), (my plus 70), "This permanently removes the selected GPT partition entry.", white
-            Run gfx draw str with ctx, (mx plus 20), (my plus 92), "Primary and Backup GPT CRC32 checksums will be rewritten.", muted
+    # 5. Confirmation Modals (cmode: 1=Delete, 2=Wipe Whole Disk, 3=Dual-Boot Safe Install)
+    If cmode is 1 or cmode is 2 or cmode is 3
+        Set mdx to wx plus 180
+        Set mdy to wy plus 176
+        Set mdw to 520
+        Set mdh to 216
+        Run gfx draw frosted card with ctx, mdx, mdy, mdw, mdh, 248, 248, 252, 236, 238, 244, 248, 1
+        If cmode is 3
+            Run gfx fill rrect alpha with ctx, (mdx plus 16), (mdy plus 16), 34, 34, green, 235
+            Run gfx draw heading with ctx, (mdx plus 26), (mdy plus 22), "+", purew
+            Run gfx draw heading with ctx, (mdx plus 62), (mdy plus 22), "Confirm Dual-Boot Install (Keep Windows)", green
+            Run gfx draw str with ctx, (mdx plus 20), (mdy plus 68), "Existing Windows EFI, MSR, and NTFS partitions stay 100% untouched.", white
+            Run gfx draw str with ctx, (mdx plus 20), (mdy plus 92), "FlowOS Boot (64 MiB FAT32 ESP) + VaultFS will be created in free space.", muted
+            Run gfx draw btn3d with ctx, (mdx plus 190), (mdy plus 150), 130, 36, 88, 96, 112, 64, 72, 86, "Cancel"
+            Run gfx draw btn3d with ctx, (mdx plus 334), (mdy plus 150), 166, 36, 24, 154, 86, 16, 114, 60, "Install Dual-Boot"
         Otherwise
-            Run gfx draw heading with ctx, (mx plus 62), (my plus 22), "Confirm Disk Erase & Install", red
-            Run gfx draw str with ctx, (mx plus 20), (my plus 70), "ALL existing partitions (including Windows) on this disk", white
-            Run gfx draw str with ctx, (mx plus 20), (my plus 92), "will be permanently erased and replaced with FlowOS.", muted
+            Run gfx fill rrect alpha with ctx, (mdx plus 16), (mdy plus 16), 34, 34, red, 235
+            Run gfx draw heading with ctx, (mdx plus 29), (mdy plus 22), "!", purew
+            If cmode is 1
+                Run gfx draw heading with ctx, (mdx plus 62), (mdy plus 22), "Confirm Partition Deletion", red
+                Run gfx draw str with ctx, (mdx plus 20), (mdy plus 68), "This permanently removes the selected non-protected GPT entry.", white
+                Run gfx draw str with ctx, (mdx plus 20), (mdy plus 92), "Primary and Backup GPT CRC32 checksums will be updated.", muted
+            Otherwise
+                Run gfx draw heading with ctx, (mdx plus 62), (mdy plus 22), "Confirm Wipe Whole Disk (Destructive)", red
+                Run gfx draw str with ctx, (mdx plus 20), (mdy plus 68), "ALL partitions (including Windows) on this disk will be ERASED.", white
+                Run gfx draw str with ctx, (mdx plus 20), (mdy plus 92), "Use 'Install Dual-Boot Here' instead if you want to keep Windows.", muted
+            End if
+            Run gfx draw btn3d with ctx, (mdx plus 190), (mdy plus 150), 130, 36, 88, 96, 112, 64, 72, 86, "Cancel"
+            Run gfx draw btn3d with ctx, (mdx plus 334), (mdy plus 150), 166, 36, 228, 64, 70, 184, 38, 44, "Confirm Erase"
         End if
-        Run gfx draw btn3d with ctx, (mx plus 180), (my plus 146), 130, 36, 88, 96, 112, 64, 72, 86, "Cancel"
-        Run gfx draw btn3d with ctx, (mx plus 324), (my plus 146), 156, 36, 228, 64, 70, 184, 38, 44, "Confirm Erase"
     End if
 End definition
 
@@ -230,24 +398,27 @@ Define ui installer handle click with inst st as whole number and mx as whole nu
     Set cmode to result of mem read u64 with (inst st plus 40)
 
     # 1. Modal clicks take priority
-    If cmode is 1 or cmode is 2
-        Set mdx to wx plus 190
-        Set mdy to wy plus 180
-        If my is at least (mdy plus 146) and my is at most (mdy plus 182)
+    If cmode is 1 or cmode is 2 or cmode is 3
+        Set mdx to wx plus 180
+        Set mdy to wy plus 176
+        If my is at least (mdy plus 150) and my is at most (mdy plus 186)
             # Cancel
-            If mx is at least (mdx plus 180) and mx is at most (mdx plus 310)
+            If mx is at least (mdx plus 190) and mx is at most (mdx plus 320)
                 Run mem write u64 with (inst st plus 40), 0
-                Run inst write status with inst st, "Destructive action canceled - no changes written."
+                Run inst write status with inst st, "Action canceled - no changes written to disk."
                 Return 1
             End if
-            # Confirm Erase
-            If mx is at least (mdx plus 324) and mx is at most (mdx plus 480)
+            # Confirm
+            If mx is at least (mdx plus 334) and mx is at most (mdx plus 500)
                 Run mem write u64 with (inst st plus 40), 0
-                If cmode is 1
-                    Set ok1 to result of inst delete selected partition with (inst st)
+                Set sd to result of mem read u64 with (inst st plus 16)
+                Set sp to result of mem read u64 with (inst st plus 24)
+                If cmode is 3
+                    Set dok to result of inst install dualboot with (inst st, sd, sp)
+                Otherwise if cmode is 1
+                    Set delok to result of inst delete selected partition with (inst st)
                 Otherwise
-                    Set sdisk to result of mem read u64 with (inst st plus 16)
-                    Set ok2 to result of inst install flowos disk with (inst st, sdisk)
+                    Set wok to result of inst install flowos disk with (inst st, sd)
                 End if
                 Return 1
             End if
@@ -255,29 +426,29 @@ Define ui installer handle click with inst st as whole number and mx as whole nu
         Return 1
     End if
 
-    # 2. Disk list rows (left column)
+    # 2. Disk list clicks (left column: lx=wx+20, ly=wy+96, lw=244)
     Set lx to wx plus 20
-    Set ly to wy plus 102
+    Set ly to wy plus 96
     Set dcnt to result of mem read u64 with (inst st plus 8)
-    If mx is at least (lx plus 8) and mx is at most (lx plus 244) and my is at least (ly plus 34) and my is below (ly plus 418)
+    If mx is at least (lx plus 8) and mx is at most (lx plus 236) and my is at least (ly plus 34) and my is below (ly plus 418)
         Set di to result of gfx idiv with ((my minus (ly plus 34)), 64)
         If di is at least 0 and di is below dcnt and di is below 6
             Run mem write u64 with (inst st plus 16), di
             Run mem write u64 with (inst st plus 48), 0
             Run mem write u64 with (inst st plus 56), 0
             Set np to result of inst parse partitions with (inst st)
-            Run inst write status with inst st, "Disk selected. Inspect partitions or click Install FlowOS."
+            Run inst write status with inst st, "Disk selected. Inspect partitions or choose a Dual-Boot target."
             Return 1
         End if
     End if
 
-    # 3. Partition table rows (right column)
-    Set px to wx plus 286
-    Set chy to wy plus 136
+    # 3. Partition table rows (right column: px=wx+276, chy=wy+204)
+    Set px to wx plus 276
+    Set chy to wy plus 204
     Set pcnt to result of mem read u64 with (inst st plus 32)
-    If mx is at least (px plus 10) and mx is at most (px plus 564) and my is at least (chy plus 28) and my is below (chy plus 252)
-        Set pi to result of gfx idiv with ((my minus (chy plus 28)), 28)
-        If pi is at least 0 and pi is below pcnt and pi is below 8
+    If mx is at least (px plus 10) and mx is at most (px plus 574) and my is at least (chy plus 26) and my is below (chy plus 208)
+        Set pi to result of gfx idiv with ((my minus (chy plus 26)), 26)
+        If pi is at least 0 and pi is below pcnt and pi is below 7
             Run mem write u64 with (inst st plus 24), pi
             Return 1
         End if
@@ -287,29 +458,55 @@ Define ui installer handle click with inst st as whole number and mx as whole nu
     Set btny to wy plus 562
     If my is at least btny and my is at most (btny plus 34)
         # Refresh Disks
-        If mx is at least px and mx is at most (px plus 122)
+        If mx is at least lx and mx is at most (lx plus 118)
             Set dc to result of inst enumerate disks with (inst st)
-            Run inst write status with inst st, "Physical disks refreshed."
+            Run inst write status with inst st, "Physical disks and GPT tables refreshed."
             Return 1
         End if
         # New Partition
-        If mx is at least (px plus 132) and mx is at most (px plus 254)
+        If mx is at least (lx plus 126) and mx is at most (lx plus 244)
             Set cp to result of inst create partition with (inst st)
             Return 1
         End if
-        # Delete Partition (opens confirmation modal!)
-        If mx is at least (px plus 264) and mx is at most (px plus 396)
-            If result of mem read u64 with (inst st plus 32) is greater than 0 and result of mem read u64 with (inst st plus 24) is at least 0
-                Run mem write u64 with (inst st plus 40), 1
-                Return 1
+        # Install Dual-Boot Here (Keep Windows)
+        If mx is at least px and mx is at most (px plus 276)
+            Set sp to result of mem read u64 with (inst st plus 24)
+            If pcnt is greater than 0 and sp is at least 0 and sp is below pcnt
+                Set pinfo to inst st plus 1536 plus sp multiplied by 128
+                Set pfl to result of mem read u64 with (pinfo plus 104)
+                If result of band with (pfl, 1) is not 0
+                    Run inst write status with inst st, "Select Unallocated Free Space or an empty partition (Windows is protected)."
+                Otherwise
+                    Run mem write u64 with (inst st plus 40), 3
+                End if
+            Otherwise
+                Run inst write status with inst st, "No GPT Unallocated Space found (use Wipe Whole Disk for blank drives)."
             End if
+            Return 1
         End if
-        # Install FlowOS (opens confirmation modal!)
-        If mx is at least (px plus 408) and mx is at most (px plus 574)
+        # Delete Partition (blocked on Protected Windows partitions!)
+        If mx is at least (px plus 286) and mx is at most (px plus 430)
+            Set sp to result of mem read u64 with (inst st plus 24)
+            If pcnt is greater than 0 and sp is at least 0 and sp is below pcnt
+                Set pinfo to inst st plus 1536 plus sp multiplied by 128
+                Set ptid to result of mem read u64 with (pinfo plus 8)
+                Set pfl to result of mem read u64 with (pinfo plus 104)
+                If ptid is 8
+                    Run inst write status with inst st, "Unallocated Free Space is already empty."
+                Otherwise if result of band with (pfl, 1) is not 0
+                    Run inst write status with inst st, "Blocked: Protected Windows/UEFI partition cannot be deleted."
+                Otherwise
+                    Run mem write u64 with (inst st plus 40), 1
+                End if
+            End if
+            Return 1
+        End if
+        # Wipe Whole Disk (destructive confirmation modal)
+        If mx is at least (px plus 440) and mx is at most (px plus 584)
             If dcnt is greater than 0 and result of mem read u64 with (inst st plus 16) is at least 0
                 Run mem write u64 with (inst st plus 40), 2
-                Return 1
             End if
+            Return 1
         End if
     End if
     Return 0

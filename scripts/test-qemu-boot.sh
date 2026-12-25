@@ -660,7 +660,7 @@ QEMU_PID=""
 for m in \
     '[FLOW-INSTALL] DISKS_ENUMERATED COUNT=' \
     '[FLOW-INSTALL] GPT_WRITTEN CRC32_OK' \
-    '[FLOW-INSTALL] FAT32_ESP_FORMATTED FILES=5' \
+    '[FLOW-INSTALL] FAT32_ESP_FORMATTED FILES=6' \
     '[FLOW-INSTALL] VAULTFS_PART_READY' \
     '[FLOW-INSTALL] DISK_INSTALL_OK'
 do
@@ -1610,14 +1610,14 @@ echo "=== SUITE 12 (FLOWBROWSER v2) SERIAL LOG ==="
 grep -E '\[FLOW-BROWSER2\]|SETTINGS_SYSTEM_ABOUT' "$SERIAL12"
 
 # ==============================================================================
-# SUITE 13: FlowOS v2.2.1 FlowBench (FlowOS Native OS Benchmark Suite)
+# SUITE 13: FlowOS v2.3.0 FlowBench (FlowOS Native OS Benchmark Suite)
 #           Calibrated PIT Ch2 TSC, Cold Boot Time, CPU Integer (Sieve 1M + 50M ALU),
 #           SHA-256, SHA3-256, XChaCha20-Poly1305, Memory BW & Pointer-Chase Latency,
 #           Strictly Read-Only Storage (AHCI), 2D Fill + 3D FlowDX Gouraud,
 #           Composite Score & flowbench-flowos.json. Screenshots: flow-bench.png
 #           and Settings -> System -> About (v2.2.1).
 # ==============================================================================
-echo "=== [SUITE 13/13] Verifying FlowBench v2.2.1 (Calibrated TSC + 7 Benchmark Workloads + JSON + Liquid Glass UI) ==="
+echo "=== [SUITE 13/14] Verifying FlowBench v2.3.0 (Calibrated TSC + 7 Benchmark Workloads + JSON + Liquid Glass UI) ==="
 SERIAL13="build/verify/serial-bench.log"
 MON_SOCK13="/tmp/flowos-mon13-$$.sock"
 rm -f "$SERIAL13" "$MON_SOCK13" build/verify/flow-bench.ppm build/verify/flow-settings-v22.ppm build/verify/bench-sata.img
@@ -1736,9 +1736,207 @@ done
 test -s docs/verification/flow-bench.png || { echo "FAIL: Suite 13 flow-bench.png missing"; exit 1; }
 test -s docs/verification/flow-settings-system-about.png || { echo "FAIL: Suite 13 flow-settings-system-about.png missing"; exit 1; }
 
-echo "PASS: Suite 13 verified FlowBench v2.2.1 (Calibrated TSC + 7 Real Workloads + JSON + Liquid Glass UI)!"
+echo "PASS: Suite 13 verified FlowBench v2.3.0 (Calibrated TSC + 7 Real Workloads + JSON + Liquid Glass UI)!"
 echo "=== SUITE 13 (FLOWBENCH) SERIAL LOG ==="
 grep -E '\[FLOW-BENCH\]|SETTINGS_SYSTEM_ABOUT' "$SERIAL13"
 
-echo "ALL 13 FLOWOS v2.2.1 VERIFICATION SUITES PASSED!"
+# ==============================================================================
+# SUITE 14: FlowOS v2.3.0 Non-Destructive Dual-Boot Partition Manager
+# ==============================================================================
+echo "=== [SUITE 14/14] Verifying FlowOS v2.3.0 Non-Destructive Dual-Boot Partition Manager ==="
+SERIAL14="build/verify/serial-dualboot.log"
+WIN_DISK="build/verify/win2025-dualboot.img"
+MON_SOCK14="build/verify/mon14.sock"
+rm -f "$SERIAL14" "$WIN_DISK" "$MON_SOCK14" build/verify/flow-installer-v23.ppm build/verify/flow-settings-v23.ppm
+
+SGDISK_BIN="$(PATH="$PATH:/sbin:/usr/sbin" command -v sgdisk)"
+dd if=/dev/zero of="$WIN_DISK" bs=1M count=256 status=none
+"$SGDISK_BIN" --zap-all "$WIN_DISK" >/dev/null
+"$SGDISK_BIN" -n 1:2048:67583    -t 1:ef00 -c 1:"EFI system partition"         "$WIN_DISK" >/dev/null
+"$SGDISK_BIN" -n 2:67584:100351  -t 2:0c01 -c 2:"Microsoft reserved partition" "$WIN_DISK" >/dev/null
+"$SGDISK_BIN" -n 3:100352:231423 -t 3:0700 -c 3:"Windows Server 2025"          "$WIN_DISK" >/dev/null
+
+python3 - "$WIN_DISK" > build/verify/win2025-pre-hashes.txt <<'PYEOF'
+import hashlib, sys
+
+path = sys.argv[1]
+parts = [
+    ("EFI",  2048,   67583),
+    ("MSR",  67584,  100351),
+    ("NTFS", 100352, 231423),
+]
+with open(path, "r+b") as f:
+    for name, slba, elba in parts:
+        nsec = elba - slba + 1
+        for tag, off_sec in [("START", 0), ("MID", nsec // 2), ("END", nsec - 1)]:
+            buf = bytearray(512)
+            pat = f"WIN2025-{name}-{tag}-SENTINEL-DO-NOT-TOUCH!".encode()
+            for i in range(512):
+                buf[i] = pat[i % len(pat)]
+            if name == "NTFS" and off_sec == 0:
+                buf[0:3] = b"\xeb\x52\x90"
+                buf[3:11] = b"NTFS    "
+                buf[510:512] = b"\x55\xaa"
+            f.seek((slba + off_sec) * 512)
+            f.write(buf)
+    f.flush()
+    for name, slba, elba in parts:
+        f.seek(slba * 512)
+        data = f.read((elba - slba + 1) * 512)
+        print(f"{name}:{hashlib.sha256(data).hexdigest()}")
+PYEOF
+cat build/verify/win2025-pre-hashes.txt
+
+cp "$OVMF_VARS_SRC" build/verify/OVMF_VARS_S14.fd
+qemu-system-x86_64 \
+    -machine q35 -cpu max -smp 4 -m 512M -display none -no-reboot -vga std \
+    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+    -drive if=pflash,format=raw,file=build/verify/OVMF_VARS_S14.fd \
+    -drive format=raw,file=build/flowos.img \
+    -device ich9-ahci,id=ahci0 \
+    -drive file="$WIN_DISK",if=none,id=windisk,format=raw \
+    -device ide-hd,drive=windisk,bus=ahci0.0 \
+    -serial "file:$SERIAL14" \
+    -monitor "unix:$MON_SOCK14,server,nowait" &
+QEMU_PID=$!
+
+python3 - "$MON_SOCK14" "$SERIAL14" <<'PYEOF'
+import os, socket, sys, time
+from PIL import Image
+
+mon_sock, serial_log = sys.argv[1], sys.argv[2]
+for _ in range(100):
+    if os.path.exists(mon_sock):
+        break
+    time.sleep(0.1)
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(mon_sock)
+s.settimeout(2.0)
+try:
+    s.recv(4096)
+except Exception:
+    pass
+
+def send_mon(cmd):
+    s.sendall((cmd + "\n").encode())
+    time.sleep(0.08)
+    try:
+        s.recv(4096)
+    except Exception:
+        pass
+
+keymap = {" ": "spc", "-": "minus", ".": "dot", "/": "slash"}
+def type_cmd(txt):
+    for ch in txt:
+        send_mon(f"sendkey {keymap.get(ch, ch)}")
+    send_mon("sendkey ret")
+
+def wait_marker(marker, timeout_s=90.0):
+    t = time.time()
+    while time.time() - t < timeout_s:
+        if os.path.exists(serial_log):
+            data = open(serial_log, errors="replace").read()
+            if marker in data:
+                return data
+        time.sleep(0.15)
+    cur = open(serial_log, errors="replace").read() if os.path.exists(serial_log) else "(no log)"
+    raise RuntimeError(f"Timed out waiting for {marker}. Log:\n" + cur)
+
+wait_marker("[FLOW-KERNEL] READY_INTERACTIVE", 90.0)
+time.sleep(0.5)
+for _ in range(4):
+    send_mon("sendkey ret")
+    time.sleep(0.25)
+wait_marker("[FLOW-UI] HOME_SCREEN_RENDERED", 20.0)
+time.sleep(0.3)
+
+# 1. Open Dual-Boot Partition Manager and capture flow-installer.png
+type_cmd("open installer")
+wait_marker("[FLOW-INSTALL] UI_RENDERED_OK", 20.0)
+time.sleep(0.6)
+send_mon("screendump build/verify/flow-installer-v23.ppm")
+time.sleep(0.3)
+if os.path.exists("build/verify/flow-installer-v23.ppm"):
+    Image.open("build/verify/flow-installer-v23.ppm").save("docs/verification/flow-installer.png")
+    print("Saved docs/verification/flow-installer.png")
+
+# 2. Run Non-Destructive Dual-Boot Install into Unallocated Free Space
+type_cmd("test-dualboot-install")
+wait_marker("[FLOW-INSTALL] DUALBOOT_GPT_PRESERVED_OK", 120.0)
+time.sleep(0.5)
+
+# 3. Capture Settings -> System & About (v2.3.0)
+type_cmd("open about")
+wait_marker("[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK", 15.0)
+time.sleep(0.5)
+send_mon("screendump build/verify/flow-settings-v23.ppm")
+time.sleep(0.3)
+if os.path.exists("build/verify/flow-settings-v23.ppm"):
+    Image.open("build/verify/flow-settings-v23.ppm").save("docs/verification/flow-settings-system-about.png")
+    print("Saved docs/verification/flow-settings-system-about.png")
+
+send_mon("quit")
+s.close()
+PYEOF
+
+wait "$QEMU_PID" 2>/dev/null || true
+QEMU_PID=""
+
+for m in \
+    '[FLOW-INSTALL] UI_RENDERED_OK' \
+    '[FLOW-INSTALL] DUALBOOT_SCAN PROTECTED=3 FREE_GAPS=1' \
+    '[FLOW-INSTALL] GPT_WRITTEN CRC32_OK' \
+    '[FLOW-INSTALL] FAT32_ESP_FORMATTED FILES=6' \
+    '[FLOW-INSTALL] VAULTFS_PART_READY' \
+    '[FLOW-INSTALL] DUALBOOT_TARGET MODE=A ESP_LBA=231424' \
+    '[FLOW-INSTALL] DUALBOOT_GPT_PRESERVED_OK' \
+    '[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK'
+do
+    grep -Fq "$m" "$SERIAL14" || { echo "FAIL: Suite 14 missing $m"; cat "$SERIAL14"; exit 1; }
+done
+
+echo "--- Verifying Dual-Boot Disk GPT with sgdisk -v & sgdisk -p ---"
+"$SGDISK_BIN" -v "$WIN_DISK" | tee build/verify/sgdisk-dualboot-v.log
+grep -Fq 'No problems found' build/verify/sgdisk-dualboot-v.log || { echo "FAIL: sgdisk -v reported errors on dual-boot disk"; exit 1; }
+"$SGDISK_BIN" -p "$WIN_DISK" | tee build/verify/sgdisk-dualboot-p.log
+grep -Fq 'EFI system partition' build/verify/sgdisk-dualboot-p.log || { echo "FAIL: Windows EFI missing"; exit 1; }
+grep -Fq '0C01  Microsoft reserved' build/verify/sgdisk-dualboot-p.log || { echo "FAIL: Windows MSR missing"; exit 1; }
+grep -Fq 'Windows Server 2025' build/verify/sgdisk-dualboot-p.log || { echo "FAIL: Windows NTFS missing"; exit 1; }
+grep -Fq 'FlowOS Boot' build/verify/sgdisk-dualboot-p.log || { echo "FAIL: FlowOS Boot partition missing"; exit 1; }
+grep -Fq 'FlowOS VaultFS' build/verify/sgdisk-dualboot-p.log || { echo "FAIL: FlowOS VaultFS partition missing"; exit 1; }
+
+echo "--- Verifying Windows EFI, MSR, and NTFS C: are 100% IDENTICAL byte-for-byte (SHA-256) ---"
+python3 - "$WIN_DISK" build/verify/win2025-pre-hashes.txt <<'PYEOF'
+import hashlib, sys
+
+path, pre_file = sys.argv[1], sys.argv[2]
+expected = dict(line.strip().split(":") for line in open(pre_file) if ":" in line)
+parts = [
+    ("EFI",  2048,   67583),
+    ("MSR",  67584,  100351),
+    ("NTFS", 100352, 231423),
+]
+with open(path, "rb") as f:
+    for name, slba, elba in parts:
+        f.seek(slba * 512)
+        actual = hashlib.sha256(f.read((elba - slba + 1) * 512)).hexdigest()
+        assert actual == expected[name], f"CORRUPTION in {name}: expected {expected[name]}, got {actual}"
+        print(f"BYTE-FOR-BYTE PRESERVED OK: {name} SHA-256={actual}")
+PYEOF
+
+echo "--- Verifying FlowOS Boot FAT32 ESP contents at LBA 231424 (offset 118489088) ---"
+mdir -i "${WIN_DISK}@@118489088" ::/ ::/EFI/BOOT ::/EFI/FLOWOS | tee build/verify/mdir-dualboot-esp.log
+grep -Fq 'BOOTX64  EFI' build/verify/mdir-dualboot-esp.log || { echo "FAIL: BOOTX64.EFI missing on FlowOS Boot ESP"; exit 1; }
+grep -Fq 'KERNEL   ELF' build/verify/mdir-dualboot-esp.log || { echo "FAIL: KERNEL.ELF missing on FlowOS Boot ESP"; exit 1; }
+grep -Fq 'KERNEL   SIG' build/verify/mdir-dualboot-esp.log || { echo "FAIL: KERNEL.SIG missing on FlowOS Boot ESP"; exit 1; }
+
+test -s docs/verification/flow-installer.png || { echo "FAIL: Suite 14 flow-installer.png missing"; exit 1; }
+test -s docs/verification/flow-settings-system-about.png || { echo "FAIL: Suite 14 flow-settings-system-about.png missing"; exit 1; }
+
+echo "PASS: Suite 14 verified Non-Destructive Dual-Boot Partition Manager (sgdisk -v 0 problems + Windows EFI/MSR/NTFS 100% byte-for-byte preserved + FlowOS Boot ESP ready)!"
+echo "=== SUITE 14 (DUAL-BOOT PARTITION MANAGER) SERIAL LOG ==="
+grep -E '\[FLOW-INSTALL\]|SETTINGS_SYSTEM_ABOUT' "$SERIAL14"
+
+echo "ALL 14 FLOWOS v2.3.0 VERIFICATION SUITES PASSED!"
 
