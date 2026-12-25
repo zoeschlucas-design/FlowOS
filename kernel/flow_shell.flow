@@ -1033,6 +1033,9 @@ Define fsh builtin word with cp as whole number and cl as whole number returning
     If result of fsh bytes match lit with (cp, wl, "flow") is 1
         Return 1
     End if
+    If result of fsh bytes match lit with (cp, wl, "bench") is 1
+        Return 1
+    End if
     If result of fsh bytes match lit with (cp, wl, "sh") is 1
         Return 1
     End if
@@ -1152,6 +1155,11 @@ Define fsh exec stage with sh st as whole number and cp as whole number and cl a
     End if
     If result of fsh bytes match lit with (cp, wl, "flow") is 1
         Run fsh cmd flow with sh st, ap, al
+        Return
+    End if
+    If result of fsh bytes match lit with (cp, wl, "bench") is 1
+        Set bks to result of mem read u64 with (sh st plus 81512)
+        Run bench cli exec with sh st, bks, ap, al
         Return
     End if
     If result of fsh legacy cmd with (sh st, cp, cl) is 1

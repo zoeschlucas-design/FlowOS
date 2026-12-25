@@ -637,6 +637,8 @@ Define ui render desktop with ctx as whole number and ks as whole number
         Set app nm to "Terminal"
     Otherwise if view id is 12
         Set app nm to "FlowWin GUI"
+    Otherwise if view id is 13
+        Set app nm to "FlowBench"
     End if
     Run ui draw macos menubar with ctx, ks, app nm, oobe st
 
@@ -663,6 +665,8 @@ Define ui render desktop with ctx as whole number and ks as whole number
         Run ui render terminal app with ctx, ks, 54, 46, 916, 618, 1
     Otherwise if view id is 12
         Run ui render flowwin gui with ctx, ks
+    Otherwise if view id is 13
+        Run ui render bench app with ctx, ks
     Otherwise
         Run ui render multiwin workspace with ctx, ks
     End if
@@ -711,6 +715,7 @@ Define ps2 decode with sc as whole number returning whole number
 End definition
 
 Define kernel main with boot info as whole number
+    Set boot start tsc to result of cpu rdtsc
     Run com1 putln with "[FLOW-KERNEL] PURE_FLOW_KERNEL_START"
 
     Set bss to result of bss addr
@@ -980,6 +985,9 @@ Define kernel main with boot info as whole number
     Run mem write u64 with (ks plus 192), sh st
     Set fb2 st to result of fb2 init with (pmm st, sh st)
     Run mem write u64 with (ks plus 200), fb2 st
+    Set bench st to result of bench init with (pmm st, sh st, boot start tsc)
+    Run mem write u64 with (ks plus 208), bench st
+    Run mem write u64 with (ks plus 216), boot start tsc
     Run fw gui reg attach with fw st, nvme st, dkey, scr, font ptr
     If fw st is not 0
         Run mem write u64 with (fw st plus 296), net base
@@ -1043,6 +1051,8 @@ Define kernel main with boot info as whole number
                             Run com1 putln with "[FLOW-INSTALL] UI_RENDERED_OK"
                         Otherwise if result of band with (btns, 1) is not 0 and view id is 0 and fb2 st is not 0
                             Set bclk to result of fb2 handle click with (gfx ctx, fb2 st, mx, my)
+                        Otherwise if result of band with (btns, 1) is not 0 and view id is 13 and bench st is not 0
+                            Set bclk2 to result of bench handle click with (ks, mx, my)
                         Otherwise if result of band with (btns, 1) is not 0 and view id is 10
                             Set iclk to result of ui installer handle click with (inst st, mx, my)
                         Otherwise if result of band with (btns, 1) is not 0 and view id is 3 and mx is at least 90 and mx is at most 270 and my is at least 174 and my is below 402
@@ -1140,6 +1150,7 @@ Define kernel main with boot info as whole number
                     Run mem write u64 with (sh st plus 81488), scr
                     Run mem write u64 with (sh st plus 81496), fc st
                     Run mem write u64 with (sh st plus 81504), fk st
+                    Run mem write u64 with (sh st plus 81512), ks
                     Set sh qn to result of fsh prepare with (sh st, cmd buf, cmd len)
                 End if
                 Set sh qi to 0
@@ -1293,6 +1304,14 @@ Define kernel main with boot info as whole number
                         Run fb2 selftest suite12 with gfx ctx, fb2 st
                     End if
                     Set view id to 0
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "open bench") is 1
+                    Run ui animate open with gfx ctx, 48, 42, 928, 624
+                    Set view id to 13
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "test-bench") is 1
+                    If bench st is not 0
+                        Run bench exec full with bench st, nvme st
+                    End if
+                    Set view id to 13
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "open set") is 1
                     Set view id to 3
                     Run term push line with term base, "Switched view -> System Settings"

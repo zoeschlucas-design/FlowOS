@@ -1609,4 +1609,136 @@ echo "PASS: Suite 12 verified FlowBrowser v2 v2.1.0 (HTML5/CSS3 + DOM/FlowJS v2 
 echo "=== SUITE 12 (FLOWBROWSER v2) SERIAL LOG ==="
 grep -E '\[FLOW-BROWSER2\]|SETTINGS_SYSTEM_ABOUT' "$SERIAL12"
 
-echo "ALL 12 PURE-FLOW FLOWOS v2.1.0 VERIFICATION SUITES PASSED!"
+# ==============================================================================
+# SUITE 13: FlowOS v2.2.0 FlowBench (100% Pure Flow OS Benchmark Suite)
+#           Calibrated PIT Ch2 TSC, Cold Boot Time, CPU Integer (Sieve 1M + 50M ALU),
+#           SHA-256, SHA3-256, XChaCha20-Poly1305, Memory BW & Pointer-Chase Latency,
+#           Strictly Read-Only Storage (AHCI), 2D Fill + 3D FlowDX Gouraud,
+#           Composite Score & flowbench-flowos.json. Screenshots: flow-bench.png
+#           and Settings -> System -> About (v2.2.0).
+# ==============================================================================
+echo "=== [SUITE 13/13] Verifying FlowBench v2.2.0 (Calibrated TSC + 7 Benchmark Workloads + JSON + Liquid Glass UI) ==="
+SERIAL13="build/verify/serial-bench.log"
+MON_SOCK13="/tmp/flowos-mon13-$$.sock"
+rm -f "$SERIAL13" "$MON_SOCK13" build/verify/flow-bench.ppm build/verify/flow-settings-v22.ppm build/verify/bench-sata.img
+cp "$OVMF_VARS_SRC" build/verify/OVMF_VARS_S13.fd
+cp build/vault.img build/verify/bench-sata.img
+
+qemu-system-x86_64 \
+    -machine q35 -cpu max -smp 4 -m 512M -display none -no-reboot -vga std \
+    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+    -drive if=pflash,format=raw,file=build/verify/OVMF_VARS_S13.fd \
+    -drive format=raw,file=build/flowos.img \
+    -device ich9-ahci,id=ahci0 \
+    -drive file=build/verify/bench-sata.img,format=raw,if=none,id=satadisk \
+    -device ide-hd,drive=satadisk,bus=ahci0.0 \
+    -serial "file:$SERIAL13" \
+    -monitor "unix:$MON_SOCK13,server,nowait" &
+QEMU_PID=$!
+
+python3 - "$MON_SOCK13" "$SERIAL13" <<'PYEOF'
+import os, socket, sys, time
+from PIL import Image
+
+mon_sock, serial_log = sys.argv[1], sys.argv[2]
+for _ in range(100):
+    if os.path.exists(mon_sock):
+        break
+    time.sleep(0.1)
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(mon_sock)
+s.settimeout(2.0)
+try:
+    s.recv(4096)
+except Exception:
+    pass
+
+def send_mon(cmd):
+    s.sendall((cmd + "\n").encode())
+    time.sleep(0.08)
+    try:
+        s.recv(4096)
+    except Exception:
+        pass
+
+keymap = {" ": "spc", "-": "minus", ".": "dot", "/": "slash"}
+def type_cmd(txt):
+    for ch in txt:
+        send_mon(f"sendkey {keymap.get(ch, ch)}")
+    send_mon("sendkey ret")
+
+def wait_marker(marker, timeout_s=120.0):
+    t = time.time()
+    while time.time() - t < timeout_s:
+        if os.path.exists(serial_log):
+            data = open(serial_log, errors="replace").read()
+            if marker in data:
+                return data
+        time.sleep(0.15)
+    cur = open(serial_log, errors="replace").read() if os.path.exists(serial_log) else "(no log)"
+    raise RuntimeError(f"Timed out waiting for {marker}. Log:\n" + cur)
+
+wait_marker("[FLOW-KERNEL] READY_INTERACTIVE", 90.0)
+time.sleep(0.4)
+for _ in range(4):
+    send_mon("sendkey ret")
+    time.sleep(0.25)
+wait_marker("[FLOW-UI] HOME_SCREEN_RENDERED", 20.0)
+time.sleep(0.3)
+
+type_cmd("test-bench")
+wait_marker("[FLOW-BENCH] SUITE13_ALL_PASSED", 120.0)
+time.sleep(0.8)
+send_mon("screendump build/verify/flow-bench.ppm")
+time.sleep(0.3)
+if os.path.exists("build/verify/flow-bench.ppm"):
+    Image.open("build/verify/flow-bench.ppm").save("docs/verification/flow-bench.png")
+    print("Saved docs/verification/flow-bench.png")
+
+type_cmd("open about")
+wait_marker("[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK", 15.0)
+time.sleep(0.5)
+send_mon("screendump build/verify/flow-settings-v22.ppm")
+time.sleep(0.3)
+if os.path.exists("build/verify/flow-settings-v22.ppm"):
+    Image.open("build/verify/flow-settings-v22.ppm").save("docs/verification/flow-settings-system-about.png")
+    print("Saved docs/verification/flow-settings-system-about.png")
+
+send_mon("quit")
+s.close()
+PYEOF
+
+wait "$QEMU_PID" 2>/dev/null || true
+QEMU_PID=""
+
+for m in \
+    '[FLOW-BENCH] PMM_INIT_OK PAGES=1408 TSC_KHZ=' \
+    '[FLOW-BENCH] SUITE13_START' \
+    '[FLOW-BENCH] BOOT_MS=' \
+    '[FLOW-BENCH] CPU_INT MS=' \
+    'PRIMES=78498' \
+    '[FLOW-BENCH] SHA256 MS=' \
+    '[FLOW-BENCH] SHA3 MS=' \
+    '[FLOW-BENCH] XCHACHA MS=' \
+    '[FLOW-BENCH] MEM_BW MS=' \
+    '[FLOW-BENCH] STORAGE MS=' \
+    'MODE=2' \
+    '[FLOW-BENCH] GFX_2D MS=' \
+    '[FLOW-BENCH] GFX_3D MS=' \
+    '[FLOW-BENCH] COMPOSITE_SCORE=' \
+    '[FLOW-BENCH] JSON_SAVED FILE=flowbench-flowos.json BYTES=' \
+    '[FLOW-BENCH] SUITE13_ALL_PASSED' \
+    '[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK'
+do
+    grep -Fq "$m" "$SERIAL13" || { echo "FAIL: Suite 13 missing $m"; cat "$SERIAL13"; exit 1; }
+done
+test -s docs/verification/flow-bench.png || { echo "FAIL: Suite 13 flow-bench.png missing"; exit 1; }
+test -s docs/verification/flow-settings-system-about.png || { echo "FAIL: Suite 13 flow-settings-system-about.png missing"; exit 1; }
+
+echo "PASS: Suite 13 verified FlowBench v2.2.0 (Calibrated TSC + 7 Real Workloads + JSON + Liquid Glass UI)!"
+echo "=== SUITE 13 (FLOWBENCH) SERIAL LOG ==="
+grep -E '\[FLOW-BENCH\]|SETTINGS_SYSTEM_ABOUT' "$SERIAL13"
+
+echo "ALL 13 PURE-FLOW FLOWOS v2.2.0 VERIFICATION SUITES PASSED!"
+

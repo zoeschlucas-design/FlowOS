@@ -1,0 +1,1187 @@
+# ============================================================================
+# FlowOS v2.2.0 — FlowBench: Pure-Flow OS Benchmark Suite (Zero C / Zero .bss)
+# Calibrated Hardware TSC (PIT Ch2) | Boot, CPU, SHA-256, SHA3-256, XChaCha20,
+# Memory BW & Pointer-Chase Latency, Read-Only Storage, 2D Fill & 3D Gouraud.
+# Mirrors tools/FlowBench-Windows.ps1 for apples-to-apples Windows comparison.
+# ============================================================================
+
+# FlowBench PMM Allocation: 1408 contiguous 4 KiB pages (5,767,168 bytes = 5.5 MiB)
+#   +0        .. +4095    : State header (bst)
+#   +4096     .. +20479   : 16 KiB JSON output buffer (json_buf)
+#   +20480    .. +286719  : 260 KiB Crypto scratch buffer (cscr)
+#   +286720   .. +1335295 : 1 MiB Work Buffer A (buf_a: Sieve, Crypto input, Storage)
+#   +1335296  .. +5529599 : 4 MiB Work Buffer B (buf_4m: 2+2 MiB MemBW, PtrChase, Offscreen 640x480)
+#
+# State header offsets (bst):
+#   +0   : magic (4642454E43483232 -> 5062689056758067762)
+#   +8   : pmm_st
+#   +16  : sh_st
+#   +24  : tsc_khz (calibrated hardware TSC frequency in kHz)
+#   +32  : boot_start_tsc
+#   +40  : boot_ready_tsc
+#   +48  : boot_ms
+#   +56  : has_run (0/1)
+#   +64  : cpu_ms
+#   +72  : cpu_mops
+#   +80  : cpu_primes
+#   +88  : sha256_ms
+#   +96  : sha256_mbs_x10
+#   +104 : sha3_ms
+#   +112 : sha3_mbs_x10
+#   +120 : xchacha_ms
+#   +128 : xchacha_mbs_x10
+#   +136 : mem_ms
+#   +144 : mem_mbs
+#   +152 : mem_lat_ns
+#   +160 : stor_ms
+#   +168 : stor_seq_mbs_x10
+#   +176 : stor_iops
+#   +184 : stor_mode (1=NVMe, 2=AHCI, 3=ATA, 0=None)
+#   +192 : gfx2d_ms
+#   +200 : gfx2d_mpix_s
+#   +208 : gfx3d_ms
+#   +216 : gfx3d_tris_s
+#   +224 : composite_score
+#   +232 : json_len
+#   +240 : json_saved (0/1)
+#   +248 : checksum
+
+Define bench udiv with num as whole number and den as whole number returning whole number
+    If den is at most 0
+        Return 0
+    End if
+    Return result of dx udiv with (num, den)
+End definition
+
+Define bench umod with num as whole number and den as whole number returning whole number
+    If den is at most 0
+        Return 0
+    End if
+    Set q to result of dx udiv with (num, den)
+    Return num minus (q multiplied by den)
+End definition
+
+# Convert TSC delta to microseconds using calibrated tsc_khz (minimum 1 us if dtsc > 0)
+Define bench tsc2us with dtsc as whole number and tsc khz as whole number returning whole number
+    If dtsc is at most 0 or tsc khz is at most 0
+        Return 1
+    End if
+    # Avoid overflow for large dtsc: if dtsc > 10^15, divide first
+    If dtsc is greater than 1000000000000
+        Set ms to result of bench udiv with (dtsc, tsc khz)
+        If ms is at most 0
+            Return 1
+        End if
+        Return ms multiplied by 1000
+    End if
+    Set us to result of bench udiv with (dtsc multiplied by 1000, tsc khz)
+    If us is at most 0
+        Return 1
+    End if
+    Return us
+End definition
+
+Define bench us2ms with us as whole number returning whole number
+    Set ms to result of bench udiv with (us plus 500, 1000)
+    If ms is at most 0
+        Return 1
+    End if
+    Return ms
+End definition
+
+# Calibrate hardware TSC frequency in kHz using x86 PIT Channel 2 (10 ms one-shot)
+Define bench calibrate tsc returning whole number
+    # PIT base clock = 1,193,182 Hz -> 10 ms = 11,932 ticks (0x2E9C: lo=156, hi=46)
+    Set p61 to result of port inb with (97)
+    # Gate Ch2 high (bit 0 = 1), speaker off (bit 1 = 0)
+    Set p61 to result of band with (p61, 252)
+    Set p61 to result of bor with (p61, 1)
+    Run port outb with 97, p61
+    # Ch2, lobyte/hibyte, mode 0 (interrupt on terminal count), binary = 0xB0 (176)
+    Run port outb with 67, 176
+    Run port outb with 66, 156
+    Run port outb with 66, 46
+    Set t0 to result of cpu rdtsc
+    Set guard to 0
+    Set done to 0
+    While done is 0 and guard is below 50000000
+        Set st to result of port inb with (97)
+        If result of band with (st, 32) is not 0
+            Set done to 1
+        End if
+        Increase guard by 1
+    End while
+    Set t1 to result of cpu rdtsc
+    Set dtsc to t1 minus t0
+    Set khz to 2000000
+    If done is 1 and dtsc is greater than 1000000
+        Set khz to result of bench udiv with (dtsc, 10)
+    End if
+    If khz is below 100000
+        Set khz to 2000000
+    End if
+    If khz is greater than 10000000
+        Set khz to 2000000
+    End if
+    Return khz
+End definition
+
+# Initialize FlowBench PMM state and record real cold boot time (ms)
+Define bench init with pmm st as whole number and sh st as whole number and boot start tsc as whole number returning whole number
+    Set bst to result of pmm alloc contiguous with (pmm st, 1408)
+    If bst is 0
+        Run com1 putln with "[FLOW-BENCH] ERR_PMM_ALLOC_FAILED"
+        Return 0
+    End if
+    Set khz to result of bench calibrate tsc
+    Set ready tsc to result of cpu rdtsc
+    Set boot dtsc to ready tsc minus boot start tsc
+    Set boot us to result of bench tsc2us with (boot dtsc, khz)
+    Set boot ms to result of bench us2ms with (boot us)
+
+    Run mem write u64 with (bst plus 0), 5062689056758067762
+    Run mem write u64 with (bst plus 8), pmm st
+    Run mem write u64 with (bst plus 16), sh st
+    Run mem write u64 with (bst plus 24), khz
+    Run mem write u64 with (bst plus 32), boot start tsc
+    Run mem write u64 with (bst plus 40), ready tsc
+    Run mem write u64 with (bst plus 48), boot ms
+    Run mem write u64 with (bst plus 56), 0
+
+    Run com1 puts with "[FLOW-BENCH] PMM_INIT_OK PAGES=1408 TSC_KHZ="
+    Run com1 put dec with khz
+    Run com1 puts with " BOOT_MS="
+    Run com1 put dec with boot ms
+    Run com1 putln with ""
+    Return bst
+End definition
+
+# ---------------- Text & JSON buffer helpers ----------------
+
+Define bench buf str with dst as whole number and pos as whole number and s as text returning whole number
+    Set n to result of k write str with (s, dst plus pos)
+    Return pos plus n
+End definition
+
+Define bench buf dec with dst as whole number and pos as whole number and v as whole number returning whole number
+    If v is 0
+        Run mem write u8 with (dst plus pos), 48
+        Return pos plus 1
+    End if
+    Set x to v
+    Set p to pos
+    If x is below 0
+        Run mem write u8 with (dst plus p), 45
+        Increase p by 1
+        Set x to 0 minus x
+    End if
+    Set start to p
+    While x is greater than 0
+        Set q to result of bench udiv with (x, 10)
+        Set d to x minus (q multiplied by 10)
+        Run mem write u8 with (dst plus p), (48 plus d)
+        Increase p by 1
+        Set x to q
+    End while
+    # Reverse digits in [start, p - 1]
+    Set l to start
+    Set r to p minus 1
+    While l is below r
+        Set bl to result of mem read u8 with (dst plus l)
+        Set br to result of mem read u8 with (dst plus r)
+        Run mem write u8 with (dst plus l), br
+        Run mem write u8 with (dst plus r), bl
+        Increase l by 1
+        Decrease r by 1
+    End while
+    Return p
+End definition
+
+# Write fixed-point x10 value (e.g. 142 -> "14.2")
+Define bench buf dec1 with dst as whole number and pos as whole number and vx10 as whole number returning whole number
+    Set ip to result of bench udiv with (vx10, 10)
+    Set frac to vx10 minus (ip multiplied by 10)
+    Set p to result of bench buf dec with (dst, pos, ip)
+    Run mem write u8 with (dst plus p), 46
+    Increase p by 1
+    Run mem write u8 with (dst plus p), (48 plus frac)
+    Return p plus 1
+End definition
+
+Define bench com1 dec1 with vx10 as whole number
+    Set ip to result of bench udiv with (vx10, 10)
+    Set frac to vx10 minus (ip multiplied by 10)
+    Run com1 put dec with ip
+    Run com1 putc with 46
+    Run com1 put dec with frac
+End definition
+
+# Deterministic 1 MiB pattern buffer: b[i] = (i * 31 + 17) & 0xFF
+Define bench fill pattern1m with buf as whole number
+    Set i to 0
+    While i is below 1048576
+        Set b0 to result of band with ((i multiplied by 31 plus 17), 255)
+        Set b1 to result of band with (((i plus 1) multiplied by 31 plus 17), 255)
+        Set b2 to result of band with (((i plus 2) multiplied by 31 plus 17), 255)
+        Set b3 to result of band with (((i plus 3) multiplied by 31 plus 17), 255)
+        Set b4 to result of band with (((i plus 4) multiplied by 31 plus 17), 255)
+        Set b5 to result of band with (((i plus 5) multiplied by 31 plus 17), 255)
+        Set b6 to result of band with (((i plus 6) multiplied by 31 plus 17), 255)
+        Set b7 to result of band with (((i plus 7) multiplied by 31 plus 17), 255)
+        Set w to b0
+        Set w to result of bor with (w, (result of bshl with (b1, 8)))
+        Set w to result of bor with (w, (result of bshl with (b2, 16)))
+        Set w to result of bor with (w, (result of bshl with (b3, 24)))
+        Set w to result of bor with (w, (result of bshl with (b4, 32)))
+        Set w to result of bor with (w, (result of bshl with (b5, 40)))
+        Set w to result of bor with (w, (result of bshl with (b6, 48)))
+        Set w to result of bor with (w, (result of bshl with (b7, 56)))
+        Run mem write u64 with (buf plus i), w
+        Increase i by 8
+    End while
+End definition
+
+# ---------------- Benchmark 1: CPU Integer (Sieve 1,000,000 + 50M ALU/LCG ops) ----------------
+Define bench exec cpu int with bst as whole number
+    Set khz to result of mem read u64 with (bst plus 24)
+    Set buf1 to bst plus 286720
+    Set t0 to result of cpu rdtsc
+
+    # Part A: Sieve of Eratosthenes up to 1,000,000 (expected 78,498 primes)
+    Run pqc memzero with buf1, 1000008
+    Run mem write u8 with (buf1 plus 0), 1
+    Run mem write u8 with (buf1 plus 1), 1
+    Set p to 2
+    While p multiplied by p is at most 1000000
+        If result of mem read u8 with (buf1 plus p) is 0
+            Set m to p multiplied by p
+            While m is at most 1000000
+                Run mem write u8 with (buf1 plus m), 1
+                Increase m by p
+            End while
+        End if
+        Increase p by 1
+    End while
+    Set primes to 0
+    Set k to 2
+    While k is at most 1000000
+        If result of mem read u8 with (buf1 plus k) is 0
+            Increase primes by 1
+        End if
+        Increase k by 1
+    End while
+
+    # Part B: 10,000,000 iterations x 5 64-bit ALU/LCG ops = 50,000,000 ops
+    Set x to 12345678901234567
+    Set acc to 0
+    Set it to 0
+    While it is below 10000000
+        Set x to (x multiplied by 6364136223846793005) plus 1442695040888963407
+        Set s1 to result of bshr with (x, 17)
+        Set s2 to result of band with (x, 65535)
+        Set acc to result of bxor with (acc, s1) plus s2
+        Increase it by 1
+    End while
+
+    Set t1 to result of cpu rdtsc
+    Set us to result of bench tsc2us with (t1 minus t0, khz)
+    Set ms to result of bench us2ms with (us)
+    # 50,000,000 ops / us = Mops/s
+    Set mops to result of bench udiv with (50000000, us)
+    If mops is at most 0
+        Set mops to 1
+    End if
+
+    Run mem write u64 with (bst plus 64), ms
+    Run mem write u64 with (bst plus 72), mops
+    Run mem write u64 with (bst plus 80), primes
+    Run mem write u64 with (bst plus 248), (result of bxor with ((result of mem read u64 with (bst plus 248)), acc))
+End definition
+
+# ---------------- Benchmark 2: SHA-256 (4 x 1 MiB = 4 MiB) ----------------
+Define bench exec sha256 with bst as whole number
+    Set khz to result of mem read u64 with (bst plus 24)
+    Set cscr to bst plus 20480
+    Set buf1 to bst plus 286720
+    Set out32 to bst plus 3584
+    Run bench fill pattern1m with buf1
+
+    Set t0 to result of cpu rdtsc
+    Set pass to 0
+    While pass is below 4
+        Run sha256 hash with buf1, 1048576, out32, cscr
+        # Chain first byte so compiler/hardware cannot elide passes
+        Run mem write u8 with buf1, (result of mem read u8 with (out32))
+        Increase pass by 1
+    End while
+    Set t1 to result of cpu rdtsc
+
+    Set us to result of bench tsc2us with (t1 minus t0, khz)
+    Set ms to result of bench us2ms with (us)
+    # 4 MiB = 4.0 MB -> MB/s * 10 = (4 * 10 * 1,000,000) / us = 40,000,000 / us
+    Set mbs10 to result of bench udiv with (40000000, us)
+    If mbs10 is at most 0
+        Set mbs10 to 1
+    End if
+    Run mem write u64 with (bst plus 88), ms
+    Run mem write u64 with (bst plus 96), mbs10
+    Run mem write u64 with (bst plus 248), (result of bxor with ((result of mem read u64 with (bst plus 248)), (result of mem read u64 with (out32))))
+End definition
+
+# ---------------- Benchmark 3: SHA3-256 (4 x 1 MiB = 4 MiB) ----------------
+Define bench exec sha3 with bst as whole number
+    Set khz to result of mem read u64 with (bst plus 24)
+    Set cscr to bst plus 20480
+    Set buf1 to bst plus 286720
+    Set out32 to bst plus 3648
+    Run bench fill pattern1m with buf1
+
+    Set t0 to result of cpu rdtsc
+    Set pass to 0
+    While pass is below 4
+        Run sha3256 with buf1, 1048576, out32, cscr
+        Run mem write u8 with buf1, (result of mem read u8 with (out32))
+        Increase pass by 1
+    End while
+    Set t1 to result of cpu rdtsc
+
+    Set us to result of bench tsc2us with (t1 minus t0, khz)
+    Set ms to result of bench us2ms with (us)
+    Set mbs10 to result of bench udiv with (40000000, us)
+    If mbs10 is at most 0
+        Set mbs10 to 1
+    End if
+    Run mem write u64 with (bst plus 104), ms
+    Run mem write u64 with (bst plus 112), mbs10
+    Run mem write u64 with (bst plus 248), (result of bxor with ((result of mem read u64 with (bst plus 248)), (result of mem read u64 with (out32))))
+End definition
+
+# ---------------- Benchmark 4: XChaCha20-Poly1305 AEAD (4 x 1 MiB = 4 MiB) ----------------
+Define bench exec xchacha with bst as whole number
+    Set khz to result of mem read u64 with (bst plus 24)
+    Set cscr to bst plus 20480
+    Set buf1 to bst plus 286720
+    Set ct buf to bst plus 1335296
+    Set key32 to bst plus 3712
+    Set non24 to bst plus 3744
+    Set aad16 to bst plus 3776
+    Set tag16 to bst plus 3808
+    Run bench fill pattern1m with buf1
+
+    # Deterministic key, nonce, AAD
+    Set i to 0
+    While i is below 32
+        Run mem write u8 with (key32 plus i), (result of band with (i multiplied by 7 plus 3, 255))
+        Increase i by 1
+    End while
+    Set i to 0
+    While i is below 24
+        Run mem write u8 with (non24 plus i), (result of band with (i multiplied by 11 plus 5, 255))
+        Increase i by 1
+    End while
+    Set i to 0
+    While i is below 16
+        Run mem write u8 with (aad16 plus i), (result of band with (i multiplied by 13 plus 9, 255))
+        Increase i by 1
+    End while
+
+    Set t0 to result of cpu rdtsc
+    Set pass to 0
+    While pass is below 4
+        Run aead xchacha20 poly1305 seal with key32, non24, aad16, 16, buf1, 1048576, ct buf, tag16, cscr
+        Run mem write u8 with non24, (result of mem read u8 with (tag16))
+        Increase pass by 1
+    End while
+    Set t1 to result of cpu rdtsc
+
+    Set us to result of bench tsc2us with (t1 minus t0, khz)
+    Set ms to result of bench us2ms with (us)
+    Set mbs10 to result of bench udiv with (40000000, us)
+    If mbs10 is at most 0
+        Set mbs10 to 1
+    End if
+    Run mem write u64 with (bst plus 120), ms
+    Run mem write u64 with (bst plus 128), mbs10
+    Run mem write u64 with (bst plus 248), (result of bxor with ((result of mem read u64 with (bst plus 248)), (result of mem read u64 with (tag16))))
+End definition
+
+# ---------------- Benchmark 5: Memory Bandwidth (64 MiB) & Pointer-Chase Latency ----------------
+Define bench exec memory with bst as whole number
+    Set khz to result of mem read u64 with (bst plus 24)
+    Set src to bst plus 1335296
+    Set dst to bst plus 1335296 plus 2097152
+
+    # 16 passes x 2 MiB 64-bit unrolled memcpy (32 MiB) + 16 passes x 2 MiB memset (32 MiB) = 64 MiB
+    Set t0 to result of cpu rdtsc
+    Set pass to 0
+    While pass is below 16
+        Set pat to 6148914691236517205 plus pass
+        Set off to 0
+        While off is below 2097152
+            Run mem write u64 with (src plus off), pat
+            Run mem write u64 with (src plus off plus 8), pat
+            Run mem write u64 with (src plus off plus 16), pat
+            Run mem write u64 with (src plus off plus 24), pat
+            Increase off by 32
+        End while
+        Set off to 0
+        While off is below 2097152
+            Run mem write u64 with (dst plus off), (result of mem read u64 with (src plus off))
+            Run mem write u64 with (dst plus off plus 8), (result of mem read u64 with (src plus off plus 8))
+            Run mem write u64 with (dst plus off plus 16), (result of mem read u64 with (src plus off plus 16))
+            Run mem write u64 with (dst plus off plus 24), (result of mem read u64 with (src plus off plus 24))
+            Increase off by 32
+        End while
+        Increase pass by 1
+    End while
+    Set t1 to result of cpu rdtsc
+
+    Set us to result of bench tsc2us with (t1 minus t0, khz)
+    Set ms to result of bench us2ms with (us)
+    # 64 MiB / us -> MB/s = 64,000,000 / us
+    Set mbs to result of bench udiv with (64000000, us)
+    If mbs is at most 0
+        Set mbs to 1
+    End if
+
+    # Pointer-chase random latency across 131,072 u64 entries (1 MiB, stride 16387 = 128 KiB/hop)
+    Set i to 0
+    While i is below 131072
+        Set nxt to result of band with (i plus 16387, 131071)
+        Run mem write u64 with (src plus i multiplied by 8), nxt
+        Increase i by 1
+    End while
+    Set lt0 to result of cpu rdtsc
+    Set idx to 0
+    Set hops to 0
+    While hops is below 262144
+        Set idx to result of mem read u64 with (src plus idx multiplied by 8)
+        Increase hops by 1
+    End while
+    Set lt1 to result of cpu rdtsc
+    Set lus to result of bench tsc2us with (lt1 minus lt0, khz)
+    Set lat ns to result of bench udiv with (lus multiplied by 1000, 262144)
+    If lat ns is at most 0
+        Set lat ns to 1
+    End if
+
+    Run mem write u64 with (bst plus 136), ms
+    Run mem write u64 with (bst plus 144), mbs
+    Run mem write u64 with (bst plus 152), lat ns
+    Run mem write u64 with (bst plus 248), (result of bxor with ((result of mem read u64 with (bst plus 248)), idx))
+End definition
+
+# ---------------- Benchmark 6: Strictly Read-Only Storage (Seq + 4 KiB Random IOPS) ----------------
+Define bench exec storage with bst as whole number and nvme st as whole number
+    Set khz to result of mem read u64 with (bst plus 24)
+    Set sec buf to bst plus 286720
+    Set mode to 0
+    If nvme st is not 0 and result of mem read u64 with (nvme st plus 0) is 1
+        Set mode to 1
+    Otherwise if nvme st is not 0 and result of mem read u64 with (nvme st plus 112) is 1
+        Set mode to 2
+    Otherwise if result of vault blk ready with (nvme st) is 1
+        Set mode to 3
+    End if
+    Run mem write u64 with (bst plus 184), mode
+
+    If mode is 0
+        Run mem write u64 with (bst plus 160), 1
+        Run mem write u64 with (bst plus 168), 0
+        Run mem write u64 with (bst plus 176), 0
+        Return
+    End if
+
+    # Sequential Read-Only: 256 sectors = 128 KiB from LBA 0..255
+    Set t0 to result of cpu rdtsc
+    Set lba to 0
+    Set ok cnt to 0
+    While lba is below 256
+        Set rc to result of vault blk read with (nvme st, lba, sec buf)
+        If rc is 1
+            Increase ok cnt by 1
+        End if
+        Increase lba by 1
+    End while
+    Set t1 to result of cpu rdtsc
+    Set seq us to result of bench tsc2us with (t1 minus t0, khz)
+    # 128 KiB = 0.125 MiB -> MB/s * 10 = (128 * 10 * 1,000,000) / (1024 * seq_us) = 1,250,000 / seq_us
+    Set seq mbs10 to result of bench udiv with (1250000, seq us)
+    If seq mbs10 is at most 0 and ok cnt is greater than 0
+        Set seq mbs10 to 1
+    End if
+
+    # Random 4 KiB Read-Only: 64 reads (each = 8 contiguous sectors inside LBA 0..16384)
+    Set rt0 to result of cpu rdtsc
+    Set rng to 987654321
+    Set r to 0
+    While r is below 64
+        Set rng to (rng multiplied by 1103515245 plus 12345)
+        Set rlba to result of band with ((result of bshr with (rng, 16)), 4088)
+        Set s to 0
+        While s is below 8
+            Set rc2 to result of vault blk read with (nvme st, rlba plus s, sec buf)
+            Increase s by 1
+        End while
+        Increase r by 1
+    End while
+    Set rt1 to result of cpu rdtsc
+    Set rnd us to result of bench tsc2us with (rt1 minus rt0, khz)
+    Set iops to result of bench udiv with (64000000, rnd us)
+    If iops is at most 0 and ok cnt is greater than 0
+        Set iops to 1
+    End if
+    Set tot ms to result of bench us2ms with (seq us plus rnd us)
+
+    Run mem write u64 with (bst plus 160), tot ms
+    Run mem write u64 with (bst plus 168), seq mbs10
+    Run mem write u64 with (bst plus 176), iops
+    Run mem write u64 with (bst plus 248), (result of bxor with ((result of mem read u64 with (bst plus 248)), (result of mem read u64 with (sec buf))))
+End definition
+
+# ---------------- Benchmark 7: Graphics 2D Fill Rate & 3D Software Gouraud Triangles ----------------
+Define bench exec graphics with bst as whole number
+    Set khz to result of mem read u64 with (bst plus 24)
+    Set surf to bst plus 1335296
+    # 640 x 480 = 307,200 pixels = 1,228,800 bytes
+
+    # 7A: 2D Framebuffer Fill Rate (32 full frames = 9,830,400 pixels)
+    Set t0 to result of cpu rdtsc
+    Set f to 0
+    While f is below 32
+        Set col32 to result of bor with (16711680, (result of bshl with (f multiplied by 7, 8)))
+        Set col64 to result of bor with (col32, (result of bshl with (col32, 32)))
+        Set off to 0
+        While off is below 1228800
+            Run mem write u64 with (surf plus off), col64
+            Run mem write u64 with (surf plus off plus 8), col64
+            Run mem write u64 with (surf plus off plus 16), col64
+            Run mem write u64 with (surf plus off plus 24), col64
+            Increase off by 32
+        End while
+        Increase f by 1
+    End while
+    Set t1 to result of cpu rdtsc
+    Set us2d to result of bench tsc2us with (t1 minus t0, khz)
+    Set ms2d to result of bench us2ms with (us2d)
+    # 9,830,400 pixels / us = MPix/s
+    Set mpix to result of bench udiv with (9830400, us2d)
+    If mpix is at most 0
+        Set mpix to 1
+    End if
+
+    # 7B: 3D Software Gouraud Triangles via FlowDX dx_raster_tri (400 triangles)
+    Run pqc memzero with surf, 1228800
+    Set gt0 to result of cpu rdtsc
+    Set seed to 314159265
+    Set t to 0
+    Set psum to 0
+    While t is below 400
+        Set seed to result of band with (seed multiplied by 1103515245 plus 12345, 2147483647)
+        Set x0 to 20 plus (result of bench umod with (result of bshr with (seed, 8), 580))
+        Set seed to result of band with (seed multiplied by 1103515245 plus 12345, 2147483647)
+        Set y0 to 20 plus (result of bench umod with (result of bshr with (seed, 8), 420))
+        Set x1 to x0 plus 48
+        Set y1 to y0 plus 14
+        Set x2 to x0 plus 18
+        Set y2 to y0 plus 52
+        Set drawn to result of dx raster tri with (surf, 640, 480, x0, y0, 240, 80, 120, x1, y1, 60, 220, 255, x2, y2, 130, 110, 255)
+        Increase psum by drawn
+        Increase t by 1
+    End while
+    Set gt1 to result of cpu rdtsc
+    Set us3d to result of bench tsc2us with (gt1 minus gt0, khz)
+    Set ms3d to result of bench us2ms with (us3d)
+    # 400 triangles * 1,000,000 / us = triangles/sec
+    Set tris s to result of bench udiv with (400000000, us3d)
+    If tris s is at most 0
+        Set tris s to 1
+    End if
+
+    Run mem write u64 with (bst plus 192), ms2d
+    Run mem write u64 with (bst plus 200), mpix
+    Run mem write u64 with (bst plus 208), ms3d
+    Run mem write u64 with (bst plus 216), tris s
+    Run mem write u64 with (bst plus 248), (result of bxor with ((result of mem read u64 with (bst plus 248)), psum))
+End definition
+
+# ---------------- Build flowbench-flowos.json & Save to VaultFS ----------------
+Define bench buf ch with dst as whole number and pos as whole number and ch as whole number returning whole number
+    Run mem write u8 with (dst plus pos), ch
+    Return pos plus 1
+End definition
+
+Define bench buf qstr with dst as whole number and pos as whole number and s as text returning whole number
+    Set p to result of bench buf ch with (dst, pos, 34)
+    Set p to result of bench buf str with (dst, p, s)
+    Return result of bench buf ch with (dst, p, 34)
+End definition
+
+Define bench buf key with dst as whole number and pos as whole number and k as text returning whole number
+    Set p to result of bench buf str with (dst, pos, "  ")
+    Set p to result of bench buf qstr with (dst, p, k)
+    Return result of bench buf str with (dst, p, ": ")
+End definition
+
+Define bench buf nl with dst as whole number and pos as whole number returning whole number
+    Return result of bench buf ch with (dst, pos, 10)
+End definition
+
+Define bench buf comma nl with dst as whole number and pos as whole number returning whole number
+    Set p to result of bench buf ch with (dst, pos, 44)
+    Return result of bench buf ch with (dst, p, 10)
+End definition
+
+Define bench build json with bst as whole number
+    Set jb to bst plus 4096
+    Set p to 0
+    Set p to result of bench buf ch with (jb, p, 123)
+    Set p to result of bench buf nl with (jb, p)
+
+    Set p to result of bench buf key with (jb, p, "suite")
+    Set p to result of bench buf qstr with (jb, p, "FlowBench")
+    Set p to result of bench buf comma nl with (jb, p)
+
+    Set p to result of bench buf key with (jb, p, "version")
+    Set p to result of bench buf qstr with (jb, p, "2.2.0")
+    Set p to result of bench buf comma nl with (jb, p)
+
+    Set p to result of bench buf key with (jb, p, "os")
+    Set p to result of bench buf qstr with (jb, p, "FlowOS v2.2.0")
+    Set p to result of bench buf comma nl with (jb, p)
+
+    Set p to result of bench buf key with (jb, p, "tsc_khz")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 24)))
+    Set p to result of bench buf comma nl with (jb, p)
+
+    Set p to result of bench buf key with (jb, p, "boot_ms")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 48)))
+    Set p to result of bench buf comma nl with (jb, p)
+
+    # cpu_int
+    Set p to result of bench buf key with (jb, p, "cpu_int")
+    Set p to result of bench buf ch with (jb, p, 123)
+    Set p to result of bench buf qstr with (jb, p, "ms")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 64)))
+    Set p to result of bench buf str with (jb, p, ", ")
+    Set p to result of bench buf qstr with (jb, p, "mops")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 72)))
+    Set p to result of bench buf str with (jb, p, ", ")
+    Set p to result of bench buf qstr with (jb, p, "primes")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 80)))
+    Set p to result of bench buf ch with (jb, p, 125)
+    Set p to result of bench buf comma nl with (jb, p)
+
+    # sha256
+    Set p to result of bench buf key with (jb, p, "sha256")
+    Set p to result of bench buf ch with (jb, p, 123)
+    Set p to result of bench buf qstr with (jb, p, "ms")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 88)))
+    Set p to result of bench buf str with (jb, p, ", ")
+    Set p to result of bench buf qstr with (jb, p, "mb_s")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec1 with (jb, p, (result of mem read u64 with (bst plus 96)))
+    Set p to result of bench buf ch with (jb, p, 125)
+    Set p to result of bench buf comma nl with (jb, p)
+
+    # sha3_256
+    Set p to result of bench buf key with (jb, p, "sha3_256")
+    Set p to result of bench buf ch with (jb, p, 123)
+    Set p to result of bench buf qstr with (jb, p, "ms")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 104)))
+    Set p to result of bench buf str with (jb, p, ", ")
+    Set p to result of bench buf qstr with (jb, p, "mb_s")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec1 with (jb, p, (result of mem read u64 with (bst plus 112)))
+    Set p to result of bench buf ch with (jb, p, 125)
+    Set p to result of bench buf comma nl with (jb, p)
+
+    # xchacha20_poly1305
+    Set p to result of bench buf key with (jb, p, "xchacha20_poly1305")
+    Set p to result of bench buf ch with (jb, p, 123)
+    Set p to result of bench buf qstr with (jb, p, "ms")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 120)))
+    Set p to result of bench buf str with (jb, p, ", ")
+    Set p to result of bench buf qstr with (jb, p, "mb_s")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec1 with (jb, p, (result of mem read u64 with (bst plus 128)))
+    Set p to result of bench buf ch with (jb, p, 125)
+    Set p to result of bench buf comma nl with (jb, p)
+
+    # memory
+    Set p to result of bench buf key with (jb, p, "memory")
+    Set p to result of bench buf ch with (jb, p, 123)
+    Set p to result of bench buf qstr with (jb, p, "ms")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 136)))
+    Set p to result of bench buf str with (jb, p, ", ")
+    Set p to result of bench buf qstr with (jb, p, "mb_s")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 144)))
+    Set p to result of bench buf str with (jb, p, ", ")
+    Set p to result of bench buf qstr with (jb, p, "latency_ns")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 152)))
+    Set p to result of bench buf ch with (jb, p, 125)
+    Set p to result of bench buf comma nl with (jb, p)
+
+    # storage
+    Set p to result of bench buf key with (jb, p, "storage")
+    Set p to result of bench buf ch with (jb, p, 123)
+    Set p to result of bench buf qstr with (jb, p, "ms")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 160)))
+    Set p to result of bench buf str with (jb, p, ", ")
+    Set p to result of bench buf qstr with (jb, p, "seq_mb_s")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec1 with (jb, p, (result of mem read u64 with (bst plus 168)))
+    Set p to result of bench buf str with (jb, p, ", ")
+    Set p to result of bench buf qstr with (jb, p, "rand4k_iops")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 176)))
+    Set p to result of bench buf str with (jb, p, ", ")
+    Set p to result of bench buf qstr with (jb, p, "mode")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 184)))
+    Set p to result of bench buf ch with (jb, p, 125)
+    Set p to result of bench buf comma nl with (jb, p)
+
+    # gfx_2d
+    Set p to result of bench buf key with (jb, p, "gfx_2d")
+    Set p to result of bench buf ch with (jb, p, 123)
+    Set p to result of bench buf qstr with (jb, p, "ms")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 192)))
+    Set p to result of bench buf str with (jb, p, ", ")
+    Set p to result of bench buf qstr with (jb, p, "mpix_s")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 200)))
+    Set p to result of bench buf ch with (jb, p, 125)
+    Set p to result of bench buf comma nl with (jb, p)
+
+    # gfx_3d
+    Set p to result of bench buf key with (jb, p, "gfx_3d")
+    Set p to result of bench buf ch with (jb, p, 123)
+    Set p to result of bench buf qstr with (jb, p, "ms")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 208)))
+    Set p to result of bench buf str with (jb, p, ", ")
+    Set p to result of bench buf qstr with (jb, p, "tris_s")
+    Set p to result of bench buf str with (jb, p, ": ")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 216)))
+    Set p to result of bench buf ch with (jb, p, 125)
+    Set p to result of bench buf comma nl with (jb, p)
+
+    # composite_score
+    Set p to result of bench buf key with (jb, p, "composite_score")
+    Set p to result of bench buf dec with (jb, p, (result of mem read u64 with (bst plus 224)))
+    Set p to result of bench buf nl with (jb, p)
+    Set p to result of bench buf ch with (jb, p, 125)
+    Set p to result of bench buf nl with (jb, p)
+    Run mem write u64 with (bst plus 232), p
+
+    # Save to FlowOS shell VaultFS as flowbench-flowos.json
+    Set sh st to result of mem read u64 with (bst plus 16)
+    Set saved to 0
+    If sh st is not 0
+        Set fn buf to bst plus 3904
+        Set fn len to result of k write str with ("flowbench-flowos.json", fn buf)
+        Set saved to result of fsh file write with (sh st, fn buf, fn len, jb, p, 1)
+    End if
+    Run mem write u64 with (bst plus 240), saved
+End definition
+
+# ---------------- Run Full FlowBench Suite ----------------
+Define bench exec full with bst as whole number and nvme st as whole number
+    If bst is 0
+        Return
+    End if
+    Run com1 putln with "[FLOW-BENCH] SUITE13_START"
+    Run bench exec cpu int with bst
+    Run bench exec sha256 with bst
+    Run bench exec sha3 with bst
+    Run bench exec xchacha with bst
+    Run bench exec memory with bst
+    Run bench exec storage with bst, nvme st
+    Run bench exec graphics with bst
+
+    # Normalized Composite Score (mirrored identically in tools/FlowBench-Windows.ps1)
+    Set sc to 0
+    Increase sc by ((result of mem read u64 with (bst plus 72)) multiplied by 2)
+    Increase sc by (result of mem read u64 with (bst plus 96))
+    Increase sc by ((result of mem read u64 with (bst plus 112)) multiplied by 2)
+    Increase sc by (result of mem read u64 with (bst plus 128))
+    Increase sc by (result of bench udiv with ((result of mem read u64 with (bst plus 144)), 10))
+    Increase sc by (result of mem read u64 with (bst plus 168))
+    Increase sc by (result of bench udiv with ((result of mem read u64 with (bst plus 176)), 50))
+    Increase sc by (result of mem read u64 with (bst plus 200))
+    Increase sc by (result of bench udiv with ((result of mem read u64 with (bst plus 216)), 100))
+    If sc is at most 0
+        Set sc to 1
+    End if
+    Run mem write u64 with (bst plus 224), sc
+    Run mem write u64 with (bst plus 56), 1
+    Run bench build json with bst
+
+    # Emit exact [FLOW-BENCH] telemetry to COM1 serial
+    Run com1 puts with "[FLOW-BENCH] BOOT_MS="
+    Run com1 put dec with (result of mem read u64 with (bst plus 48))
+    Run com1 puts with " TSC_KHZ="
+    Run com1 put dec with (result of mem read u64 with (bst plus 24))
+    Run com1 putln with ""
+
+    Run com1 puts with "[FLOW-BENCH] CPU_INT MS="
+    Run com1 put dec with (result of mem read u64 with (bst plus 64))
+    Run com1 puts with " MOPS="
+    Run com1 put dec with (result of mem read u64 with (bst plus 72))
+    Run com1 puts with " PRIMES="
+    Run com1 put dec with (result of mem read u64 with (bst plus 80))
+    Run com1 putln with ""
+
+    Run com1 puts with "[FLOW-BENCH] SHA256 MS="
+    Run com1 put dec with (result of mem read u64 with (bst plus 88))
+    Run com1 puts with " MBS="
+    Run bench com1 dec1 with (result of mem read u64 with (bst plus 96))
+    Run com1 putln with ""
+
+    Run com1 puts with "[FLOW-BENCH] SHA3 MS="
+    Run com1 put dec with (result of mem read u64 with (bst plus 104))
+    Run com1 puts with " MBS="
+    Run bench com1 dec1 with (result of mem read u64 with (bst plus 112))
+    Run com1 putln with ""
+
+    Run com1 puts with "[FLOW-BENCH] XCHACHA MS="
+    Run com1 put dec with (result of mem read u64 with (bst plus 120))
+    Run com1 puts with " MBS="
+    Run bench com1 dec1 with (result of mem read u64 with (bst plus 128))
+    Run com1 putln with ""
+
+    Run com1 puts with "[FLOW-BENCH] MEM_BW MS="
+    Run com1 put dec with (result of mem read u64 with (bst plus 136))
+    Run com1 puts with " MBS="
+    Run com1 put dec with (result of mem read u64 with (bst plus 144))
+    Run com1 puts with " LAT_NS="
+    Run com1 put dec with (result of mem read u64 with (bst plus 152))
+    Run com1 putln with ""
+
+    Run com1 puts with "[FLOW-BENCH] STORAGE MS="
+    Run com1 put dec with (result of mem read u64 with (bst plus 160))
+    Run com1 puts with " SEQ_MBS="
+    Run bench com1 dec1 with (result of mem read u64 with (bst plus 168))
+    Run com1 puts with " RAND4K_IOPS="
+    Run com1 put dec with (result of mem read u64 with (bst plus 176))
+    Run com1 puts with " MODE="
+    Run com1 put dec with (result of mem read u64 with (bst plus 184))
+    Run com1 putln with ""
+
+    Run com1 puts with "[FLOW-BENCH] GFX_2D MS="
+    Run com1 put dec with (result of mem read u64 with (bst plus 192))
+    Run com1 puts with " MPIX_S="
+    Run com1 put dec with (result of mem read u64 with (bst plus 200))
+    Run com1 putln with ""
+
+    Run com1 puts with "[FLOW-BENCH] GFX_3D MS="
+    Run com1 put dec with (result of mem read u64 with (bst plus 208))
+    Run com1 puts with " TRIS_S="
+    Run com1 put dec with (result of mem read u64 with (bst plus 216))
+    Run com1 putln with ""
+
+    Run com1 puts with "[FLOW-BENCH] COMPOSITE_SCORE="
+    Run com1 put dec with sc
+    Run com1 putln with ""
+
+    If result of mem read u64 with (bst plus 240) is 1
+        Run com1 puts with "[FLOW-BENCH] JSON_SAVED FILE=flowbench-flowos.json BYTES="
+        Run com1 put dec with (result of mem read u64 with (bst plus 232))
+        Run com1 putln with ""
+    End if
+
+    # Verify all metrics are valid and primes == 78498
+    If result of mem read u64 with (bst plus 48) is greater than 0 and result of mem read u64 with (bst plus 80) is 78498 and result of mem read u64 with (bst plus 72) is greater than 0 and result of mem read u64 with (bst plus 96) is greater than 0 and result of mem read u64 with (bst plus 112) is greater than 0 and result of mem read u64 with (bst plus 128) is greater than 0 and result of mem read u64 with (bst plus 144) is greater than 0 and result of mem read u64 with (bst plus 200) is greater than 0 and result of mem read u64 with (bst plus 216) is greater than 0 and result of mem read u64 with (bst plus 240) is 1
+        Run com1 putln with "[FLOW-BENCH] SUITE13_ALL_PASSED"
+    End if
+End definition
+
+# ---------------- Terminal CLI: bench / bench --json ----------------
+Define bench cli exec with sh st as whole number and ks as whole number and ap as whole number and al as whole number
+    Set bst to result of mem read u64 with (ks plus 208)
+    Set nvme st to result of mem read u64 with (ks plus 168)
+    If bst is 0
+        Set lb0 to sh st plus 76928
+        Set n0 to result of fsh put lit with (lb0, 0, "FlowBench not initialized.")
+        Run fsh out mem with sh st, lb0, n0
+        Return
+    End if
+    Set want json to 0
+    If al is at least 6
+        If result of fsh bytes match lit with (ap, al, "--json") is 1
+            Set want json to 1
+        End if
+    End if
+    If result of mem read u64 with (bst plus 56) is 0 or want json is 0
+        Run bench exec full with bst, nvme st
+    End if
+    If want json is 1
+        Set jb to bst plus 4096
+        Set jl to result of mem read u64 with (bst plus 232)
+        Run fsh out mem with sh st, jb, jl
+        Return
+    End if
+    Set lb to sh st plus 76928
+    Set n to result of bench buf str with (lb, 0, "=== FlowBench v2.2.0 (100% Pure Flow) ===")
+    Run fsh out mem with sh st, lb, n
+    Set n to result of bench buf str with (lb, 0, "Cold Boot:     ")
+    Set n to result of bench buf dec with (lb, n, (result of mem read u64 with (bst plus 48)))
+    Set n to result of bench buf str with (lb, n, " ms  (TSC ")
+    Set n to result of bench buf dec with (lb, n, (result of bench udiv with ((result of mem read u64 with (bst plus 24)), 1000)))
+    Set n to result of bench buf str with (lb, n, " MHz)")
+    Run fsh out mem with sh st, lb, n
+    Set n to result of bench buf str with (lb, 0, "CPU Integer:   ")
+    Set n to result of bench buf dec with (lb, n, (result of mem read u64 with (bst plus 72)))
+    Set n to result of bench buf str with (lb, n, " Mops/s  (78498 primes, ")
+    Set n to result of bench buf dec with (lb, n, (result of mem read u64 with (bst plus 64)))
+    Set n to result of bench buf str with (lb, n, " ms)")
+    Run fsh out mem with sh st, lb, n
+    Set n to result of bench buf str with (lb, 0, "SHA-256:       ")
+    Set n to result of bench buf dec1 with (lb, n, (result of mem read u64 with (bst plus 96)))
+    Set n to result of bench buf str with (lb, n, " MB/s   SHA3-256: ")
+    Set n to result of bench buf dec1 with (lb, n, (result of mem read u64 with (bst plus 112)))
+    Set n to result of bench buf str with (lb, n, " MB/s")
+    Run fsh out mem with sh st, lb, n
+    Set n to result of bench buf str with (lb, 0, "XChaCha20:     ")
+    Set n to result of bench buf dec1 with (lb, n, (result of mem read u64 with (bst plus 128)))
+    Set n to result of bench buf str with (lb, n, " MB/s")
+    Run fsh out mem with sh st, lb, n
+    Set n to result of bench buf str with (lb, 0, "Memory:        ")
+    Set n to result of bench buf dec with (lb, n, (result of mem read u64 with (bst plus 144)))
+    Set n to result of bench buf str with (lb, n, " MB/s   Latency: ")
+    Set n to result of bench buf dec with (lb, n, (result of mem read u64 with (bst plus 152)))
+    Set n to result of bench buf str with (lb, n, " ns")
+    Run fsh out mem with sh st, lb, n
+    Set n to result of bench buf str with (lb, 0, "Storage (RO):  ")
+    Set n to result of bench buf dec1 with (lb, n, (result of mem read u64 with (bst plus 168)))
+    Set n to result of bench buf str with (lb, n, " MB/s   4K IOPS: ")
+    Set n to result of bench buf dec with (lb, n, (result of mem read u64 with (bst plus 176)))
+    Run fsh out mem with sh st, lb, n
+    Set n to result of bench buf str with (lb, 0, "Graphics:      2D ")
+    Set n to result of bench buf dec with (lb, n, (result of mem read u64 with (bst plus 200)))
+    Set n to result of bench buf str with (lb, n, " MPix/s   3D ")
+    Set n to result of bench buf dec with (lb, n, (result of mem read u64 with (bst plus 216)))
+    Set n to result of bench buf str with (lb, n, " tri/s")
+    Run fsh out mem with sh st, lb, n
+    Set n to result of bench buf str with (lb, 0, "Composite:     ")
+    Set n to result of bench buf dec with (lb, n, (result of mem read u64 with (bst plus 224)))
+    Set n to result of bench buf str with (lb, n, "   Saved: flowbench-flowos.json")
+    Run fsh out mem with sh st, lb, n
+End definition
+
+# ---------------- Liquid Glass FlowBench GUI App (view_id = 13) ----------------
+
+Define bench clamp pct with v as whole number and maxv as whole number returning whole number
+    If v is at most 0 or maxv is at most 0
+        Return 4
+    End if
+    Set p to result of bench udiv with (v multiplied by 100, maxv)
+    If p is below 6
+        Return 6
+    End if
+    If p is greater than 100
+        Return 100
+    End if
+    Return p
+End definition
+
+Define bench draw card with ctx as whole number and x as whole number and y as whole number and w as whole number and h as whole number and title as text and val buf as whole number and val len as whole number and sub buf as whole number and sub len as whole number and pct as whole number and acc id as whole number
+    Set cardbg to result of gfx rgb with (18, 26, 44)
+    Set border to result of gfx rgb with (72, 108, 168)
+    Set txt to result of gfx rgb with (242, 248, 255)
+    Set muted to result of gfx rgb with (148, 168, 204)
+    Set cyan to result of gfx rgb with (78, 226, 255)
+
+    Run gfx fill rrect alpha with ctx, x, y, w, h, cardbg, 228
+    Run gfx stroke rrect alpha with ctx, x, y, w, h, border, 110
+    Run gfx draw str with ctx, (x plus 14), (y plus 10), title, muted
+    Run gfx draw mem str with ctx, (x plus 14), (y plus 32), val buf, val len, cyan
+    Run gfx draw mem str with ctx, (x plus 14), (y plus 54), sub buf, sub len, txt
+    Run ui w progress bar with ctx, (x plus 14), (y plus 78), (w minus 28), 10, pct, acc id
+End definition
+
+Define ui render bench app with ctx as whole number and ks as whole number
+    Set uist to result of mem read u64 with (ks plus 152)
+    Set pmm st to result of mem read u64 with (ks plus 160)
+    Set bst to result of mem read u64 with (ks plus 208)
+
+    Set wx to 48
+    Set wy to 42
+    Set ww to 928
+    Set wh to 624
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "FlowBench", "FlowOS v2.2.0 Benchmark Suite", 1
+
+    Set txt to result of gfx rgb with (242, 248, 255)
+    Set muted to result of gfx rgb with (152, 174, 210)
+    Set green to result of gfx rgb with (54, 214, 138)
+    Set cyan to result of gfx rgb with (78, 226, 255)
+    Set hero bg to result of gfx rgb with (14, 22, 40)
+
+    # Top Hardware & Composite Score Banner
+    Set bx to wx plus 18
+    Set bny to wy plus 44
+    Set bw to ww minus 36
+    Run gfx fill rrect alpha with ctx, bx, bny, bw, 88, hero bg, 236
+    Run gfx stroke rrect alpha with ctx, bx, bny, bw, 88, (result of gfx rgb with (84, 140, 220)), 140
+
+    Run gfx draw heading with ctx, (bx plus 16), (bny plus 12), "FlowBench v2.2.0 — Bare-Metal OS & Hardware Suite", txt
+    Set ram mb to 0
+    If pmm st is not 0
+        Set ram mb to result of mem read u64 with (pmm st plus 8)
+    End if
+    Set tsc mhz to 0
+    If bst is not 0
+        Set tsc mhz to result of bench udiv with ((result of mem read u64 with (bst plus 24)), 1000)
+    End if
+
+    # Hardware summary line
+    Set hbuf to bst plus 3328
+    Set hn to 0
+    Set hn to result of bench buf str with (hbuf, hn, "OS: FlowOS v2.2.0 (100% Pure Flow)  |  RAM: ")
+    Set hn to result of bench buf dec with (hbuf, hn, ram mb)
+    Set hn to result of bench buf str with (hbuf, hn, " MiB  |  Calibrated TSC: ")
+    Set hn to result of bench buf dec with (hbuf, hn, tsc mhz)
+    Set hn to result of bench buf str with (hbuf, hn, " MHz")
+    Run gfx draw mem str with ctx, (bx plus 16), (bny plus 40), hbuf, hn, muted
+
+    # Status pill + Run Full Benchmark button
+    If bst is not 0 and result of mem read u64 with (bst plus 56) is 1
+        Set sc to result of mem read u64 with (bst plus 224)
+        Set sbuf to bst plus 3456
+        Set sn to result of bench buf str with (sbuf, 0, "Composite Score: ")
+        Set sn to result of bench buf dec with (sbuf, sn, sc)
+        Run gfx draw mem str with ctx, (bx plus 16), (bny plus 62), sbuf, sn, green
+        If result of mem read u64 with (bst plus 240) is 1
+            Run ui w pill badge with ctx, (bx plus 248), (bny plus 60), "flowbench-flowos.json SAVED", green, (result of gfx rgb with (12, 24, 18))
+        End if
+    Otherwise
+        Run gfx draw str with ctx, (bx plus 16), (bny plus 62), "Ready — Click 'Run Full Benchmark' or run 'bench' in Terminal", cyan
+    End if
+
+    # Clickable Run Full Benchmark button (right side of hero banner)
+    Run gfx draw btn3d with ctx, (bx plus bw minus 204), (bny plus 24), 186, 40, 36, 132, 245, 22, 86, 198, "Run Full Benchmark"
+
+    If bst is 0
+        Return
+    End if
+
+    # 8 Metric Cards in 2 columns x 4 rows
+    Set cw to 438
+    Set ch to 102
+    Set gapx to 16
+    Set gapy to 12
+    Set c0x to bx
+    Set c1x to bx plus cw plus gapx
+    Set r0y to bny plus 102
+    Set vbuf to bst plus 3072
+    Set subb to bst plus 3200
+
+    # Card 1: Cold Boot Time
+    Set vl to result of bench buf dec with (vbuf, 0, (result of mem read u64 with (bst plus 48)))
+    Set vl to result of bench buf str with (vbuf, vl, " ms")
+    Set sl to result of bench buf str with (subb, 0, "Kernel entry -> Desktop ready (PIT Ch2 TSC)")
+    Set p1 to result of bench clamp pct with (5000 minus (result of mem read u64 with (bst plus 48)), 5000)
+    Run bench draw card with ctx, c0x, r0y, cw, ch, "1. COLD BOOT TIME", vbuf, vl, subb, sl, p1, 1
+
+    # Card 2: CPU Integer
+    Set vl to result of bench buf dec with (vbuf, 0, (result of mem read u64 with (bst plus 72)))
+    Set vl to result of bench buf str with (vbuf, vl, " Mops/s")
+    Set sl to result of bench buf str with (subb, 0, "Sieve 1M (")
+    Set sl to result of bench buf dec with (subb, sl, (result of mem read u64 with (bst plus 80)))
+    Set sl to result of bench buf str with (subb, sl, " primes) + 50M ALU ops  |  ")
+    Set sl to result of bench buf dec with (subb, sl, (result of mem read u64 with (bst plus 64)))
+    Set sl to result of bench buf str with (subb, sl, " ms")
+    Set p2 to result of bench clamp pct with ((result of mem read u64 with (bst plus 72)), 1000)
+    Run bench draw card with ctx, c1x, r0y, cw, ch, "2. CPU INTEGER (SIEVE + 64-BIT ALU)", vbuf, vl, subb, sl, p2, 2
+
+    # Card 3: SHA-256
+    Set r1y to r0y plus ch plus gapy
+    Set vl to result of bench buf dec1 with (vbuf, 0, (result of mem read u64 with (bst plus 96)))
+    Set vl to result of bench buf str with (vbuf, vl, " MB/s")
+    Set sl to result of bench buf str with (subb, 0, "Pure-Flow SHA-256 (4 MiB)  |  ")
+    Set sl to result of bench buf dec with (subb, sl, (result of mem read u64 with (bst plus 88)))
+    Set sl to result of bench buf str with (subb, sl, " ms")
+    Set p3 to result of bench clamp pct with ((result of mem read u64 with (bst plus 96)), 500)
+    Run bench draw card with ctx, c0x, r1y, cw, ch, "3. SHA-256 THROUGHPUT", vbuf, vl, subb, sl, p3, 3
+
+    # Card 4: SHA3-256
+    Set vl to result of bench buf dec1 with (vbuf, 0, (result of mem read u64 with (bst plus 112)))
+    Set vl to result of bench buf str with (vbuf, vl, " MB/s")
+    Set sl to result of bench buf str with (subb, 0, "Pure-Flow Keccak-f[1600] (4 MiB)  |  ")
+    Set sl to result of bench buf dec with (subb, sl, (result of mem read u64 with (bst plus 104)))
+    Set sl to result of bench buf str with (subb, sl, " ms")
+    Set p4 to result of bench clamp pct with ((result of mem read u64 with (bst plus 112)), 400)
+    Run bench draw card with ctx, c1x, r1y, cw, ch, "4. SHA3-256 (KECCAK) THROUGHPUT", vbuf, vl, subb, sl, p4, 4
+
+    # Card 5: XChaCha20-Poly1305
+    Set r2y to r1y plus ch plus gapy
+    Set vl to result of bench buf dec1 with (vbuf, 0, (result of mem read u64 with (bst plus 128)))
+    Set vl to result of bench buf str with (vbuf, vl, " MB/s")
+    Set sl to result of bench buf str with (subb, 0, "AEAD XChaCha20-Poly1305 (4 MiB)  |  ")
+    Set sl to result of bench buf dec with (subb, sl, (result of mem read u64 with (bst plus 120)))
+    Set sl to result of bench buf str with (subb, sl, " ms")
+    Set p5 to result of bench clamp pct with ((result of mem read u64 with (bst plus 128)), 500)
+    Run bench draw card with ctx, c0x, r2y, cw, ch, "5. XCHACHA20-POLY1305 ENCRYPTION", vbuf, vl, subb, sl, p5, 5
+
+    # Card 6: Memory Bandwidth & Latency
+    Set vl to result of bench buf dec with (vbuf, 0, (result of mem read u64 with (bst plus 144)))
+    Set vl to result of bench buf str with (vbuf, vl, " MB/s  |  ")
+    Set vl to result of bench buf dec with (vbuf, vl, (result of mem read u64 with (bst plus 152)))
+    Set vl to result of bench buf str with (vbuf, vl, " ns/hop")
+    Set sl to result of bench buf str with (subb, 0, "4 MiB PMM memcpy+memset (64 MiB) + 1 MiB ptr-chase")
+    Set p6 to result of bench clamp pct with ((result of mem read u64 with (bst plus 144)), 8000)
+    Run bench draw card with ctx, c1x, r2y, cw, ch, "6. MEMORY BANDWIDTH & LATENCY", vbuf, vl, subb, sl, p6, 1
+
+    # Card 7: Storage Read-Only
+    Set r3y to r2y plus ch plus gapy
+    Set vl to result of bench buf dec1 with (vbuf, 0, (result of mem read u64 with (bst plus 168)))
+    Set vl to result of bench buf str with (vbuf, vl, " MB/s  |  ")
+    Set vl to result of bench buf dec with (vbuf, vl, (result of mem read u64 with (bst plus 176)))
+    Set vl to result of bench buf str with (vbuf, vl, " IOPS")
+    Set smode to result of mem read u64 with (bst plus 184)
+    Set sl to result of bench buf str with (subb, 0, "Read-Only 128 KiB Seq + 4K Rand (")
+    If smode is 1
+        Set sl to result of bench buf str with (subb, sl, "NVMe")
+    Otherwise if smode is 2
+        Set sl to result of bench buf str with (subb, sl, "AHCI SATA")
+    Otherwise if smode is 3
+        Set sl to result of bench buf str with (subb, sl, "ATA PIO")
+    Otherwise
+        Set sl to result of bench buf str with (subb, sl, "No Disk")
+    End if
+    Set sl to result of bench buf str with (subb, sl, ")")
+    Set p7 to result of bench clamp pct with ((result of mem read u64 with (bst plus 168)), 2000)
+    Run bench draw card with ctx, c0x, r3y, cw, ch, "7. STORAGE READ-ONLY (SAFE NON-DESTRUCTIVE)", vbuf, vl, subb, sl, p7, 2
+
+    # Card 8: Graphics 2D & 3D
+    Set vl to result of bench buf dec with (vbuf, 0, (result of mem read u64 with (bst plus 200)))
+    Set vl to result of bench buf str with (vbuf, vl, " MPix/s  |  ")
+    Set vl to result of bench buf dec with (vbuf, vl, (result of mem read u64 with (bst plus 216)))
+    Set vl to result of bench buf str with (vbuf, vl, " tri/s")
+    Set sl to result of bench buf str with (subb, 0, "2D 640x480 Fill (32f) + FlowDX 3D Gouraud (400 tris)")
+    Set p8 to result of bench clamp pct with ((result of mem read u64 with (bst plus 200)), 2000)
+    Run bench draw card with ctx, c1x, r3y, cw, ch, "8. GRAPHICS (2D FILL + 3D FLOWDX)", vbuf, vl, subb, sl, p8, 3
+End definition
+
+Define bench handle click with ks as whole number and mx as whole number and my as whole number returning whole number
+    # Button rect: bx=66, by=86, bw=892 -> btn x in [754, 940], y in [110, 150]
+    If mx is at least 754 and mx is at most 940 and my is at least 110 and my is at most 150
+        Set bst to result of mem read u64 with (ks plus 208)
+        Set nvme st to result of mem read u64 with (ks plus 168)
+        Run bench exec full with bst, nvme st
+        Return 1
+    End if
+    Return 0
+End definition
