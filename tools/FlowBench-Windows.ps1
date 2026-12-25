@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-    FlowBench v2.3.0 — Windows Server 2025 Companion Benchmark (Zero-Install)
+    FlowBench v2.3.1 — Windows Server 2025 Companion Benchmark (Zero-Install)
 .DESCRIPTION
     Runs the exact same standardized workloads, deterministic seeds, buffer sizes,
-    and iteration counts as FlowOS v2.3.0's native FlowBench suite
+    and iteration counts as FlowOS v2.3.1's native FlowBench suite
     (kernel/flow_bench.flow), using compiled in-memory .NET + Stopwatch high-res
     timing for an honest apples-to-apples comparison on the same hardware (e.g., Pixel).
 .PARAMETER OutputPath
@@ -27,7 +27,7 @@ $ErrorActionPreference = "Stop"
 
 Write-Host ""
 Write-Host "==================================================================" -ForegroundColor Cyan
-Write-Host "  FlowBench v2.3.0 — Windows Companion Suite (Apples-to-Apples)"   -ForegroundColor Cyan
+Write-Host "  FlowBench v2.3.1 — Windows Companion Suite (Apples-to-Apples)"   -ForegroundColor Cyan
 Write-Host "==================================================================" -ForegroundColor Cyan
 
 # Hardware & OS Telemetry
@@ -520,7 +520,7 @@ if ($composite -lt 1) { $composite = 1 }
 
 $result = [ordered]@{
     suite              = "FlowBench"
-    version            = "2.3.0"
+    version            = "2.3.1"
     os                 = $osName
     cpu                = $cpuName
     ram_mib            = $ramMiB
@@ -562,7 +562,7 @@ if ($CompareFlowOS -and (Test-Path $CompareFlowOS)) {
     $fos = Get-Content -Path $CompareFlowOS -Raw | ConvertFrom-Json
     Write-Host ""
     Write-Host "================================================================================" -ForegroundColor Magenta
-    Write-Host "  SIDE-BY-SIDE: FlowOS v2.3.0 vs. Windows Server 2025" -ForegroundColor Magenta
+    Write-Host "  SIDE-BY-SIDE: FlowOS v2.3.1 vs. Windows Server 2025" -ForegroundColor Magenta
     Write-Host "================================================================================" -ForegroundColor Magenta
     "{0,-24} {1,15} {2,15} {3,20}" -f "Metric", "FlowOS", "Windows", "FlowOS vs Windows" | Write-Host -ForegroundColor Yellow
     "{0,-24} {1,15} {2,15} {3,20}" -f ("-" * 24), ("-" * 15), ("-" * 15), ("-" * 20) | Write-Host

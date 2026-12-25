@@ -101,7 +101,7 @@ Define bios render ui with ctx as whole number and ram mb as whole number and ks
 
         # Minimal bottom security badge (clean, consumer-friendly)
         Run gfx fill circle with ctx, 400, 718, 4, green
-        Run gfx draw str with ctx, 412, 711, "PQC Verified  |  v2.3.0  |  Zoesch Technologies", (result of gfx rgb with (240, 246, 255))
+        Run gfx draw str with ctx, 412, 711, "PQC Verified  |  v2.3.1  |  Zoesch Technologies", (result of gfx rgb with (240, 246, 255))
         Run com1 putln with "[FLOW-BIOS] BOOT_SPLASH_RENDERED"
         Run gfx present with ctx
         Return
@@ -165,12 +165,11 @@ Define efi main with image handle as whole number and system table as whole numb
     Set gop mode to result of mem read u64 with (gop plus 24)
     Set max mode to result of mem read u32 with (gop mode plus 0)
 
-    # Search for 1024x768 32-bit GOP mode (pf <= 1), with bare-metal fallback to largest mode <= 1024x768
+    # Smart UEFI GOP Mode Selection: pick crisp widescreen 32-bit mode (prefer 1920x1080 -> 1600x900 -> 1680x1050 -> 1440x900 -> 1280x800 -> 1280x720, capped <= 1920x1200)
     Set qm fn to result of mem read u64 with (gop plus 0)
     Set sm fn to result of mem read u64 with (gop plus 8)
     Set best mode to 0 minus 1
-    Set fb fallback mode to 0 minus 1
-    Set fb fallback area to 0
+    Set best score to 0
     Set sz slot to vars plus 72
     Set info slot to vars plus 80
     Set mi to 0
@@ -183,30 +182,45 @@ Define efi main with image handle as whole number and system table as whole numb
             Set mw to result of mem read u32 with (minfo plus 4)
             Set mh to result of mem read u32 with (minfo plus 8)
             Set pf to result of mem read u32 with (minfo plus 12)
-            If pf is at most 1
-                If mw is 1024 and mh is 768
-                    Set best mode to mi
-                    Break
-                End if
-                If mw is at least 800 and mw is at most 1024 and mh is at least 600 and mh is at most 768
-                    Set area to mw multiplied by mh
-                    If area is greater than fb fallback area
-                        Set fb fallback area to area
-                        Set fb fallback mode to mi
+            If pf is at most 1 and mw is at least 800 and mh is at least 600 and mw is at most 1920 and mh is at most 1200
+                Set sc to 1000000 plus mw multiplied by mh
+                If mw multiplied by 10 is greater than mh multiplied by 14
+                    If mh is at least 768
+                        Set sc to 6000000 plus mw multiplied by mh
+                    Otherwise
+                        Set sc to 5000000 plus mw multiplied by mh
                     End if
+                End if
+                If mw is 1920 and mh is 1080
+                    Set sc to 10000000
+                Otherwise if mw is 1600 and mh is 900
+                    Set sc to 9500000
+                Otherwise if mw is 1680 and mh is 1050
+                    Set sc to 9400000
+                Otherwise if mw is 1440 and mh is 900
+                    Set sc to 9300000
+                Otherwise if mw is 1280 and mh is 800
+                    Set sc to 9200000
+                Otherwise if mw is 1366 and mh is 768
+                    Set sc to 9150000
+                Otherwise if mw is 1280 and mh is 768
+                    Set sc to 9100000
+                Otherwise if mw is 1280 and mh is 720
+                    Set sc to 9050000
+                End if
+                If sc is greater than best score
+                    Set best score to sc
+                    Set best mode to mi
                 End if
             End if
         End if
         Increase mi by 1
     End while
-    If best mode is below 0 and fb fallback mode is at least 0
-        Set best mode to fb fallback mode
-    End if
     If best mode is at least 0
         Set sst to result of call ptr2 with (sm fn, gop, best mode)
     End if
 
-    # Re-read active GOP mode parameters (real hardware may have native 1920x1080/4K pitch!)
+    # Re-read active GOP mode parameters post-SetMode (exact native width, height, PixelsPerScanLine stride, PixelFormat)
     Set gop mode to result of mem read u64 with (gop plus 24)
     Set gop info to result of mem read u64 with (gop mode plus 8)
     Set fb base to result of mem read u64 with (gop mode plus 24)
@@ -218,24 +232,51 @@ Define efi main with image handle as whole number and system table as whole numb
         Set fb ppsl to fb w
     End if
     Set fb pitch to fb ppsl multiplied by 4
-    # Clamp logical canvas to 1024x768 so 3 MiB backbuffer never overflows on 1080p/4K bare-metal panels
-    If fb w is greater than 1024
-        Set fb w to 1024
-    End if
-    If fb h is greater than 768
-        Set fb h to 768
-    End if
     Run com1 puts with "[FLOW-BIOS] GOP="
     Run com1 put dec with fb w
     Run com1 puts with "x"
     Run com1 put dec with fb h
     Run com1 puts with " PITCH="
     Run com1 put dec with fb pitch
+    Run com1 puts with " PPSL="
+    Run com1 put dec with fb ppsl
     Run com1 puts with " PF="
     Run com1 put dec with fb pf
     Run com1 putln with ""
 
-    Run gfx init with gfx ctx, bbuf, fb base, fb w, fb h, fb pitch, font ptr
+    # Render BIOS splash centered in native GOP framebuffer using 3 MiB bbuf (<= 1024x768)
+    Set bios w to fb w
+    Set bios h to fb h
+    If bios w is greater than 1024
+        Set bios w to 1024
+    End if
+    If bios h is greater than 768
+        Set bios h to 768
+    End if
+    Set bios fb dst to fb base
+    If fb w is greater than bios w or fb h is greater than bios h
+        # Clear full native framebuffer to deep navy (#080C18) before drawing centered BIOS splash
+        Set clr col to 527384
+        If fb pf is 0
+            Set clr col to 1575944
+        End if
+        Set clr64 to result of bor with (clr col, result of bshl with (clr col, 32))
+        Set cy0 to 0
+        While cy0 is below fb h
+            Set drow0 to fb base plus cy0 multiplied by fb pitch
+            Set cx0 to 0
+            While cx0 plus 2 is at most fb w
+                Run mem write u64 with (drow0 plus cx0 multiplied by 4), clr64
+                Increase cx0 by 2
+            End while
+            Increase cy0 by 1
+        End while
+        Set bx0 to result of bshr with (fb w minus bios w, 1)
+        Set by0 to result of bshr with (fb h minus bios h, 1)
+        Set bios fb dst to fb base plus by0 multiplied by fb pitch plus bx0 multiplied by 4
+    End if
+    Run gfx init with gfx ctx, bbuf, bios fb dst, bios w, bios h, fb pitch, font ptr
+    Run gfx cfg pf with gfx ctx, fb pf
 
     # 2. Query approximate total RAM from GetMemoryMap
     Set gmm fn to result of mem read u64 with (bs plus 56)
@@ -495,6 +536,7 @@ Define efi main with image handle as whole number and system table as whole numb
     Run mem write u32 with (boot info plus 68), v edx
     Run mem write u32 with (boot info plus 72), v ecx
     Run mem write u32 with (boot info plus 76), 0
+    Run mem write u8 with (boot info plus 79), (result of band with (fb pf, 255))
     # Hardware entropy seeds
     Set r0 to result of cpu rdrand64
     Set r1 to result of cpu rdseed64

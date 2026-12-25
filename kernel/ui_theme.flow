@@ -459,11 +459,33 @@ Define ui wall bloom with idx as whole number and slot as whole number returning
 End definition
 
 # macOS 26 Tahoe Golden-Hour Coastal Sunset Wallpaper (FlowOS procedural scenic renderer)
+Define ui wall dim w returning whole number
+    Set bss to result of bss addr
+    Set ww to result of mem read u64 with (bss plus 266240 plus 16)
+    If ww is below 640 or ww is greater than 1920
+        Return 1024
+    End if
+    Return ww
+End definition
+
+Define ui wall dim h returning whole number
+    Set bss to result of bss addr
+    Set wh to result of mem read u64 with (bss plus 266240 plus 24)
+    If wh is below 480 or wh is greater than 1200
+        Return 768
+    End if
+    Return wh
+End definition
+
 Define ui render tahoe sunset with wall buf as whole number
-    Set y to 0
-    While y is below 768
-        Set row0 to wall buf plus y multiplied by 4096
-        Set row1 to wall buf plus (y plus 1) multiplied by 4096
+    Set fw to result of ui wall dim w
+    Set fh to result of ui wall dim h
+    Set wpitch to fw multiplied by 4
+    Set py to 0
+    While py is below fh
+        Set row0 to wall buf plus py multiplied by wpitch
+        Set row1 to wall buf plus (py plus 1) multiplied by wpitch
+        Set y to result of gfx idiv with (py multiplied by 768, fh)
         # Base sky / ocean vertical gradient
         Set br to 64
         Set bg to 114
@@ -497,8 +519,9 @@ Define ui render tahoe sunset with wall buf as whole number
             End if
         End if
 
-        Set x to 0
-        While x is below 1024
+        Set px to 0
+        While px is below fw
+            Set x to result of gfx idiv with (px multiplied by 1024, fw)
             Set rr to br
             Set gg to bg
             Set bb2 to bb
@@ -565,29 +588,38 @@ Define ui render tahoe sunset with wall buf as whole number
                 End if
             End if
 
-            # Silky horizontal ocean ripples & golden sunset water reflection (y >= 416)
+            # Silky smooth sunset ocean reflection & subtle perspective shimmer (y >= 416)
             If y is at least 416
                 Set wy to y minus 416
-                Set hband to result of bmod with (wy plus result of bshr with (x, 5), 14)
-                Set glx to x minus 260
+                Set glx to x minus 248
                 If glx is below 0
                     Set glx to 0 minus glx
                 End if
-                # Warm horizontal sun-path shimmer on calm water
-                If hband is below 4
-                    Set sh to 22 minus result of gfx idiv with (wy multiplied by 14, 352)
-                    If glx is below 240
-                        Increase sh by result of gfx idiv with ((240 minus glx) multiplied by 20, 240)
+                # Smooth golden sun-path reflection widening gently toward foreground
+                Set spread to 76 plus result of gfx idiv with (wy multiplied by 190, 352)
+                If glx is below spread
+                    Set sw to result of gfx idiv with ((spread minus glx) multiplied by 256, spread)
+                    Set sw to result of bshr with (sw multiplied by sw, 8)
+                    Set sh to result of bshr with (sw multiplied by (34 minus result of gfx idiv with (wy multiplied by 16, 352)), 8)
+                    # Gentle continuous micro-shimmer (smooth triangle wave, zero blocky stripes)
+                    Set wph to result of bmod with (py multiplied by 2 plus result of bshr with (px, 6), 16)
+                    If wph is greater than 8
+                        Set wph to 16 minus wph
                     End if
-                    If sh is greater than 3
-                        Increase rr by sh
-                        Increase gg by result of bshr with (sh multiplied by 205, 8)
-                        Increase bb2 by result of bshr with (sh multiplied by 140, 8)
+                    Set msh to result of bshr with (wph multiplied by sh, 5)
+                    Increase rr by (sh plus msh)
+                    Increase gg by result of bshr with ((sh plus msh) multiplied by 204, 8)
+                    Increase bb2 by result of bshr with ((sh plus msh) multiplied by 132, 8)
+                Otherwise
+                    # Whisper-soft horizontal calm water micro-undulation (+/- 2 luminance)
+                    Set wph2 to result of bmod with (py, 12)
+                    If wph2 is greater than 6
+                        Set wph2 to 12 minus wph2
                     End if
-                Otherwise if hband is greater than 10
-                    Decrease rr by 7
-                    Decrease gg by 6
-                    Decrease bb2 by 4
+                    Set dv to wph2 minus 3
+                    Increase rr by dv
+                    Increase gg by dv
+                    Increase bb2 by dv
                 End if
 
                 # Subtle foreground coastal rocks (bottom-left & bottom-center-right)
@@ -714,12 +746,21 @@ Define ui render tahoe sunset with wall buf as whole number
             End if
             Set col to result of gfx rgb with (rr, gg, bb2)
             Set col64 to result of bor with (col, result of bshl with (col, 32))
-            Set off to x multiplied by 4
-            Run mem write u64 with (row0 plus off), col64
-            Run mem write u64 with (row1 plus off), col64
-            Increase x by 2
+            Set off to px multiplied by 4
+            If px plus 1 is below fw
+                Run mem write u64 with (row0 plus off), col64
+                If py plus 1 is below fh
+                    Run mem write u64 with (row1 plus off), col64
+                End if
+            Otherwise
+                Run mem write u32 with (row0 plus off), col
+                If py plus 1 is below fh
+                    Run mem write u32 with (row1 plus off), col
+                End if
+            End if
+            Increase px by 2
         End while
-        Increase y by 2
+        Increase py by 2
     End while
 End definition
 
@@ -734,15 +775,20 @@ Define ui render wallpaper kind with wall buf as whole number and kind as whole 
     Set dr to (result of ui wall pal with (kind, 1, 0)) minus tr
     Set dg to (result of ui wall pal with (kind, 1, 1)) minus tg
     Set db to (result of ui wall pal with (kind, 1, 2)) minus tb
-    Set y to 0
-    While y is below 768
-        Set row0 to wall buf plus y multiplied by 4096
-        Set row1 to wall buf plus (y plus 1) multiplied by 4096
+    Set fw to result of ui wall dim w
+    Set fh to result of ui wall dim h
+    Set wpitch to fw multiplied by 4
+    Set py to 0
+    While py is below fh
+        Set row0 to wall buf plus py multiplied by wpitch
+        Set row1 to wall buf plus (py plus 1) multiplied by wpitch
+        Set y to result of gfx idiv with (py multiplied by 768, fh)
         Set br0 to tr plus result of gfx idiv with (dr multiplied by y, 768)
         Set bg0 to tg plus result of gfx idiv with (dg multiplied by y, 768)
         Set bb0 to tb plus result of gfx idiv with (db multiplied by y, 768)
-        Set x to 0
-        While x is below 1024
+        Set px to 0
+        While px is below fw
+            Set x to result of gfx idiv with (px multiplied by 1024, fw)
             Set rr to br0
             Set gg to bg0
             Set bb to bb0
@@ -859,12 +905,21 @@ Define ui render wallpaper kind with wall buf as whole number and kind as whole 
             End if
             Set col to result of gfx rgb with (rr, gg, bb)
             Set col64 to result of bor with (col, result of bshl with (col, 32))
-            Set off to x multiplied by 4
-            Run mem write u64 with (row0 plus off), col64
-            Run mem write u64 with (row1 plus off), col64
-            Increase x by 2
+            Set off to px multiplied by 4
+            If px plus 1 is below fw
+                Run mem write u64 with (row0 plus off), col64
+                If py plus 1 is below fh
+                    Run mem write u64 with (row1 plus off), col64
+                End if
+            Otherwise
+                Run mem write u32 with (row0 plus off), col
+                If py plus 1 is below fh
+                    Run mem write u32 with (row1 plus off), col
+                End if
+            End if
+            Increase px by 2
         End while
-        Increase y by 2
+        Increase py by 2
     End while
 End definition
 

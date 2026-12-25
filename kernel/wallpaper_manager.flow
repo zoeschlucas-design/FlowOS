@@ -348,10 +348,13 @@ End definition
 
 # Smooth bilinear-interpolated blit from 160x100 RGB -> 1024x768x32 wall_buf
 Define wpm blit wallbuf with rgb as whole number and wall buf as whole number
+    Set fw to result of ui wall dim w
+    Set fh to result of ui wall dim h
+    Set wpitch to fw multiplied by 4
     Set y to 0
-    While y is below 768
+    While y is below fh
         # Fixed-point 8.8 source Y in [0 .. 99*256]
-        Set fy to result of gfx idiv with ((y multiplied by 99 multiplied by 256), 767)
+        Set fy to result of gfx idiv with ((y multiplied by 99 multiplied by 256), (fh minus 1))
         Set y0 to result of bshr with (fy, 8)
         Set wy0 to result of band with (fy, 255)
         Set wy to result of bshr with (wy0 multiplied by wy0 multiplied by (768 minus wy0 multiplied by 2), 16)
@@ -362,11 +365,11 @@ Define wpm blit wallbuf with rgb as whole number and wall buf as whole number
         Set iwy to 256 minus wy
         Set row0 to y0 multiplied by 480
         Set row1 to y1 multiplied by 480
-        Set drow to wall buf plus y multiplied by 4096
+        Set drow to wall buf plus y multiplied by wpitch
 
         Set x to 0
-        While x is below 1024
-            Set fx to result of gfx idiv with ((x multiplied by 159 multiplied by 256), 1023)
+        While x is below fw
+            Set fx to result of gfx idiv with ((x multiplied by 159 multiplied by 256), (fw minus 1))
             Set x0 to result of bshr with (fx, 8)
             Set wx0 to result of band with (fx, 255)
             Set wx to result of bshr with (wx0 multiplied by wx0 multiplied by (768 minus wx0 multiplied by 2), 16)

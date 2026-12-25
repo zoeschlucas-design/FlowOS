@@ -38,8 +38,17 @@ Define ps2 wait read
 End definition
 
 Define ps2 mouse init with mstate as whole number
-    Run mem write u64 with (mstate plus 0), 512
-    Run mem write u64 with (mstate plus 8), 384
+    Set bss to result of bss addr
+    Set fw to result of mem read u64 with (bss plus 266240 plus 16)
+    Set fh to result of mem read u64 with (bss plus 266240 plus 24)
+    If fw is below 640
+        Set fw to 1024
+    End if
+    If fh is below 480
+        Set fh to 768
+    End if
+    Run mem write u64 with (mstate plus 0), (result of bshr with (fw, 1))
+    Run mem write u64 with (mstate plus 8), (result of bshr with (fh, 1))
     Run mem write u64 with (mstate plus 16), 0
     Run mem write u64 with (mstate plus 24), 0
     # Skip immediately on servers without legacy 8042 PS/2 controller (floating 0xFF)
@@ -85,14 +94,25 @@ Define ps2 mouse feed with mstate as whole number and b as whole number returnin
     If mx is below 0
         Set mx to 0
     End if
-    If mx is greater than 1016
-        Set mx to 1016
+    Set bss to result of bss addr
+    Set fw to result of mem read u64 with (bss plus 266240 plus 16)
+    Set fh to result of mem read u64 with (bss plus 266240 plus 24)
+    Set maxx to fw minus 8
+    Set maxy to fh minus 12
+    If maxx is below 64
+        Set maxx to 1016
+    End if
+    If maxy is below 64
+        Set maxy to 756
+    End if
+    If mx is greater than maxx
+        Set mx to maxx
     End if
     If my is below 0
         Set my to 0
     End if
-    If my is greater than 756
-        Set my to 756
+    If my is greater than maxy
+        Set my to maxy
     End if
     Run mem write u64 with (mstate plus 0), mx
     Run mem write u64 with (mstate plus 8), my

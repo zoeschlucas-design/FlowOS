@@ -97,29 +97,45 @@ Define gfx init with ctx as whole number and draw buf as whole number and fb bas
     Run mem write u64 with (ctx plus 32), (w multiplied by 4)
     Run mem write u64 with (ctx plus 40), fb pitch
     Run mem write u64 with (ctx plus 48), font ptr
+    Run mem write u64 with (ctx plus 56), 1
+    Run mem write u64 with (ctx plus 64), 0
+    Run mem write u64 with (ctx plus 72), 0
     Run flow font init with font ptr
 End definition
 
+Define gfx cfg pf with ctx as whole number and pf as whole number
+    Run mem write u64 with (ctx plus 56), pf
+End definition
+
+Define gfx cfg origin with ctx as whole number and ox as whole number and oy as whole number
+    Run mem write u64 with (ctx plus 64), ox
+    Run mem write u64 with (ctx plus 72), oy
+End definition
+
 Define gfx putpx with ctx as whole number and x as whole number and y as whole number and col as whole number
+    Set px to x plus result of mem read u64 with (ctx plus 64)
+    Set py to y plus result of mem read u64 with (ctx plus 72)
     Set w to result of mem read u64 with (ctx plus 16)
     Set h to result of mem read u64 with (ctx plus 24)
-    If x is below 0 or y is below 0 or x is at least w or y is at least h
+    If px is below 0 or py is below 0 or px is at least w or py is at least h
         Return
     End if
     Set buf to result of mem read u64 with (ctx plus 0)
     Set pitch to result of mem read u64 with (ctx plus 32)
-    Run mem write u32 with (buf plus y multiplied by pitch plus x multiplied by 4), col
+    Run mem write u32 with (buf plus py multiplied by pitch plus px multiplied by 4), col
 End definition
 
 Define gfx fill rect with ctx as whole number and x as whole number and y as whole number and rw as whole number and rh as whole number and col as whole number
+    Set ox to result of mem read u64 with (ctx plus 64)
+    Set oy to result of mem read u64 with (ctx plus 72)
     Set w to result of mem read u64 with (ctx plus 16)
     Set h to result of mem read u64 with (ctx plus 24)
     Set buf to result of mem read u64 with (ctx plus 0)
     Set pitch to result of mem read u64 with (ctx plus 32)
-    Set x0 to x
-    Set y0 to y
-    Set x1 to x plus rw
-    Set y1 to y plus rh
+    Set x0 to x plus ox
+    Set y0 to y plus oy
+    Set x1 to x0 plus rw
+    Set y1 to y0 plus rh
     If x0 is below 0
         Set x0 to 0
     End if
@@ -161,14 +177,16 @@ Define gfx blendpx with ctx as whole number and x as whole number and y as whole
     If alpha is at most 0
         Return
     End if
+    Set px to x plus result of mem read u64 with (ctx plus 64)
+    Set py to y plus result of mem read u64 with (ctx plus 72)
     Set w to result of mem read u64 with (ctx plus 16)
     Set h to result of mem read u64 with (ctx plus 24)
-    If x is below 0 or y is below 0 or x is at least w or y is at least h
+    If px is below 0 or py is below 0 or px is at least w or py is at least h
         Return
     End if
     Set buf to result of mem read u64 with (ctx plus 0)
     Set pitch to result of mem read u64 with (ctx plus 32)
-    Set addr to buf plus y multiplied by pitch plus x multiplied by 4
+    Set addr to buf plus py multiplied by pitch plus px multiplied by 4
     If alpha is at least 255
         Run mem write u32 with addr, col
         Return
@@ -191,14 +209,16 @@ Define gfx fill rect alpha with ctx as whole number and x as whole number and y 
     If alpha is at most 0 or rw is at most 0 or rh is at most 0
         Return
     End if
+    Set ox to result of mem read u64 with (ctx plus 64)
+    Set oy to result of mem read u64 with (ctx plus 72)
     Set w to result of mem read u64 with (ctx plus 16)
     Set h to result of mem read u64 with (ctx plus 24)
     Set buf to result of mem read u64 with (ctx plus 0)
     Set pitch to result of mem read u64 with (ctx plus 32)
-    Set x0 to x
-    Set y0 to y
-    Set x1 to x plus rw
-    Set y1 to y plus rh
+    Set x0 to x plus ox
+    Set y0 to y plus oy
+    Set x1 to x0 plus rw
+    Set y1 to y0 plus rh
     If x0 is below 0
         Set x0 to 0
     End if
@@ -711,8 +731,28 @@ Define gfx present with ctx as whole number
     Set h to result of mem read u64 with (ctx plus 24)
     Set spitch to result of mem read u64 with (ctx plus 32)
     Set dpitch to result of mem read u64 with (ctx plus 40)
+    Set pf to result of mem read u64 with (ctx plus 56)
     Set row bytes to w multiplied by 4
     Set y to 0
+    If pf is 0
+        # PixelRedGreenBlueReserved8BitPerColor: swap R and B channels on present
+        While y is below h
+            Set srow to src plus y multiplied by spitch
+            Set drow to dst plus y multiplied by dpitch
+            Set x to 0
+            While x is below w
+                Set px to result of mem read u32 with (srow plus x multiplied by 4)
+                Set r to result of band with (result of bshr with (px, 16), 255)
+                Set g to result of band with (px, 65280)
+                Set b to result of band with (px, 255)
+                Set sw to result of bor with (result of bshl with (b, 16), result of bor with (g, r))
+                Run mem write u32 with (drow plus x multiplied by 4), sw
+                Increase x by 1
+            End while
+            Increase y by 1
+        End while
+        Return
+    End if
     While y is below h
         Set srow to src plus y multiplied by spitch
         Set drow to dst plus y multiplied by dpitch
@@ -763,13 +803,16 @@ Define gfx hline alpha with ctx as whole number and x as whole number and y as w
     If alpha is at most 0 or rw is at most 0
         Return
     End if
+    Set ox to result of mem read u64 with (ctx plus 64)
+    Set oy to result of mem read u64 with (ctx plus 72)
+    Set py to y plus oy
     Set w to result of mem read u64 with (ctx plus 16)
     Set h to result of mem read u64 with (ctx plus 24)
-    If y is below 0 or y is at least h
+    If py is below 0 or py is at least h
         Return
     End if
-    Set x0 to x
-    Set x1 to x plus rw
+    Set x0 to x plus ox
+    Set x1 to x0 plus rw
     If x0 is below 0
         Set x0 to 0
     End if
@@ -781,7 +824,7 @@ Define gfx hline alpha with ctx as whole number and x as whole number and y as w
     End if
     Set buf to result of mem read u64 with (ctx plus 0)
     Set pitch to result of mem read u64 with (ctx plus 32)
-    Set row to buf plus y multiplied by pitch
+    Set row to buf plus py multiplied by pitch
     Set inv to 255 minus alpha
     Set fr to result of band with (result of bshr with (col, 16), 255)
     Set fg to result of band with (result of bshr with (col, 8), 255)
@@ -959,12 +1002,16 @@ Define gfx blur rect with ctx as whole number and x as whole number and y as who
     If rw is below 12 or rh is below 12 or radius is below 1
         Return
     End if
+    Set ox to result of mem read u64 with (ctx plus 64)
+    Set oy to result of mem read u64 with (ctx plus 72)
+    Set blx to x plus ox
+    Set bly to y plus oy
     Set w to result of mem read u64 with (ctx plus 16)
     Set h to result of mem read u64 with (ctx plus 24)
-    Set x0 to x
-    Set y0 to y
-    Set x1 to x plus rw
-    Set y1 to y plus rh
+    Set x0 to blx
+    Set y0 to bly
+    Set x1 to blx plus rw
+    Set y1 to bly plus rh
     If x0 is below 4
         Set x0 to 4
     End if
@@ -985,16 +1032,16 @@ Define gfx blur rect with ctx as whole number and x as whole number and y as who
     # Fast 2D cross+diagonal frosted blur on 2x2 blocks, clipped to rounded corners!
     Set cy to y0
     While cy plus 1 is below y1
-        Set bd to cy minus y
-        If (y plus rh minus 1 minus cy) is below bd
-            Set bd to y plus rh minus 1 minus cy
+        Set bd to cy minus bly
+        If (bly plus rh minus 1 minus cy) is below bd
+            Set bd to bly plus rh minus 1 minus cy
         End if
         If bd is below 0
             Set bd to 0
         End if
         Set bins to result of gfx cornerinset with (bd, rw, rh)
-        Set rx0 to x plus bins
-        Set rx1 to x plus rw minus bins
+        Set rx0 to blx plus bins
+        Set rx1 to blx plus rw minus bins
         If rx0 is below x0
             Set rx0 to x0
         End if

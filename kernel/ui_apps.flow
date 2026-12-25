@@ -160,7 +160,7 @@ Define ui render settings app with ctx as whole number and ks as whole number an
     Set muted to result of ui theme val with (tmode, 4)
     Set white to result of gfx rgb with (28, 28, 30)
 
-    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "System Settings", "FlowOS v2.3.0", active
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "System Settings", "FlowOS v2.3.1", active
 
     # Left Settings Sidebar
     Set sbx to wx plus 10
@@ -352,7 +352,7 @@ Define ui render settings app with ctx as whole number and ks as whole number an
         Set cardbg to result of gfx rgb with (244, 246, 252)
 
         Run gfx draw heading with ctx, px, py, "System & Bare-Metal Hardware", txt
-        Run gfx draw str with ctx, px, (py plus 36), "FlowOS v2.3.0  |  Dual-Boot Installer + FlowBench + FlowBrowser v2 + FlowWin", muted
+        Run gfx draw str with ctx, px, (py plus 36), "FlowOS v2.3.1  |  Dual-Boot Installer + FlowBench + FlowBrowser v2 + FlowWin", muted
 
         Run gfx fill rrect alpha with ctx, px, (py plus 66), (pw minus 16), 96, cardbg, 230
         Run gfx draw str with ctx, (px plus 16), (py plus 78), "PROCESSOR & MULTICORE SMP (ACPI MADT + LOCAL APIC)", muted

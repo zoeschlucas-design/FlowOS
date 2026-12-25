@@ -640,7 +640,19 @@ Define ui render desktop with ctx as whole number and ks as whole number
     Otherwise if view id is 13
         Set app nm to "FlowBench"
     End if
+    Run gfx cfg origin with ctx, 0, 0
     Run ui draw macos menubar with ctx, ks, app nm, oobe st
+    Set fw to result of mem read u64 with (ctx plus 16)
+    Set fh to result of mem read u64 with (ctx plus 24)
+    Set ox to 0
+    Set oy to 0
+    If fw is greater than 1024
+        Set ox to result of bshr with (fw minus 1024, 1)
+    End if
+    If fh is greater than 768
+        Set oy to result of bshr with (fh minus 768, 1)
+    End if
+    Run gfx cfg origin with ctx, ox, oy
 
     If view id is 0
         Set dom buf to result of mem read u64 with (ks plus 144)
@@ -671,6 +683,7 @@ Define ui render desktop with ctx as whole number and ks as whole number
         Run ui render multiwin workspace with ctx, ks
     End if
 
+    Run gfx cfg origin with ctx, 0, 0
     Run ui draw macos dock with ctx, view id
     Run ui draw overlays with ctx, ks
     Run gfx present with ctx
@@ -733,7 +746,17 @@ Define k boot stage with ctx as whole number and pct as whole number and label a
     End if
 
     # Luminous Liquid Glass boot splash backdrop
+    Run gfx cfg origin with ctx, 0, 0
     Run gfx fill vgrad with ctx, 0, 0, w, h, 36, 96, 206, 64, 104, 214
+    Set box to 0
+    Set boy to 0
+    If w is greater than 1024
+        Set box to result of bshr with (w minus 1024, 1)
+    End if
+    If h is greater than 768
+        Set boy to result of bshr with (h minus 768, 1)
+    End if
+    Run gfx cfg origin with ctx, box, boy
     Run gfx fill circle alpha with ctx, 150, 640, 300, (result of gfx rgb with (56, 200, 245)), 40
     Run gfx fill circle alpha with ctx, 880, 150, 320, (result of gfx rgb with (120, 170, 255)), 46
     Run gfx fill circle alpha with ctx, 760, 720, 280, (result of gfx rgb with (244, 130, 190)), 44
@@ -765,7 +788,8 @@ Define k boot stage with ctx as whole number and pct as whole number and label a
 
     # Clean consumer bottom badge
     Run gfx fill circle with ctx, 404, 718, 4, green
-    Run gfx draw str with ctx, 416, 711, "PQC Verified  |  v2.3.0  |  Zoesch Technologies", (result of gfx rgb with (240, 246, 255))
+    Run gfx draw str with ctx, 416, 711, "PQC Verified  |  v2.3.1  |  Zoesch Technologies", (result of gfx rgb with (240, 246, 255))
+    Run gfx cfg origin with ctx, 0, 0
     Run gfx present with ctx
     Run com1 puts with "[FLOW-BOOT] STAGE "
     Run com1 put dec with pct
@@ -855,11 +879,37 @@ Define kernel main with boot info as whole number
     Set fk st to bss plus 8257536
     Set wpm st to bss plus 8323072
     Set pmm ok to result of pmm init with (pmm st, boot info)
-    Run gfx init with gfx ctx, bbuf, (result of mem read u64 with (boot info plus 16)), (result of mem read u64 with (boot info plus 24)), (result of mem read u64 with (boot info plus 32)), (result of mem read u64 with (boot info plus 40)), font ptr
+    Set fb base to result of mem read u64 with (boot info plus 16)
+    Set fb w to result of mem read u64 with (boot info plus 24)
+    Set fb h to result of mem read u64 with (boot info plus 32)
+    Set fb pitch to result of mem read u64 with (boot info plus 40)
+    Set fb pf to result of mem read u8 with (boot info plus 79)
+    Set draw buf to bbuf
+    Set fb bytes to fb w multiplied by fb h multiplied by 4
+    If fb bytes is greater than 3145728 and pmm ok is 1
+        Set dyn bb pages to result of bshr with (fb bytes plus 4095, 12)
+        Set dyn bb to result of pmm alloc contiguous with (pmm st, dyn bb pages)
+        If dyn bb is not 0
+            Set draw buf to dyn bb
+            Set dyn wb to result of pmm alloc contiguous with (pmm st, dyn bb pages)
+            If dyn wb is not 0
+                Set wall buf to dyn wb
+            End if
+        Otherwise
+            If fb w is greater than 1024
+                Set fb w to 1024
+            End if
+            If fb h is greater than 768
+                Set fb h to 768
+            End if
+        End if
+    End if
+    Run gfx init with gfx ctx, draw buf, fb base, fb w, fb h, fb pitch, font ptr
+    Run gfx cfg pf with gfx ctx, fb pf
     Run k boot stage with gfx ctx, 80, "Initializing memory & 64-bit paging..."
     Set dyn cr3 to result of pmm install dynamic paging with (pmm st)
     Run k boot stage with gfx ctx, 84, "Probing USB, NVMe & SATA storage..."
-    Set xhci ok to result of xhci init with (xhci st)
+    Set xhci ok to result of xhci init with (xhci st, pmm st)
     Set nvme ok to result of nvme init with (nvme st)
     Set ahci ok to result of ahci probe with (nvme st, pmm st)
     Run k boot stage with gfx ctx, 88, "Starting multicore & PQC security..."
@@ -996,7 +1046,7 @@ Define kernel main with boot info as whole number
 
     # 7. Populate initial Flow Terminal scrollback
     Run pqc memzero with term base, 768
-    Run term push line with term base, "FlowOS v2.3.0 (x86-64)"
+    Run term push line with term base, "FlowOS v2.3.1 (x86-64)"
     Run term push line with term base, "[OK] SLH-DSA Signed Boot + ML-KEM-768 + AEAD"
     If loaded is 1
         Run term push line with term base, "[OK] VaultFS loaded from persistent ATA disk!"
@@ -1062,97 +1112,43 @@ Define kernel main with boot info as whole number
     Run com1 putln with "[FLOW-KERNEL] DESKTOP_RENDERED"
     Run com1 putln with "[FLOW-KERNEL] READY_INTERACTIVE"
 
-    # 8. Real Interactive Event Loop (COM1 Serial + PS/2 Keyboard + PS/2 Mouse)
+    # 8. Real Interactive Event Loop (COM1 Serial + USB xHCI HID Keyboard/Mouse + PS/2 Keyboard/Mouse)
+    Set usb key slot to bss plus 287552
+    Set prev lbtn to 0
     While true
         Set dirty to 0
         Set ch to 0
-        Set lsr to result of port inb with (1021)
-        If result of band with (lsr, 1) is not 0
-            Set ch to result of port inb with (1016)
+        Set mouse updated to 0
+
+        # Poll USB xHCI HID Keyboard & Mouse (non-blocking Event Ring drain)
+        Set xh flags to result of xhci poll hid with (xhci st, mstate, usb key slot, fb w, fb h)
+        If result of band with (xh flags, 1) is not 0
+            Set mouse updated to 1
+            Set dirty to 1
         End if
+        If result of band with (xh flags, 2) is not 0
+            Set ch to result of mem read u64 with (usb key slot)
+        End if
+
+        # Poll COM1 Serial
+        If ch is 0
+            Set lsr to result of port inb with (1021)
+            If result of band with (lsr, 1) is not 0
+                Set ch to result of port inb with (1016)
+            End if
+        End if
+
+        # Poll PS/2 8042 Controller (if present; skips cleanly when status is 0xFF on servers)
         If ch is 0
             Set kst to result of port inb with (100)
-            If result of band with (kst, 1) is not 0
+            If kst is not 255 and result of band with (kst, 1) is not 0
                 Set b to result of port inb with (96)
                 If result of band with (kst, 32) is not 0
-                    # PS/2 Mouse AUX packet byte!
                     If result of ps2 mouse feed with (mstate, b) is 1
+                        Set mouse updated to 1
                         Set dirty to 1
-                        # Check left-click on bottom dock tiles (y: 700..756)
-                        Set btns to result of mem read u64 with (mstate plus 16)
-                        Set mx to result of mem read u64 with (mstate plus 0)
-                        Set my to result of mem read u64 with (mstate plus 8)
-                        If result of band with (btns, 1) is not 0 and my is at least 694 and my is at most 756
-                            If mx is at least 304 and mx is at most 384
-                                Set view id to 2
-                            Otherwise if mx is at least 388 and mx is at most 468
-                                Set view id to 0
-                            Otherwise if mx is at least 472 and mx is at most 552
-                                Set view id to 1
-                            Otherwise if mx is at least 556 and mx is at most 636
-                                Set view id to 5
-                            Otherwise if mx is at least 640 and mx is at most 720
-                                Set view id to 3
-                            End if
-                        Otherwise if result of band with (btns, 1) is not 0 and view id is 6 and mx is at least 24 and mx is at most 104
-                            If my is at least 54 and my is at most 136
-                                Set view id to 2
-                            Otherwise if my is at least 154 and my is at most 236
-                                Set view id to 0
-                            Otherwise if my is at least 254 and my is at most 336
-                                Set view id to 1
-                            Otherwise if my is at least 354 and my is at most 436
-                                Set view id to 5
-                            Otherwise if my is at least 454 and my is at most 536
-                                Set view id to 3
-                            End if
-                        Otherwise if result of band with (btns, 1) is not 0 and result of mem read u64 with (oobe st plus 0) is 0 and mx is at least 272 and mx is at most 484 and my is at least 560 and my is at most 600
-                            Run mem write u64 with (oobe st plus 0), 2
-                            If inst st is not 0
-                                Set dc0 to result of inst enumerate disks with (inst st)
-                            End if
-                            Set view id to 10
-                            Run com1 putln with "[FLOW-INSTALL] UI_RENDERED_OK"
-                        Otherwise if result of band with (btns, 1) is not 0 and view id is 0 and fb2 st is not 0
-                            Set bclk to result of fb2 handle click with (gfx ctx, fb2 st, mx, my)
-                        Otherwise if result of band with (btns, 1) is not 0 and view id is 13 and bench st is not 0
-                            Set bclk2 to result of bench handle click with (ks, mx, my)
-                        Otherwise if result of band with (btns, 1) is not 0 and view id is 10
-                            Set iclk to result of ui installer handle click with (inst st, mx, my)
-                        Otherwise if result of band with (btns, 1) is not 0 and view id is 3 and mx is at least 90 and mx is at most 270 and my is at least 174 and my is below 402
-                            # Settings sidebar rows: 6 tabs at y = 174 + ti*38, height 30
-                            Set sti to result of gfx idiv with ((my minus 174), 38)
-                            If sti is at most 5 and (my minus 174) minus sti multiplied by 38 is below 30
-                                If sti is 5
-                                    If inst st is not 0
-                                        Set dc1 to result of inst enumerate disks with (inst st)
-                                    End if
-                                    Set view id to 10
-                                    Run com1 putln with "[FLOW-INSTALL] UI_RENDERED_OK"
-                                Otherwise
-                                    Run mem write u64 with (uist plus 376), sti
-                                    Run mem write u64 with (wpm st plus 16), 0
-                                    If sti is 4
-                                        Run com1 putln with "[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK"
-                                    End if
-                                End if
-                            End if
-                        Otherwise if result of band with (btns, 1) is not 0 and view id is 6 and mx is at least 132 and mx is at most 220
-                            If my is at least 54 and my is at most 236
-                                Set view id to 2
-                            Otherwise if my is at least 254 and my is at most 540
-                                Set ec to result of mem read u64 with (oobe st plus 496)
-                                If ec is below 3
-                                    Set dstn to oobe st plus 512 plus ec multiplied by 32
-                                    Run pqc memzero with dstn, 32
-                                    Set dl to result of k write str with ("Note.txt", dstn)
-                                    Run mem write u64 with (oobe st plus 496), (ec plus 1)
-                                End if
-                            End if
-                        End if
                     End if
                 Otherwise
-                    # PS/2 Keyboard scancode (Shift tracked for | > $ " ; =)
                     Set shf to 0
                     If sh st is not 0
                         Set shf to result of mem read u64 with (sh st)
@@ -1168,9 +1164,138 @@ Define kernel main with boot info as whole number
             End if
         End if
 
+        # Unified Mouse Click Handler (identical for USB HID Mouse & PS/2 Mouse across native resolution!)
+        If mouse updated is 1
+            Set btns to result of mem read u64 with (mstate plus 16)
+            Set lbtn to result of band with (btns, 1)
+            Set mx to result of mem read u64 with (mstate plus 0)
+            Set my to result of mem read u64 with (mstate plus 8)
+            Set ox to 0
+            Set oy to 0
+            If fb w is greater than 1024
+                Set ox to result of bshr with (fb w minus 1024, 1)
+            End if
+            If fb h is greater than 768
+                Set oy to result of bshr with (fb h minus 768, 1)
+            End if
+            Set lx to mx minus ox
+            Set ly to my minus oy
+            Set dock y0 to fb h minus 74
+            Set dock x0 to result of bshr with (fb w minus 720, 1)
+            If dock x0 is below 0
+                Set dock x0 to 0
+            End if
+
+            If lbtn is 1 and prev lbtn is 0
+                Set om clk to result of mem read u64 with (oobe st plus 0)
+                If om clk is 0
+                    # OOBE Welcome Screen buttons
+                    If lx is at least 272 and lx is at most 484 and ly is at least 560 and ly is at most 600
+                        Run mem write u64 with (oobe st plus 0), 2
+                        If inst st is not 0
+                            Set dc0 to result of inst enumerate disks with (inst st)
+                        End if
+                        Set view id to 10
+                        Run com1 putln with "[FLOW-INSTALL] UI_RENDERED_OK"
+                    Otherwise if lx is at least 564 and lx is at most 768 and ly is at least 560 and ly is at most 600
+                        Set ostep c to result of mem read u64 with (oobe st plus 8)
+                        If ostep c is below 4
+                            Run mem write u64 with (oobe st plus 8), (ostep c plus 1)
+                        Otherwise
+                            Run mem write u64 with (oobe st plus 0), 2
+                        End if
+                    End if
+                Otherwise if om clk is 1
+                    # Lock Screen Unlock button
+                    If lx is at least 422 and lx is at most 602 and ly is at least 468 and ly is at most 506
+                        Run mem write u64 with (oobe st plus 0), 2
+                    End if
+                Otherwise if my is at least dock y0 and my is at most fb h minus 10 and mx is at least dock x0 and mx is at most dock x0 plus 720
+                    # Bottom Dock 10-icon hit test
+                    Set di to result of gfx idiv with ((mx minus dock x0 minus 16), 68)
+                    If di is 0
+                        Set view id to 2
+                    Otherwise if di is 1
+                        Set view id to 0
+                    Otherwise if di is 2
+                        Set view id to 9
+                    Otherwise if di is 3
+                        Set view id to 1
+                    Otherwise if di is 4
+                        Set view id to 4
+                    Otherwise if di is 5
+                        Set view id to 7
+                    Otherwise if di is 6
+                        Set view id to 8
+                    Otherwise if di is 7
+                        Set view id to 11
+                    Otherwise if di is 8
+                        Set view id to 3
+                    End if
+                Otherwise if view id is 6 and lx is at least 24 and lx is at most 104
+                    If ly is at least 54 and ly is at most 136
+                        Set view id to 2
+                    Otherwise if ly is at least 154 and ly is at most 236
+                        Set view id to 0
+                    Otherwise if ly is at least 254 and ly is at most 336
+                        Set view id to 1
+                    Otherwise if ly is at least 354 and ly is at most 436
+                        Set view id to 5
+                    Otherwise if ly is at least 454 and ly is at most 536
+                        Set view id to 3
+                    End if
+                Otherwise if view id is 0 and fb2 st is not 0
+                    Set bclk to result of fb2 handle click with (gfx ctx, fb2 st, lx, ly)
+                Otherwise if view id is 13 and bench st is not 0
+                    Set bclk2 to result of bench handle click with (ks, lx, ly)
+                Otherwise if view id is 10
+                    Set iclk to result of ui installer handle click with (inst st, lx, ly)
+                Otherwise if view id is 3 and lx is at least 90 and lx is at most 270 and ly is at least 174 and ly is below 402
+                    Set sti to result of gfx idiv with ((ly minus 174), 38)
+                    If sti is at most 5 and (ly minus 174) minus sti multiplied by 38 is below 30
+                        If sti is 5
+                            If inst st is not 0
+                                Set dc1 to result of inst enumerate disks with (inst st)
+                            End if
+                            Set view id to 10
+                            Run com1 putln with "[FLOW-INSTALL] UI_RENDERED_OK"
+                        Otherwise
+                            Run mem write u64 with (uist plus 376), sti
+                            Run mem write u64 with (wpm st plus 16), 0
+                            If sti is 4
+                                Run com1 putln with "[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK"
+                            End if
+                        End if
+                    End if
+                Otherwise if view id is 6 and lx is at least 132 and lx is at most 220
+                    If ly is at least 54 and ly is at most 236
+                        Set view id to 2
+                    Otherwise if ly is at least 254 and ly is at most 540
+                        Set ec to result of mem read u64 with (oobe st plus 496)
+                        If ec is below 3
+                            Set dstn to oobe st plus 512 plus ec multiplied by 32
+                            Run pqc memzero with dstn, 32
+                            Set dl to result of k write str with ("Note.txt", dstn)
+                            Run mem write u64 with (oobe st plus 496), (ec plus 1)
+                        End if
+                    End if
+                End if
+            End if
+            Set prev lbtn to lbtn
+        End if
+
         Run cpu scheduler tick with cpu st
         Set omode cur to result of mem read u64 with (oobe st plus 0)
-        If omode cur is 0 and (ch is 10 or ch is 13)
+        If omode cur is 0 and (ch is 17 or ch is 9)
+            # Left arrow or Tab on OOBE: step back or toggle to Installer on step 1
+            Set ostep b to result of mem read u64 with (oobe st plus 8)
+            If ch is 17 and ostep b is greater than 1
+                Run mem write u64 with (oobe st plus 8), (ostep b minus 1)
+                Set dirty to 1
+                Set ch to 0
+            End if
+        End if
+        If omode cur is 0 and (ch is 10 or ch is 13 or ch is 18 or ch is 32)
             Set ostep to result of mem read u64 with (oobe st plus 8)
             If ostep is below 4
                 Run mem write u64 with (oobe st plus 8), (ostep plus 1)

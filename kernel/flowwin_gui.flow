@@ -958,8 +958,8 @@ Define ui render flowwin gui with ctx as whole number and ks as whole number
     Set dst w to result of mem read u64 with (ctx plus 16)
     Set dst h to result of mem read u64 with (ctx plus 24)
     Set dst pitch to result of mem read u64 with (ctx plus 32)
-    Set cx0 to wx plus 12
-    Set cy0 to wy plus 40
+    Set cx0 to wx plus 12 plus result of mem read u64 with (ctx plus 64)
+    Set cy0 to wy plus 40 plus result of mem read u64 with (ctx plus 72)
     Set row bytes to cw multiplied by 4
     If cx0 plus cw is greater than dst w
         Set row bytes to (dst w minus cx0) multiplied by 4

@@ -1938,5 +1938,104 @@ echo "PASS: Suite 14 verified Non-Destructive Dual-Boot Partition Manager (sgdis
 echo "=== SUITE 14 (DUAL-BOOT PARTITION MANAGER) SERIAL LOG ==="
 grep -E '\[FLOW-INSTALL\]|SETTINGS_SYSTEM_ABOUT' "$SERIAL14"
 
-echo "ALL 14 FLOWOS v2.3.0 VERIFICATION SUITES PASSED!"
+
+# =============================================================================
+# SUITE 15: FlowOS v2.3.1 Bare-Metal USB xHCI HID Keyboard + Mouse & Widescreen GOP
+# =============================================================================
+echo "=== [SUITE 15/15] Verifying FlowOS v2.3.1 USB xHCI HID Keyboard + Mouse + 1920x1080 GOP ==="
+SERIAL15="build/verify/serial-suite15-usb-hid.log"
+MON15="build/verify/mon-suite15.sock"
+OVMF_VARS15="build/verify/ovmf-vars-suite15.fd"
+rm -f "$SERIAL15" "$MON15" "$OVMF_VARS15"
+cp "$OVMF_VARS_SRC" "$OVMF_VARS15"
+
+qemu-system-x86_64 \
+    -machine q35 \
+    -cpu qemu64,+rdrand,+rdseed \
+    -m 512M \
+    -smp 2 \
+    -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
+    -drive "if=pflash,format=raw,file=$OVMF_VARS15" \
+    -drive "format=raw,file=build/flowos.img,if=ide" \
+    -device qemu-xhci,id=xhci \
+    -device usb-kbd,bus=xhci.0 \
+    -device usb-mouse,bus=xhci.0 \
+    -vga std \
+    -display none \
+    -serial "file:$SERIAL15" \
+    -monitor "unix:$MON15,server,nowait" &
+QEMU_PID=$!
+
+python3 - "$SERIAL15" "$MON15" <<'PYEOF'
+import os, socket, sys, time
+from PIL import Image
+
+serial_log, mon_sock = sys.argv[1], sys.argv[2]
+t0 = time.time()
+while not os.path.exists(mon_sock) and time.time() - t0 < 15:
+    time.sleep(0.1)
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(mon_sock)
+s.settimeout(1.0)
+try: s.recv(4096)
+except Exception: pass
+
+def send_mon(c):
+    s.sendall((c + "\n").encode())
+    time.sleep(0.15)
+    try: s.recv(4096)
+    except Exception: pass
+
+def wait_marker(m, timeout=45.0):
+    st = time.time()
+    while time.time() - st < timeout:
+        if os.path.exists(serial_log):
+            txt = open(serial_log, errors="ignore").read()
+            if m in txt:
+                return True
+        time.sleep(0.2)
+    raise RuntimeError(f"Timeout waiting for {m}")
+
+wait_marker("[FLOW-KERNEL] READY_INTERACTIVE", 45.0)
+time.sleep(0.5)
+send_mon("screendump build/verify/flow-oobe-v231.ppm")
+time.sleep(0.3)
+if os.path.exists("build/verify/flow-oobe-v231.ppm"):
+    im = Image.open("build/verify/flow-oobe-v231.ppm")
+    assert im.size[0] >= 1280 and im.size[1] >= 720, f"Expected widescreen GOP, got {im.size}"
+    im.save("docs/verification/flow-oobe-setup.png")
+    print(f"Saved docs/verification/flow-oobe-setup.png ({im.size[0]}x{im.size[1]})")
+
+# Inject real USB HID Mouse movement + USB HID Keyboard Enter key
+send_mon("mouse_move 40 30")
+time.sleep(0.35)
+send_mon("sendkey ret")
+time.sleep(0.45)
+wait_marker("[FLOW-XHCI] USB_MOUSE_REPORT_OK", 15.0)
+wait_marker("[FLOW-XHCI] USB_KBD_REPORT_OK", 15.0)
+
+send_mon("quit")
+s.close()
+PYEOF
+
+wait "$QEMU_PID" 2>/dev/null || true
+QEMU_PID=""
+
+for m in \
+    '[FLOW-BIOS] GOP=1920x1080' \
+    '[FLOW-XHCI] CONTROLLER_READY' \
+    '[FLOW-XHCI] USB HID Keyboard' \
+    '[FLOW-XHCI] USB HID Mouse' \
+    '[FLOW-USB] USB_HID_READY' \
+    '[FLOW-XHCI] USB_MOUSE_REPORT_OK' \
+    '[FLOW-XHCI] USB_KBD_REPORT_OK'
+do
+    grep -Fq "$m" "$SERIAL15" || { echo "FAIL: Suite 15 missing $m"; cat "$SERIAL15"; exit 1; }
+done
+
+echo "PASS: Suite 15 verified USB xHCI HID Keyboard + Mouse + 1920x1080 Widescreen GOP!"
+echo "=== SUITE 15 (USB HID + WIDESCREEN GOP) SERIAL LOG ==="
+grep -E '\[FLOW-BIOS\] GOP=|\[FLOW-XHCI\]|\[FLOW-USB\]' "$SERIAL15"
+
+echo "ALL 15 FLOWOS v2.3.1 VERIFICATION SUITES PASSED!"
 
