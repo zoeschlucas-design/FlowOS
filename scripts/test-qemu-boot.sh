@@ -1487,4 +1487,126 @@ echo "PASS: Suite 11 verified FlowWin v2.0.0 Chromium-Class Win32 Surface (Host 
 echo "=== SUITE 11 (FLOWWIN CHROMIUM-CLASS) SERIAL LOG ==="
 grep -E '\[FLOW-WIN' "$SERIAL11"
 
-echo "ALL 11 PURE-FLOW FLOWOS v2.0.0 VERIFICATION SUITES PASSED!"
+# ==============================================================================
+# SUITE 12: FlowOS v2.1.0 FlowBrowser v2 (100% Pure Flow)
+#           HTML5/CSS3 box-model + flex layout, DOM + FlowJS v2 mutation,
+#           multi-tab / back-forward history / bookmarks, HTTP 302 redirect +
+#           cookie jar, chunked transfer + RFC 1952/1951 gzip + CRC32,
+#           Content-Disposition file download. Screenshots: flow-browser-v2.png
+#           and Settings -> System -> About (v2.1.0).
+# ==============================================================================
+echo "=== [SUITE 12/12] Verifying FlowBrowser v2 v2.1.0 (HTML5/CSS3 + DOM/FlowJS v2 + Tabs + Cookies + Gzip + Downloads) ==="
+SERIAL12="build/verify/serial-browser-v2.log"
+MON_SOCK12="/tmp/flowos-mon12-$.sock"
+rm -f "$SERIAL12" "$MON_SOCK12" build/verify/flow-browser-v2.ppm build/verify/flow-settings-v21.ppm
+cp "$OVMF_VARS_SRC" build/verify/OVMF_VARS_S12.fd
+
+qemu-system-x86_64 \
+    -machine q35 -cpu max -smp 4 -m 512M -display none -no-reboot -vga std \
+    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+    -drive if=pflash,format=raw,file=build/verify/OVMF_VARS_S12.fd \
+    -drive format=raw,file=build/flowos.img \
+    -serial "file:$SERIAL12" \
+    -monitor "unix:$MON_SOCK12,server,nowait" &
+QEMU_PID=$!
+
+python3 - "$MON_SOCK12" "$SERIAL12" <<'PYEOF'
+import os, socket, sys, time
+from PIL import Image
+
+mon_sock, serial_log = sys.argv[1], sys.argv[2]
+for _ in range(100):
+    if os.path.exists(mon_sock):
+        break
+    time.sleep(0.1)
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(mon_sock)
+s.settimeout(2.0)
+try:
+    s.recv(4096)
+except Exception:
+    pass
+
+def send_mon(cmd):
+    s.sendall((cmd + "\n").encode())
+    time.sleep(0.08)
+    try:
+        s.recv(4096)
+    except Exception:
+        pass
+
+keymap = {" ": "spc", "-": "minus", ".": "dot", "/": "slash"}
+def type_cmd(txt):
+    for ch in txt:
+        send_mon(f"sendkey {keymap.get(ch, ch)}")
+    send_mon("sendkey ret")
+
+def wait_marker(marker, timeout_s=90.0):
+    t = time.time()
+    while time.time() - t < timeout_s:
+        if os.path.exists(serial_log):
+            data = open(serial_log, errors="replace").read()
+            if marker in data:
+                return data
+        time.sleep(0.15)
+    cur = open(serial_log, errors="replace").read() if os.path.exists(serial_log) else "(no log)"
+    raise RuntimeError(f"Timed out waiting for {marker}. Log:\n" + cur)
+
+wait_marker("[FLOW-KERNEL] READY_INTERACTIVE", 90.0)
+time.sleep(0.4)
+for _ in range(4):
+    send_mon("sendkey ret")
+    time.sleep(0.25)
+wait_marker("[FLOW-UI] HOME_SCREEN_RENDERED", 20.0)
+time.sleep(0.3)
+
+type_cmd("test-browser-v2")
+wait_marker("[FLOW-BROWSER2] SUITE12_ALL_PASSED", 45.0)
+time.sleep(0.8)
+send_mon("screendump build/verify/flow-browser-v2.ppm")
+time.sleep(0.3)
+if os.path.exists("build/verify/flow-browser-v2.ppm"):
+    Image.open("build/verify/flow-browser-v2.ppm").save("docs/verification/flow-browser-v2.png")
+    print("Saved docs/verification/flow-browser-v2.png")
+
+type_cmd("open about")
+wait_marker("[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK", 15.0)
+time.sleep(0.5)
+send_mon("screendump build/verify/flow-settings-v21.ppm")
+time.sleep(0.3)
+if os.path.exists("build/verify/flow-settings-v21.ppm"):
+    Image.open("build/verify/flow-settings-v21.ppm").save("docs/verification/flow-settings-system-about.png")
+    print("Saved docs/verification/flow-settings-system-about.png")
+
+send_mon("quit")
+s.close()
+PYEOF
+
+wait "$QEMU_PID" 2>/dev/null || true
+QEMU_PID=""
+
+for m in \
+    '[FLOW-BROWSER2] PMM_STATE_INIT_OK PAGES=96' \
+    '[FLOW-BROWSER2] SUITE12_START' \
+    '[FLOW-BROWSER2] LAYOUT_HTML5_CSS3_OK NODES=' \
+    'FLEX=ROW HIT_LINK=OK' \
+    '[FLOW-BROWSER2] DOM_FLOWJS2_MUTATION_OK JSON=OK CLICK_EVENT=OK' \
+    '[FLOW-BROWSER2] TABS_HISTORY_BOOKMARKS_OK TABS=' \
+    'BACK_FWD=OK' \
+    '[FLOW-BROWSER2] REDIRECT_302_COOKIE_JAR_OK STATUS=302 COOKIES=2' \
+    '[FLOW-BROWSER2] CHUNKED_GZIP_RFC1952_OK IN=93 OUT=101 CRC32=OK' \
+    '[FLOW-BROWSER2] FILE_DOWNLOAD_SAVED_OK FILE=release-v210.txt BYTES=47' \
+    '[FLOW-BROWSER2] SUITE12_ALL_PASSED' \
+    '[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK'
+do
+    grep -Fq "$m" "$SERIAL12" || { echo "FAIL: Suite 12 missing $m"; cat "$SERIAL12"; exit 1; }
+done
+test -s docs/verification/flow-browser-v2.png || { echo "FAIL: Suite 12 flow-browser-v2.png missing"; exit 1; }
+test -s docs/verification/flow-settings-system-about.png || { echo "FAIL: Suite 12 flow-settings-system-about.png missing"; exit 1; }
+
+echo "PASS: Suite 12 verified FlowBrowser v2 v2.1.0 (HTML5/CSS3 + DOM/FlowJS v2 + Tabs/History/Bookmarks + 302/Cookies + Chunked/Gzip + Downloads)!"
+echo "=== SUITE 12 (FLOWBROWSER v2) SERIAL LOG ==="
+grep -E '\[FLOW-BROWSER2\]|SETTINGS_SYSTEM_ABOUT' "$SERIAL12"
+
+echo "ALL 12 PURE-FLOW FLOWOS v2.1.0 VERIFICATION SUITES PASSED!"

@@ -22,10 +22,11 @@ End definition
 # Value slot (256 B): +0 type (0=undef,1=int,2=str,3=bool,4=arr,5=obj,7=dom), +8 ival, +16 slen, +24..+255 sval
 Define fb2 js val slot with fb2 as whole number and depth as whole number returning whole number
     Set d to depth
-    If d is greater than 15
-        Set d to 15
+    If d is greater than 31
+        Set d to 31
     End if
-    Return fb2 plus 249856 plus 60672 plus d multiplied by 256
+    # Dedicated scratch arena past the 321024 showcase buffer (96 pages = 393216 bytes allocated)
+    Return fb2 plus 330000 plus d multiplied by 256
 End definition
 
 Define fb2 js val put int with vp as whole number and v as whole number
@@ -373,7 +374,7 @@ Define fb2 js json stringify with fb2 as whole number and vp as whole number and
         Run mem write u8 with (dst plus p), 91
         Increase p by 1
         Set i to 0
-        Set tmpv to result of fb2 js val slot with (fb2, 14)
+        Set tmpv to result of fb2 js val slot with (fb2, 30)
         While i is below ln and p plus 8 is below dmax
             If i is greater than 0
                 Run mem write u8 with (dst plus p), 44
@@ -395,7 +396,7 @@ Define fb2 js json stringify with fb2 as whole number and vp as whole number and
         Run mem write u8 with (dst plus p), 123
         Increase p by 1
         Set i to 0
-        Set tmpv to result of fb2 js val slot with (fb2, 14)
+        Set tmpv to result of fb2 js val slot with (fb2, 30)
         While i is below ln and p plus 12 is below dmax
             If i is greater than 0
                 Run mem write u8 with (dst plus p), 44
@@ -456,7 +457,7 @@ Define fb2 js json parse val with fb2 as whole number and ptr as whole number an
         # Object {...}
         Increase p by 1
         Set oid to result of fb2 js obj new with (fb2)
-        Set val tmp to result of fb2 js val slot with (fb2, 13)
+        Set val tmp to result of fb2 js val slot with (fb2, 29)
         While p is below len
             While p is below len and (result of fb2 chk space with (result of mem read u8 with (ptr plus p)) is 1 or result of mem read u8 with (ptr plus p) is 44)
                 Increase p by 1
@@ -507,7 +508,7 @@ Define fb2 js json parse val with fb2 as whole number and ptr as whole number an
         # Array [...]
         Increase p by 1
         Set aid to result of fb2 js arr new with (fb2)
-        Set val tmp to result of fb2 js val slot with (fb2, 13)
+        Set val tmp to result of fb2 js val slot with (fb2, 29)
         While p is below len
             While p is below len and (result of fb2 chk space with (result of mem read u8 with (ptr plus p)) is 1 or result of mem read u8 with (ptr plus p) is 44)
                 Increase p by 1
@@ -715,40 +716,50 @@ Define fb2 js find op1 with ptr as whole number and len as whole number and c1 a
             End if
         Otherwise if ch is 34 or ch is 39
             Set q to ch
-        Otherwise if ch is 40
-            Increase par by 1
-        Otherwise if ch is 41
-            Decrease par by 1
-        Otherwise if ch is 91
-            Increase brk by 1
-        Otherwise if ch is 93
-            Decrease brk by 1
-        Otherwise if ch is 123
-            Increase brc by 1
-        Otherwise if ch is 125
-            Decrease brc by 1
-        Otherwise if par is 0 and brk is 0 and brc is 0 and ch is c1
-            # Avoid matching unary '-' at index 0, or '==' / '!=' / '<=' / '>=' when looking for '='
-            Set ok to 1
-            If c1 is 45 and i is 0
-                Set ok to 0
-            End if
-            If c1 is 61
-                If i is greater than 0
-                    Set pv to result of mem read u8 with (ptr plus i minus 1)
-                    If pv is 61 or pv is 33 or pv is 60 or pv is 62 or pv is 43 or pv is 45
-                        Set ok to 0
-                    End if
-                End if
-                If i plus 1 is below len and result of mem read u8 with (ptr plus i plus 1) is 61
-                    Set ok to 0
-                End if
-            End if
-            If ok is 1
+        Otherwise
+            # Opening delimiters '(' '[' '{' are consumed by the nesting counters below,
+            # so match them here while still at depth 0 (function calls, indexing, inline handlers).
+            If ch is c1 and par is 0 and brk is 0 and brc is 0 and (c1 is 40 or c1 is 91 or c1 is 123)
                 If dir right is 0
                     Return i
                 End if
                 Set found to i
+            End if
+            If ch is 40
+                Increase par by 1
+            Otherwise if ch is 41
+                Decrease par by 1
+            Otherwise if ch is 91
+                Increase brk by 1
+            Otherwise if ch is 93
+                Decrease brk by 1
+            Otherwise if ch is 123
+                Increase brc by 1
+            Otherwise if ch is 125
+                Decrease brc by 1
+            Otherwise if par is 0 and brk is 0 and brc is 0 and ch is c1
+                # Avoid matching unary '-' at index 0, or '==' / '!=' / '<=' / '>=' when looking for '='
+                Set ok to 1
+                If c1 is 45 and i is 0
+                    Set ok to 0
+                End if
+                If c1 is 61
+                    If i is greater than 0
+                        Set pv to result of mem read u8 with (ptr plus i minus 1)
+                        If pv is 61 or pv is 33 or pv is 60 or pv is 62 or pv is 43 or pv is 45
+                            Set ok to 0
+                        End if
+                    End if
+                    If i plus 1 is below len and result of mem read u8 with (ptr plus i plus 1) is 61
+                        Set ok to 0
+                    End if
+                End if
+                If ok is 1
+                    If dir right is 0
+                        Return i
+                    End if
+                    Set found to i
+                End if
             End if
         End if
         Increase i by 1
@@ -788,7 +799,7 @@ End definition
 
 Define fb2 js eval expr with fb2 as whole number and ptr as whole number and len as whole number and outp as whole number and depth as whole number
     Run mem write u64 with (outp plus 0), 0
-    If depth is greater than 10
+    If depth is greater than 26
         Return
     End if
     Set s to 0
