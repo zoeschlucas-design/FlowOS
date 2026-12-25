@@ -1,7 +1,7 @@
 # FlowOS — 100% Pure-Flow Post-Quantum Operating System
 
 **Founder & Vision:** Lucas John Zoesch — Zoesch Technologies  
-**Status:** Milestone 4 Complete (v0.4) — **100% Pure Flow** (**ZERO C, ZERO Rust, ZERO external ASM**)  
+**Status:** v1.6.0 (`FlowDX` — Direct3D 11 / DXGI + `ws2_32` / `winhttp` / `bcrypt` + Terminal CLI v2) — **100% Pure Flow** (**ZERO C, ZERO Rust, ZERO external ASM**)  
 **Compiler:** `flowc_bare` & `flowc_native` from [`zoeschlucas-design/Flow`](https://github.com/zoeschlucas-design/Flow) (`90cf4f2`, CI green)
 
 FlowOS is an original x86-64 UEFI operating system engineered from first principles in the **Flow** programming language with **Post-Quantum Cryptography (PQC)**, **x86-64 GDT/IDT/CR3 CPU isolation**, **PQC-Hybrid TLS 1.3 HTTPS + UDP DNS**, **FlowGuard** native antivirus & runtime integrity, **persistent encrypted ATA PIO storage**, and a **macOS-inspired First-Time Setup (OOBE), Lock Screen, Home Screen & Desktop UI**.
@@ -9,6 +9,10 @@ FlowOS is an original x86-64 UEFI operating system engineered from first princip
 ---
 
 ## Verified Screenshots (1024x768 UEFI GOP, QEMU/OVMF)
+
+### 0. FlowOS v1.6.0 — Native Windows x86-64 Direct3D 11 (`FlowDX`) + System & About (140 APIs / 12 DLLs)
+![FlowDX Direct3D 11 Native Win64 App](docs/verification/flow-dx11.png)
+![FlowOS v1.6.0 System & About](docs/verification/flow-settings-system-about.png)
 
 ### 1. First-Time Setup Assistant (OOBE — Persisted to Encrypted VaultFS)
 ![FlowOS First-Time Setup Assistant](docs/verification/flow-oobe-setup.png)
@@ -54,10 +58,10 @@ Every single binary in FlowOS (`BOOTX64.EFI`, `KERNEL.ELF`, host `pqc_tool`) is 
 ## Build & Verify in QEMU/OVMF
 
 ```bash
-# 1. Build 100% pure-Flow PQC suite (13/13 NIST/RFC tests), BOOTX64.EFI, KERNEL.ELF, KERNEL.SIG & flowos.img
+# 1. Build 100% pure-Flow PQC suite (15/15 NIST/RFC/X.509 tests), BOOTX64.EFI, KERNEL.ELF, KERNEL.SIG, Win64 PE32+ binaries & flowos.img
 bash scripts/build-image.sh
 
-# 2. Run full 3-test QEMU/OVMF suite (Boot #1 OOBE/Home/PQC-TLS/FlowGuard, Boot #2 Lock Screen & Persistence, Test 3 Tamper Rejection)
+# 2. Run all 9 QEMU/OVMF verification suites (PQC Boot, Persistence, Tamper, Bare-Metal Drivers, Disk Installer, FlowWin Core/GUI, Terminal CLI v2, FlowDX D3D11/Winsock/BCrypt)
 bash scripts/test-qemu-boot.sh
 ```
 

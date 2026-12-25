@@ -38,7 +38,7 @@ grep -q '^FLOW_UEFI_HEX_BEGIN$' build/pure/bios.hex || { grep -v '^$' build/pure
 "$HEX2BIN" FLOW_UEFI_HEX_BEGIN FLOW_UEFI_HEX_END < build/pure/bios.hex > build/BOOTX64.EFI
 
 echo "=== [3/5] Compiling 100% pure-Flow KERNEL.ELF (bare-elf64, zero C) ==="
-cat crypto/sha3.flow crypto/sha256.flow crypto/chacha20_poly1305.flow crypto/x25519.flow crypto/ml_kem768.flow crypto/slh_dsa.flow crypto/x509_pqc.flow shared/flow_font.flow shared/flow_gfx.flow kernel/cpu_isolation.flow kernel/ring3_multitask.flow kernel/pmm_paging.flow kernel/smp_apic.flow kernel/power_thermal.flow kernel/usb_xhci.flow kernel/storage_nvme_ahci.flow kernel/flow_pack.flow kernel/ata_vault.flow kernel/gpt_installer.flow kernel/flowguard.flow kernel/net_intel_pixel.flow kernel/net_e1000.flow kernel/usb_ipheth.flow kernel/tls13.flow kernel/ps2_mouse.flow kernel/ui_theme.flow kernel/ui_widgets.flow kernel/ui_wm.flow kernel/ui_overlays.flow kernel/flow_css_js.flow kernel/flow_browser.flow kernel/wallpaper_manager.flow kernel/fort_knox.flow kernel/flow_compiler_embed.flow kernel/ui_flowcode.flow kernel/ui_apps.flow kernel/ui_installer.flow kernel/ui_media.flow kernel/ui_word.flow kernel/flowwin_api.flow kernel/flowwin_reg.flow kernel/flowwin_gui.flow kernel/flowwin_pe.flow kernel/ui_shell.flow kernel/flow_shell.flow kernel/flow_kernel.flow > build/pure/kernel_all.flow
+cat crypto/sha3.flow crypto/sha256.flow crypto/chacha20_poly1305.flow crypto/x25519.flow crypto/ml_kem768.flow crypto/slh_dsa.flow crypto/x509_pqc.flow shared/flow_font.flow shared/flow_gfx.flow kernel/cpu_isolation.flow kernel/ring3_multitask.flow kernel/pmm_paging.flow kernel/smp_apic.flow kernel/power_thermal.flow kernel/usb_xhci.flow kernel/storage_nvme_ahci.flow kernel/flow_pack.flow kernel/ata_vault.flow kernel/gpt_installer.flow kernel/flowguard.flow kernel/net_intel_pixel.flow kernel/net_e1000.flow kernel/usb_ipheth.flow kernel/tls13.flow kernel/ps2_mouse.flow kernel/ui_theme.flow kernel/ui_widgets.flow kernel/ui_wm.flow kernel/ui_overlays.flow kernel/flow_css_js.flow kernel/flow_browser.flow kernel/wallpaper_manager.flow kernel/fort_knox.flow kernel/flow_compiler_embed.flow kernel/ui_flowcode.flow kernel/ui_apps.flow kernel/ui_installer.flow kernel/ui_media.flow kernel/ui_word.flow kernel/flowwin_api.flow kernel/flowwin_reg.flow kernel/flowwin_gui.flow kernel/flowwin_dx.flow kernel/flowwin_net_crypto.flow kernel/flowwin_pe.flow kernel/ui_shell.flow kernel/flow_shell.flow kernel/flow_kernel.flow > build/pure/kernel_all.flow
 { printf 'bare-elf64
 1
 '; wc -l < build/pure/kernel_all.flow | tr -d ' '; cat build/pure/kernel_all.flow; } > build/pure/kernel.in
@@ -68,6 +68,9 @@ cp build/verify/hello_win64.exe build/esp/HELLO.EXE
 python3 scripts/gen-gui-win64.py build/verify/gui_win64.exe
 cp build/verify/gui_win64.exe build/esp/EFI/FLOWOS/GUIWIN64.EXE
 cp build/verify/gui_win64.exe build/esp/GUIWIN64.EXE
+python3 scripts/gen-dx11-win64.py build/verify/dx11_win64.exe
+cp build/verify/dx11_win64.exe build/esp/EFI/FLOWOS/DX11WIN64.EXE
+cp build/verify/dx11_win64.exe build/esp/DX11WIN64.EXE
 
 # Build a 64 MiB GPT disk with Protective MBR + EFI System Partition (C12A7328-F81F-11D2-BA4B-00A0C93EC93B) at 1 MiB (LBA 2048)
 SGDISK="$(PATH="$PATH:/sbin:/usr/sbin" command -v sgdisk)"
@@ -91,6 +94,8 @@ mcopy -i build/flowos.img@@1048576 build/verify/hello_win64.exe ::/EFI/FLOWOS/HE
 mcopy -i build/flowos.img@@1048576 build/verify/hello_win64.exe ::/HELLO.EXE
 mcopy -i build/flowos.img@@1048576 build/verify/gui_win64.exe ::/EFI/FLOWOS/GUIWIN64.EXE
 mcopy -i build/flowos.img@@1048576 build/verify/gui_win64.exe ::/GUIWIN64.EXE
+mcopy -i build/flowos.img@@1048576 build/verify/dx11_win64.exe ::/EFI/FLOWOS/DX11WIN64.EXE
+mcopy -i build/flowos.img@@1048576 build/verify/dx11_win64.exe ::/DX11WIN64.EXE
 "$SGDISK" -v build/flowos.img
 "$SGDISK" -p build/flowos.img
 

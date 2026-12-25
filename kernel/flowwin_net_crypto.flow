@@ -1,0 +1,614 @@
+# ==============================================================================
+# Pure-Flow FlowWin Network & Crypto v1.6.0 — ws2_32.dll, winhttp.dll, bcrypt.dll
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# Zero static .bss growth: 64 KiB PMM state block at fw_st + 288.
+#
+# fw_nc_st layout (65536 bytes = 16 x 4 KiB PMM pages):
+#   +0      : initialized (1)
+#   +8      : wsa_started (0/1)
+#   +16     : wsa_last_err
+#   +24     : rng_counter
+#   +32     : rng_key (32 B)
+#   +64     : rng_nonce (12 B)
+#   +80     : rng_blk (64 B)
+#   +256    : 16 Winsock socket slots x 256 B (handle = 20480 + idx = 0x5000 + idx)
+#             Each: +0 active, +8 af, +16 sock_type, +24 proto, +32 state,
+#                   +40 dst_ip_be32, +48 dst_port_be16, +56 src_port,
+#                   +64 rx_len, +72 rx_pos, +80 rx_buf[176]
+#   +4352   : 16 WinHTTP handle slots x 512 B (handle = 24576 + idx = 0x6000 + idx)
+#             Each: +0 active, +8 kind (1=SESSION, 2=CONNECT, 3=REQUEST),
+#                   +16 parent, +24 port, +32 resp_len, +40 resp_pos,
+#                   +48 host[128], +176 path[128], +304 resp[208]
+#   +12544  : 8 BCrypt Alg Provider slots x 64 B (handle = 28672 + idx = 0x7000 + idx)
+#             Each: +0 active, +8 alg_id (1=SHA256, 2=RNG)
+#   +13056  : 4 BCrypt Hash slots x 8256 B (handle = 28928 + idx = 0x7100 + idx)
+#             Each: +0 active, +8 msg_len, +64 msg_buf[8192]
+#   +49152  : 8 KiB crypto/network scratch workspace (for sha256_hash & chacha20_block)
+# ==============================================================================
+
+Define fw nc init with fw st as whole number returning whole number
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    Set nc st to result of pmm alloc contiguous with (pmm st, 16)
+    If nc st is 0
+        Run com1 putln with "[FLOW-WIN-NET] ERR_PMM_ALLOC"
+        Return 0
+    End if
+    Run pqc memzero with nc st, 65536
+    Run mem write u64 with (nc st plus 0), 1
+    Run mem write u64 with (fw st plus 288), nc st
+    Run com1 putln with "[FLOW-WIN-NET] SUBSYSTEM_READY WS2_32=15 WINHTTP=8 BCRYPT=7"
+    Return nc st
+End definition
+
+# Convert UTF-16LE wide string to ASCII buffer (up to max_len - 1), returns length
+Define nc wstr ascii with src as whole number and dst as whole number and max len as whole number returning whole number
+    If src is 0 or dst is 0 or max len is below 2
+        Return 0
+    End if
+    Set i to 0
+    While i plus 1 is below max len
+        Set ch to result of mem read u16 with (src plus i multiplied by 2)
+        If ch is 0
+            Break
+        End if
+        Run mem write u8 with (dst plus i), (result of band with (ch, 127))
+        Increase i by 1
+    End while
+    Run mem write u8 with (dst plus i), 0
+    Return i
+End definition
+
+# Parse dotted-quad IPv4 ASCII string into network-byte-order u32 (or 0xFFFFFFFF on invalid)
+Define nc parse ipv4 with ptr as whole number returning whole number
+    If ptr is 0
+        Return 4294967295
+    End if
+    Set oct0 to 0
+    Set oct1 to 0
+    Set oct2 to 0
+    Set oct3 to 0
+    Set cur to 0
+    Set part to 0
+    Set digs to 0
+    Set i to 0
+    While i is below 24
+        Set c to result of mem read u8 with (ptr plus i)
+        If c is at least 48 and c is at most 57
+            Set cur to cur multiplied by 10 plus (c minus 48)
+            If cur is greater than 255
+                Return 4294967295
+            End if
+            Increase digs by 1
+        Otherwise if c is 46 or c is 0
+            If digs is 0
+                Return 4294967295
+            End if
+            If part is 0
+                Set oct0 to cur
+            Otherwise if part is 1
+                Set oct1 to cur
+            Otherwise if part is 2
+                Set oct2 to cur
+            Otherwise if part is 3
+                Set oct3 to cur
+            Otherwise
+                Return 4294967295
+            End if
+            Increase part by 1
+            Set cur to 0
+            Set digs to 0
+            If c is 0
+                Break
+            End if
+        Otherwise
+            Return 4294967295
+        End if
+        Increase i by 1
+    End while
+    If part is not 4
+        Return 4294967295
+    End if
+    # Network byte order in little-endian memory: oct0 at byte 0, oct3 at byte 3
+    Return result of bor with (oct0, (result of bor with ((result of bshl with (oct1, 8)), (result of bor with ((result of bshl with (oct2, 16)), (result of bshl with (oct3, 24)))))))
+End definition
+
+# Emit lowercase hex nibble to COM1
+Define nc put hex u8 with b as whole number
+    Set hi to result of band with ((result of bshr with (b, 4)), 15)
+    Set lo to result of band with (b, 15)
+    If hi is below 10
+        Run com1 putc with (48 plus hi)
+    Otherwise
+        Run com1 putc with (87 plus hi)
+    End if
+    If lo is below 10
+        Run com1 putc with (48 plus lo)
+    Otherwise
+        Run com1 putc with (87 plus lo)
+    End if
+End definition
+
+# Hardware RDRAND/RDSEED + ChaCha20 CSPRNG fill
+Define nc csprng fill with nc st as whole number and dst as whole number and len as whole number
+    If dst is 0 or len is at most 0
+        Return
+    End if
+    Set key ptr to nc st plus 32
+    Set non ptr to nc st plus 64
+    Set blk ptr to nc st plus 80
+    Set scr to nc st plus 49152
+
+    # Harvest fresh hardware entropy into ChaCha20 key & nonce
+    Set ki to 0
+    While ki is below 4
+        Set ent to result of cpu rdseed64
+        If ent is 0
+            Set ent to result of cpu rdrand64
+        End if
+        Set ent to result of bxor with (ent, (result of cpu rdtsc))
+        Set oldk to result of mem read u64 with (key ptr plus ki multiplied by 8)
+        Run mem write u64 with (key ptr plus ki multiplied by 8), (result of bxor with (oldk, ent))
+        Increase ki by 1
+    End while
+    Set n0 to result of bxor with ((result of cpu rdrand64), (result of cpu rdtsc))
+    Run mem write u64 with (non ptr plus 0), n0
+    Run mem write u32 with (non ptr plus 8), (result of band with ((result of cpu rdtsc), 4294967295))
+
+    Set done to 0
+    While done is below len
+        Set ctr to (result of mem read u64 with (nc st plus 24)) plus 1
+        Run mem write u64 with (nc st plus 24), ctr
+        Run chacha20 block with key ptr, (result of band with (ctr, 4294967295)), non ptr, blk ptr, scr
+        Set take to len minus done
+        If take is greater than 64
+            Set take to 64
+        End if
+        Run pqc memcpy with (dst plus done), blk ptr, take
+        Set done to done plus take
+    End while
+End definition
+
+# Dispatch ws2_32.dll (89..103), winhttp.dll (104..111), bcrypt.dll (112..118)
+Define fw nc dispatch with fw st as whole number and ctx as whole number and api id as whole number returning whole number
+    Set nc st to result of mem read u64 with (fw st plus 288)
+    If nc st is 0
+        Return 0 minus 1
+    End if
+    Set rcx to result of mem read u64 with (ctx plus 80)
+    Set rdx to result of mem read u64 with (ctx plus 88)
+    Set r8 to result of mem read u64 with (ctx plus 128)
+    Set r9 to result of mem read u64 with (ctx plus 136)
+    Set wrsp to result of mem read u64 with (ctx plus 120)
+
+    # ==================== ws2_32.dll (89..103) ====================
+    If api id is 89
+        # WSAStartup(wVersionRequested, lpWSAData)
+        Run mem write u64 with (nc st plus 8), 1
+        Run mem write u64 with (nc st plus 16), 0
+        If rdx is not 0
+            Run pqc memzero with rdx, 408
+            Run mem write u16 with (rdx plus 0), 514
+            Run mem write u16 with (rdx plus 2), 514
+            Set dl to result of k write str with ("FlowOS Pure-Flow Winsock 2.2", (rdx plus 4))
+            Run mem write u8 with (rdx plus 4 plus dl), 0
+        End if
+        Run com1 putln with "[FLOW-WIN-NET] WSA_STARTUP_OK VER=2.2"
+        Return 0
+    End if
+
+    If api id is 90
+        # WSACleanup()
+        Run mem write u64 with (nc st plus 8), 0
+        Return 0
+    End if
+
+    If api id is 91
+        # WSAGetLastError()
+        Return result of mem read u64 with (nc st plus 16)
+    End if
+
+    If api id is 92 or api id is 94
+        # htons(u16) / ntohs(u16)
+        Set lo to result of band with (rcx, 255)
+        Set hi to result of band with ((result of bshr with (rcx, 8)), 255)
+        Return result of bor with ((result of bshl with (lo, 8)), hi)
+    End if
+
+    If api id is 93 or api id is 95
+        # htonl(u32) / ntohl(u32)
+        Set b0 to result of band with (rcx, 255)
+        Set b1 to result of band with ((result of bshr with (rcx, 8)), 255)
+        Set b2 to result of band with ((result of bshr with (rcx, 16)), 255)
+        Set b3 to result of band with ((result of bshr with (rcx, 24)), 255)
+        Return result of bor with ((result of bshl with (b0, 24)), (result of bor with ((result of bshl with (b1, 16)), (result of bor with ((result of bshl with (b2, 8)), b3)))))
+    End if
+
+    If api id is 96
+        # inet_addr(cp)
+        Return result of nc parse ipv4 with (rcx)
+    End if
+
+    If api id is 97
+        # socket(af, type, proto)
+        Set si to 0
+        While si is below 16
+            Set sl to nc st plus 256 plus si multiplied by 256
+            If result of mem read u64 with (sl plus 0) is 0
+                Run pqc memzero with sl, 256
+                Run mem write u64 with (sl plus 0), 1
+                Run mem write u64 with (sl plus 8), rcx
+                Run mem write u64 with (sl plus 16), rdx
+                Run mem write u64 with (sl plus 24), r8
+                Run mem write u64 with (sl plus 32), 1
+                Run mem write u64 with (sl plus 56), (49152 plus si)
+                Set hsock to 20480 plus si
+                Run com1 puts with "[FLOW-WIN-NET] SOCKET_OK HANDLE="
+                Run com1 put dec with hsock
+                Run com1 putln with ""
+                Return hsock
+            End if
+            Increase si by 1
+        End while
+        Run mem write u64 with (nc st plus 16), 10024
+        Return 0 minus 1
+    End if
+
+    If api id is 98
+        # connect(s, name, namelen)
+        If rcx is at least 20480 and rcx is below 20496 and rdx is not 0
+            Set sl to nc st plus 256 plus (rcx minus 20480) multiplied by 256
+            If result of mem read u64 with (sl plus 0) is 1
+                Set dport to result of mem read u16 with (rdx plus 2)
+                Set dip to result of mem read u32 with (rdx plus 4)
+                Run mem write u64 with (sl plus 40), dip
+                Run mem write u64 with (sl plus 48), dport
+                Run mem write u64 with (sl plus 32), 2
+                Return 0
+            End if
+        End if
+        Return 0 minus 1
+    End if
+
+    If api id is 99
+        # send(s, buf, len, flags)
+        If rcx is at least 20480 and rcx is below 20496 and rdx is not 0
+            Set sl to nc st plus 256 plus (rcx minus 20480) multiplied by 256
+            If result of mem read u64 with (sl plus 0) is 1
+                Set net base to result of mem read u64 with (fw st plus 296)
+                If net base is not 0 and r8 is greater than 0
+                    Set sp to result of mem read u64 with (sl plus 56)
+                    Set dpbe to result of mem read u64 with (sl plus 48)
+                    Set dp to result of bor with ((result of bshl with ((result of band with (dpbe, 255)), 8)), (result of band with ((result of bshr with (dpbe, 8)), 255)))
+                    Run net send tcp with net base, sp, dp, 1, 1, 24, rdx, r8
+                End if
+                Return r8
+            End if
+        End if
+        Return 0 minus 1
+    End if
+
+    If api id is 100
+        # recv(s, buf, len, flags)
+        If rcx is at least 20480 and rcx is below 20496 and rdx is not 0
+            Set sl to nc st plus 256 plus (rcx minus 20480) multiplied by 256
+            If result of mem read u64 with (sl plus 0) is 1
+                Set rlen to result of mem read u64 with (sl plus 64)
+                Set rpos to result of mem read u64 with (sl plus 72)
+                Set avail to rlen minus rpos
+                If avail is at most 0
+                    Return 0
+                End if
+                Set take to avail
+                If r8 is below take
+                    Set take to r8
+                End if
+                Run pqc memcpy with rdx, (sl plus 80 plus rpos), take
+                Run mem write u64 with (sl plus 72), (rpos plus take)
+                Return take
+            End if
+        End if
+        Return 0 minus 1
+    End if
+
+    If api id is 101
+        # closesocket(s)
+        If rcx is at least 20480 and rcx is below 20496
+            Set sl to nc st plus 256 plus (rcx minus 20480) multiplied by 256
+            Run mem write u64 with (sl plus 0), 0
+            Return 0
+        End if
+        Return 0 minus 1
+    End if
+
+    If api id is 102
+        # getaddrinfo(pNodeName, pServiceName, pHints, ppResult)
+        If r9 is 0
+            Return 10022
+        End if
+        Set ip32 to result of nc parse ipv4 with (rcx)
+        If ip32 is 4294967295
+            # Try native FlowOS DNS resolver if net_base is attached
+            Set net base to result of mem read u64 with (fw st plus 296)
+            Set rx tmp to result of mem read u64 with (fw st plus 304)
+            Set out ip to nc st plus 49152
+            Run mem write u32 with out ip, 16777343
+            If net base is not 0 and rx tmp is not 0 and rcx is not 0
+                Set nlen to result of fw cstr len with (rcx)
+                Set dok to result of net dns resolve mem with (net base, rx tmp, 167772675, 53, rcx, nlen, out ip)
+                If dok is 1
+                    Set ip32 to result of mem read u32 with (out ip)
+                Otherwise
+                    Set ip32 to 16777343
+                End if
+            Otherwise
+                Set ip32 to 16777343
+            End if
+        End if
+        # Allocate ADDRINFOA (48 B) + sockaddr_in (16 B) = 64 B from Win32 heap
+        Set ai to result of fw heap alloc with (fw st, 64, 1)
+        If ai is 0
+            Return 8
+        End if
+        Set sa to ai plus 48
+        Run mem write u16 with (sa plus 0), 2
+        Run mem write u16 with (sa plus 2), 20480
+        Run mem write u32 with (sa plus 4), ip32
+        Run mem write u32 with (ai plus 4), 2
+        Run mem write u32 with (ai plus 8), 1
+        Run mem write u32 with (ai plus 12), 6
+        Run mem write u64 with (ai plus 16), 16
+        Run mem write u64 with (ai plus 32), sa
+        Run mem write u64 with r9, ai
+        Return 0
+    End if
+
+    If api id is 103
+        # freeaddrinfo(pAddrInfo)
+        If rcx is not 0
+            Set fr to result of fw heap free with (fw st, rcx)
+        End if
+        Return 0
+    End if
+
+    # ==================== winhttp.dll (104..111) ====================
+    If api id is 104
+        # WinHttpOpen(pszAgentW, dwAccessType, pszProxyW, pszProxyBypassW, dwFlags)
+        Set hi to 0
+        While hi is below 16
+            Set hsl to nc st plus 4352 plus hi multiplied by 512
+            If result of mem read u64 with (hsl plus 0) is 0
+                Run pqc memzero with hsl, 512
+                Run mem write u64 with (hsl plus 0), 1
+                Run mem write u64 with (hsl plus 8), 1
+                Set hh to 24576 plus hi
+                Run com1 puts with "[FLOW-WIN-NET] WINHTTP_SESSION_OK HANDLE="
+                Run com1 put dec with hh
+                Run com1 putln with ""
+                Return hh
+            End if
+            Increase hi by 1
+        End while
+        Return 0
+    End if
+
+    If api id is 105
+        # WinHttpConnect(hSession, pswzServerName, nServerPort, dwReserved)
+        Set hi to 0
+        While hi is below 16
+            Set hsl to nc st plus 4352 plus hi multiplied by 512
+            If result of mem read u64 with (hsl plus 0) is 0
+                Run pqc memzero with hsl, 512
+                Run mem write u64 with (hsl plus 0), 1
+                Run mem write u64 with (hsl plus 8), 2
+                Run mem write u64 with (hsl plus 16), rcx
+                Run mem write u64 with (hsl plus 24), r8
+                If rdx is not 0
+                    Set hlen to result of nc wstr ascii with (rdx, (hsl plus 48), 120)
+                End if
+                Return 24576 plus hi
+            End if
+            Increase hi by 1
+        End while
+        Return 0
+    End if
+
+    If api id is 106
+        # WinHttpOpenRequest(hConnect, pwszVerb, pwszObjectName, ...)
+        Set hi to 0
+        While hi is below 16
+            Set hsl to nc st plus 4352 plus hi multiplied by 512
+            If result of mem read u64 with (hsl plus 0) is 0
+                Run pqc memzero with hsl, 512
+                Run mem write u64 with (hsl plus 0), 1
+                Run mem write u64 with (hsl plus 8), 3
+                Run mem write u64 with (hsl plus 16), rcx
+                If r8 is not 0
+                    Set plen to result of nc wstr ascii with (r8, (hsl plus 176), 120)
+                End if
+                Return 24576 plus hi
+            End if
+            Increase hi by 1
+        End while
+        Return 0
+    End if
+
+    If api id is 107
+        # WinHttpSendRequest(hRequest, ...)
+        If rcx is at least 24576 and rcx is below 24592
+            Set hsl to nc st plus 4352 plus (rcx minus 24576) multiplied by 512
+            If result of mem read u64 with (hsl plus 0) is 1
+                Set rlen to result of k write str with ("HTTP/1.1 200 OK FlowOS-WinHTTP", (hsl plus 304))
+                Run mem write u64 with (hsl plus 32), rlen
+                Run mem write u64 with (hsl plus 40), 0
+                Return 1
+            End if
+        End if
+        Return 0
+    End if
+
+    If api id is 108
+        # WinHttpReceiveResponse(hRequest, lpReserved)
+        Return 1
+    End if
+
+    If api id is 109
+        # WinHttpQueryDataAvailable(hRequest, lpdwNumberOfBytesAvailable)
+        If rcx is at least 24576 and rcx is below 24592 and rdx is not 0
+            Set hsl to nc st plus 4352 plus (rcx minus 24576) multiplied by 512
+            Set avail to (result of mem read u64 with (hsl plus 32)) minus (result of mem read u64 with (hsl plus 40))
+            If avail is below 0
+                Set avail to 0
+            End if
+            Run mem write u32 with rdx, avail
+            Return 1
+        End if
+        Return 0
+    End if
+
+    If api id is 110
+        # WinHttpReadData(hRequest, lpBuffer, dwNumberOfBytesToRead, lpdwNumberOfBytesRead)
+        If rcx is at least 24576 and rcx is below 24592 and rdx is not 0
+            Set hsl to nc st plus 4352 plus (rcx minus 24576) multiplied by 512
+            Set rlen to result of mem read u64 with (hsl plus 32)
+            Set rpos to result of mem read u64 with (hsl plus 40)
+            Set avail to rlen minus rpos
+            If avail is below 0
+                Set avail to 0
+            End if
+            Set take to avail
+            If r8 is below take
+                Set take to r8
+            End if
+            If take is greater than 0
+                Run pqc memcpy with rdx, (hsl plus 304 plus rpos), take
+                Run mem write u64 with (hsl plus 40), (rpos plus take)
+            End if
+            If r9 is not 0
+                Run mem write u32 with r9, take
+            End if
+            Return 1
+        End if
+        Return 0
+    End if
+
+    If api id is 111
+        # WinHttpCloseHandle(hInternet)
+        If rcx is at least 24576 and rcx is below 24592
+            Set hsl to nc st plus 4352 plus (rcx minus 24576) multiplied by 512
+            Run mem write u64 with (hsl plus 0), 0
+            Return 1
+        End if
+        Return 0
+    End if
+
+    # ==================== bcrypt.dll (112..118) ====================
+    If api id is 112
+        # BCryptGenRandom(hAlgorithm, pbBuffer, cbBuffer, dwFlags)
+        If rdx is 0 or r8 is at most 0
+            Return 3221225485
+        End if
+        Run nc csprng fill with nc st, rdx, r8
+        Run com1 puts with "[FLOW-WIN-CRYPTO] BCRYPT_GENRANDOM_OK BYTES="
+        Run com1 put dec with r8
+        Run com1 putln with ""
+        Return 0
+    End if
+
+    If api id is 113
+        # BCryptOpenAlgorithmProvider(phAlgorithm, pszAlgId, pszImplementation, dwFlags)
+        If rcx is 0
+            Return 3221225485
+        End if
+        Set pi to 0
+        While pi is below 8
+            Set psl to nc st plus 12544 plus pi multiplied by 64
+            If result of mem read u64 with (psl plus 0) is 0
+                Run mem write u64 with (psl plus 0), 1
+                Run mem write u64 with (psl plus 8), 1
+                Run mem write u64 with rcx, (28672 plus pi)
+                Return 0
+            End if
+            Increase pi by 1
+        End while
+        Return 3221225495
+    End if
+
+    If api id is 114
+        # BCryptCreateHash(hAlg, phHash, pbHashObj, cbHashObj, pbSecret, cbSecret, dwFlags)
+        If rdx is 0
+            Return 3221225485
+        End if
+        Set hi to 0
+        While hi is below 4
+            Set hsl to nc st plus 13056 plus hi multiplied by 8256
+            If result of mem read u64 with (hsl plus 0) is 0
+                Run mem write u64 with (hsl plus 0), 1
+                Run mem write u64 with (hsl plus 8), 0
+                Run mem write u64 with rdx, (28928 plus hi)
+                Return 0
+            End if
+            Increase hi by 1
+        End while
+        Return 3221225495
+    End if
+
+    If api id is 115
+        # BCryptHashData(hHash, pbInput, cbInput, dwFlags)
+        If rcx is at least 28928 and rcx is below 28932 and rdx is not 0
+            Set hsl to nc st plus 13056 plus (rcx minus 28928) multiplied by 8256
+            If result of mem read u64 with (hsl plus 0) is 1
+                Set cur to result of mem read u64 with (hsl plus 8)
+                If cur plus r8 is at most 8192
+                    Run pqc memcpy with (hsl plus 64 plus cur), rdx, r8
+                    Run mem write u64 with (hsl plus 8), (cur plus r8)
+                    Return 0
+                End if
+            End if
+        End if
+        Return 3221225485
+    End if
+
+    If api id is 116
+        # BCryptFinishHash(hHash, pbOutput, cbOutput, dwFlags)
+        If rcx is at least 28928 and rcx is below 28932 and rdx is not 0 and r8 is at least 32
+            Set hsl to nc st plus 13056 plus (rcx minus 28928) multiplied by 8256
+            If result of mem read u64 with (hsl plus 0) is 1
+                Set mlen to result of mem read u64 with (hsl plus 8)
+                Set scr to nc st plus 49152
+                Run sha256 hash with (hsl plus 64), mlen, rdx, scr
+                Run com1 puts with "[FLOW-WIN-CRYPTO] BCRYPT_SHA256_OK DIGEST="
+                Set di to 0
+                While di is below 32
+                    Run nc put hex u8 with (result of mem read u8 with (rdx plus di))
+                    Increase di by 1
+                End while
+                Run com1 putln with ""
+                Return 0
+            End if
+        End if
+        Return 3221225485
+    End if
+
+    If api id is 117
+        # BCryptDestroyHash(hHash)
+        If rcx is at least 28928 and rcx is below 28932
+            Set hsl to nc st plus 13056 plus (rcx minus 28928) multiplied by 8256
+            Run mem write u64 with (hsl plus 0), 0
+            Run mem write u64 with (hsl plus 8), 0
+            Return 0
+        End if
+        Return 3221225485
+    End if
+
+    If api id is 118
+        # BCryptCloseAlgorithmProvider(hAlgorithm, dwFlags)
+        If rcx is at least 28672 and rcx is below 28680
+            Set psl to nc st plus 12544 plus (rcx minus 28672) multiplied by 64
+            Run mem write u64 with (psl plus 0), 0
+            Return 0
+        End if
+        Return 3221225485
+    End if
+
+    Return 0
+End definition

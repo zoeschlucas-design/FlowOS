@@ -1,0 +1,878 @@
+# ==============================================================================
+# Pure-Flow FlowDX v1.6.0 — Direct3D 11 (d3d11.dll) + DXGI (dxgi.dll)
+# 100% Pure Flow — zero C, zero Rust, zero external ASM.
+# Zero static .bss growth: 64 KiB control/COM state + SwapChain backbuffer
+# allocated dynamically via UEFI PMM.
+#
+# fw_dx_st layout (65536 bytes = 16 x 4 KiB PMM pages, pointer at fw_st + 280):
+#   +0      : initialized (1)
+#   +8      : active_swapchain_ptr
+#   +16     : active_device_ptr
+#   +24     : active_context_ptr
+#   +32     : present_frames
+#   +40     : total_tris
+#   +48     : total_pixels
+#   +56     : backbuf_ptr (PMM contiguous ARGB32)
+#   +64     : backbuf_pages
+#   +72     : backbuf_w
+#   +80     : backbuf_h
+#   +88     : target_hwnd
+#   +96     : vp_x
+#   +104    : vp_y
+#   +112    : vp_w
+#   +120    : vp_h
+#   +128    : bound_rtv_ptr
+#   +136    : bound_vb_ptr (ID3D11Buffer COM object ptr)
+#   +144    : bound_vb_stride
+#   +152    : bound_vb_offset
+#   +160    : bound_topology (4 = D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST)
+#   +168    : bound_vs_ptr
+#   +176    : bound_ps_ptr
+#   +184    : bound_il_ptr
+#   +192    : clear_argb
+#   +200    : obj_count
+#   +208    : buf_count
+#
+#   COM Vtables (real Microsoft x64 ABI vtables, each slot = u64 thunk addr):
+#   +1024   : vtbl_unknown      (8 slots = 64 B)
+#   +1280   : vtbl_factory      (16 slots = 128 B)
+#   +1536   : vtbl_swapchain    (24 slots = 192 B)
+#   +2048   : vtbl_device       (48 slots = 384 B)
+#   +2560   : vtbl_context      (120 slots = 960 B)
+#   +4096   : vtbl_resource     (16 slots = 128 B)  (Texture2D / RTV / Buffer / Shader / Layout)
+#
+#   COM Object Pool (32 objects x 128 B at +8192..+12287):
+#     Each object: +0 vtbl_ptr, +8 refcnt, +16 kind, +24 aux0, +32 aux1, +40 aux2, +48 aux3
+#     kind: 1=DXGIFactory, 2=IDXGISwapChain, 3=ID3D11Device, 4=ID3D11DeviceContext,
+#           5=ID3D11Texture2D, 6=ID3D11RenderTargetView, 7=ID3D11Buffer,
+#           8=ID3D11VertexShader, 9=ID3D11PixelShader, 10=ID3D11InputLayout
+#
+#   Vertex / Constant Buffer Data Pool (at +16384..+65535 = 48 KiB inline pool):
+#     Bump offset stored at +216 (starts at 0, resets on clear state)
+# ==============================================================================
+
+# Unsigned integer division (num / den) via binary long division
+Define dx udiv with num as whole number and den as whole number returning whole number
+    If den is at most 0
+        Return 0
+    End if
+    If num is below den
+        Return 0
+    End if
+    Set quot to 0
+    Set rem to 0
+    Set bit to 40
+    While bit is at least 0
+        Set rem to result of bshl with (rem, 1)
+        Set nb to result of band with ((result of bshr with (num, bit)), 1)
+        Set rem to result of bor with (rem, nb)
+        If rem is at least den
+            Set rem to rem minus den
+            Set quot to result of bor with (quot, (result of bshl with (1, bit)))
+        End if
+        Set bit to bit minus 1
+    End while
+    Return quot
+End definition
+
+# Convert IEEE-754 binary32 (u32) to signed 16.16 fixed-point (value * 65536)
+Define dx f32 fp16 with bits as whole number returning whole number
+    Set mag to result of band with (bits, 2147483647)
+    If mag is 0
+        Return 0
+    End if
+    Set sgn to result of band with ((result of bshr with (bits, 31)), 1)
+    Set exp to (result of band with ((result of bshr with (bits, 23)), 255)) minus 127
+    If exp is 128
+        Return 0
+    End if
+    Set mant to result of bor with ((result of band with (bits, 8388607)), 8388608)
+    Set sh to exp minus 7
+    Set val to 0
+    If sh is at least 0
+        If sh is greater than 20
+            Set val to 2147483647
+        Otherwise
+            Set val to result of bshl with (mant, sh)
+        End if
+    Otherwise
+        Set rsh to 0 minus sh
+        If rsh is greater than 30
+            Set val to 0
+        Otherwise
+            Set val to result of bshr with (mant, rsh)
+        End if
+    End if
+    If sgn is 1
+        Return 0 minus val
+    End if
+    Return val
+End definition
+
+# Convert IEEE-754 float32 in [0.0, 1.0] to 0..255 channel byte
+Define dx f32 chan255 with bits as whole number returning whole number
+    Set fp to result of dx f32 fp16 with (bits)
+    If fp is at most 0
+        Return 0
+    End if
+    If fp is at least 65536
+        Return 255
+    End if
+    Set c to result of bshr with ((fp multiplied by 255 plus 32768), 16)
+    If c is greater than 255
+        Set c to 255
+    End if
+    Return c
+End definition
+
+# Populate a COM vtable with stub_thunk for [0..slots-1], then IUnknown at [0..2]
+Define dx fill vtbl base with fw st as whole number and vtbl as whole number and slots as whole number
+    Set t qi to result of fw api thunk addr with (fw st, 130)
+    Set t ar to result of fw api thunk addr with (fw st, 131)
+    Set t rl to result of fw api thunk addr with (fw st, 132)
+    Set t st to result of fw api thunk addr with (fw st, 133)
+    Set i to 0
+    While i is below slots
+        Run mem write u64 with (vtbl plus i multiplied by 8), t st
+        Increase i by 1
+    End while
+    Run mem write u64 with (vtbl plus 0), t qi
+    Run mem write u64 with (vtbl plus 8), t ar
+    Run mem write u64 with (vtbl plus 16), t rl
+End definition
+
+# Initialize FlowDX v1.6.0 subsystem (16 PMM pages = 64 KiB, zero static .bss!)
+Define fw dx init with fw st as whole number returning whole number
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    Set dx st to result of pmm alloc contiguous with (pmm st, 16)
+    If dx st is 0
+        Run com1 putln with "[FLOW-DX] ERR_PMM_ALLOC"
+        Return 0
+    End if
+    Run pqc memzero with dx st, 65536
+    Run mem write u64 with (dx st plus 0), 1
+    Run mem write u64 with (fw st plus 280), dx st
+
+    # Populate all real Microsoft x64 ABI COM vtables
+    # 1. IUnknown base (8 slots)
+    Run dx fill vtbl base with fw st, (dx st plus 1024), 8
+
+    # 2. IDXGIFactory (16 slots)
+    Run dx fill vtbl base with fw st, (dx st plus 1280), 16
+
+    # 3. IDXGISwapChain (24 slots)
+    Set vsc to dx st plus 1536
+    Run dx fill vtbl base with fw st, vsc, 24
+    Run mem write u64 with (vsc plus 64), (result of fw api thunk addr with (fw st, 134))
+    Run mem write u64 with (vsc plus 72), (result of fw api thunk addr with (fw st, 135))
+    Run mem write u64 with (vsc plus 96), (result of fw api thunk addr with (fw st, 136))
+
+    # 4. ID3D11Device (48 slots)
+    Set vdev to dx st plus 2048
+    Run dx fill vtbl base with fw st, vdev, 48
+    Run mem write u64 with (vdev plus 24), (result of fw api thunk addr with (fw st, 137))
+    Run mem write u64 with (vdev plus 40), (result of fw api thunk addr with (fw st, 138))
+    Run mem write u64 with (vdev plus 72), (result of fw api thunk addr with (fw st, 139))
+    Run mem write u64 with (vdev plus 88), (result of fw api thunk addr with (fw st, 140))
+    Run mem write u64 with (vdev plus 96), (result of fw api thunk addr with (fw st, 141))
+    Run mem write u64 with (vdev plus 120), (result of fw api thunk addr with (fw st, 142))
+    Run mem write u64 with (vdev plus 296), (result of fw api thunk addr with (fw st, 143))
+
+    # 5. ID3D11DeviceContext (120 slots)
+    Set vctx to dx st plus 2560
+    Run dx fill vtbl base with fw st, vctx, 120
+    Run mem write u64 with (vctx plus 72), (result of fw api thunk addr with (fw st, 144))
+    Run mem write u64 with (vctx plus 88), (result of fw api thunk addr with (fw st, 145))
+    Run mem write u64 with (vctx plus 104), (result of fw api thunk addr with (fw st, 146))
+    Run mem write u64 with (vctx plus 136), (result of fw api thunk addr with (fw st, 147))
+    Run mem write u64 with (vctx plus 144), (result of fw api thunk addr with (fw st, 148))
+    Run mem write u64 with (vctx plus 192), (result of fw api thunk addr with (fw st, 149))
+    Run mem write u64 with (vctx plus 264), (result of fw api thunk addr with (fw st, 150))
+    Run mem write u64 with (vctx plus 352), (result of fw api thunk addr with (fw st, 151))
+    Run mem write u64 with (vctx plus 400), (result of fw api thunk addr with (fw st, 152))
+    Run mem write u64 with (vctx plus 888), (result of fw api thunk addr with (fw st, 153))
+
+    # 6. ID3D11Resource / Texture2D / RTV / Buffer / Shader / InputLayout (16 slots)
+    Run dx fill vtbl base with fw st, (dx st plus 4096), 16
+
+    Run com1 putln with "[FLOW-DX] SUBSYSTEM_READY D3D11=11_0 PMM_PAGES=16"
+    Return dx st
+End definition
+
+# Reset transient per-run FlowDX state (frees old backbuffer pages cleanly)
+Define fw dx clear state with fw st as whole number
+    Set dx st to result of mem read u64 with (fw st plus 280)
+    If dx st is 0
+        Return
+    End if
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    Set bptr to result of mem read u64 with (dx st plus 56)
+    Set bpgs to result of mem read u64 with (dx st plus 64)
+    If bptr is not 0 and bpgs is greater than 0
+        Set pi to 0
+        While pi is below bpgs
+            Run pmm free page with pmm st, (bptr plus pi multiplied by 4096)
+            Increase pi by 1
+        End while
+    End if
+    Run pqc memzero with (dx st plus 8), 240
+    Run pqc memzero with (dx st plus 8192), 4096
+End definition
+
+# Allocate a COM object from the 32-slot pool in dx_st
+Define dx alloc obj with dx st as whole number and vtbl as whole number and kind as whole number returning whole number
+    Set cnt to result of mem read u64 with (dx st plus 200)
+    If cnt is at least 32
+        Return 0
+    End if
+    Set obj to dx st plus 8192 plus cnt multiplied by 128
+    Run pqc memzero with obj, 128
+    Run mem write u64 with (obj plus 0), vtbl
+    Run mem write u64 with (obj plus 8), 1
+    Run mem write u64 with (obj plus 16), kind
+    Run mem write u64 with (dx st plus 200), (cnt plus 1)
+    Return obj
+End definition
+
+# Allocate SwapChain ARGB32 backbuffer via UEFI PMM
+Define dx ensure backbuf with fw st as whole number and dx st as whole number and bw as whole number and bh as whole number returning whole number
+    If bw is below 64
+        Set bw to 640
+    End if
+    If bh is below 64
+        Set bh to 380
+    End if
+    If bw is greater than 1024
+        Set bw to 1024
+    End if
+    If bh is greater than 768
+        Set bh to 768
+    End if
+    Set pmm st to result of mem read u64 with (fw st plus 8)
+    Set bytes to bw multiplied by bh multiplied by 4
+    Set pgs to result of bshr with ((bytes plus 4095), 12)
+    Set bptr to result of pmm alloc contiguous with (pmm st, pgs)
+    If bptr is 0
+        Return 0
+    End if
+    Run pqc memzero with bptr, (pgs multiplied by 4096)
+    Run mem write u64 with (dx st plus 56), bptr
+    Run mem write u64 with (dx st plus 64), pgs
+    Run mem write u64 with (dx st plus 72), bw
+    Run mem write u64 with (dx st plus 80), bh
+    Run mem write u64 with (dx st plus 96), 0
+    Run mem write u64 with (dx st plus 104), 0
+    Run mem write u64 with (dx st plus 112), bw
+    Run mem write u64 with (dx st plus 120), bh
+    Return bptr
+End definition
+
+# Software barycentric Gouraud triangle rasterizer into PMM ARGB32 backbuffer
+Define dx raster tri with bptr as whole number and bw as whole number and bh as whole number and x0 as whole number and y0 as whole number and r0 as whole number and g0 as whole number and b0 as whole number and x1 as whole number and y1 as whole number and r1 as whole number and g1 as whole number and b1 as whole number and x2 as whole number and y2 as whole number and r2 as whole number and g2 as whole number and b2 as whole number returning whole number
+    Set area to (x1 minus x0) multiplied by (y2 minus y0) minus (y1 minus y0) multiplied by (x2 minus x0)
+    If area is 0
+        Return 0
+    End if
+    If area is below 0
+        # Swap v1 and v2 so winding is positive
+        Set tx to x1
+        Set ty to y1
+        Set tr to r1
+        Set tg to g1
+        Set tb to b1
+        Set x1 to x2
+        Set y1 to y2
+        Set r1 to r2
+        Set g1 to g2
+        Set b1 to b2
+        Set x2 to tx
+        Set y2 to ty
+        Set r2 to tr
+        Set g2 to tg
+        Set b2 to tb
+        Set area to 0 minus area
+    End if
+
+    # Bounding box clamped to [0..bw-1] x [0..bh-1]
+    Set minx to x0
+    If x1 is below minx
+        Set minx to x1
+    End if
+    If x2 is below minx
+        Set minx to x2
+    End if
+    Set maxx to x0
+    If x1 is greater than maxx
+        Set maxx to x1
+    End if
+    If x2 is greater than maxx
+        Set maxx to x2
+    End if
+    Set miny to y0
+    If y1 is below miny
+        Set miny to y1
+    End if
+    If y2 is below miny
+        Set miny to y2
+    End if
+    Set maxy to y0
+    If y1 is greater than maxy
+        Set maxy to y1
+    End if
+    If y2 is greater than maxy
+        Set maxy to y2
+    End if
+    If minx is below 0
+        Set minx to 0
+    End if
+    If miny is below 0
+        Set miny to 0
+    End if
+    If maxx is at least bw
+        Set maxx to bw minus 1
+    End if
+    If maxy is at least bh
+        Set maxy to bh minus 1
+    End if
+    If minx is greater than maxx or miny is greater than maxy
+        Return 0
+    End if
+
+    # Precompute 24-bit reciprocal once per triangle (zero divisions in pixel loop!)
+    Set inv area to result of dx udiv with (16777216, area)
+    Set drawn to 0
+    Set py to miny
+    While py is at most maxy
+        Set row off to py multiplied by bw
+        Set px to minx
+        While px is at most maxx
+            Set w0 to (x1 minus px) multiplied by (y2 minus py) minus (y1 minus py) multiplied by (x2 minus px)
+            If w0 is at least 0
+                Set w1 to (x2 minus px) multiplied by (y0 minus py) minus (y2 minus py) multiplied by (x0 minus px)
+                If w1 is at least 0
+                    Set w2 to (x0 minus px) multiplied by (y1 minus py) minus (y0 minus py) multiplied by (x1 minus px)
+                    If w2 is at least 0
+                        Set rr to result of bshr with (((w0 multiplied by r0 plus w1 multiplied by r1 plus w2 multiplied by r2) multiplied by inv area plus 8388608), 24)
+                        Set gg to result of bshr with (((w0 multiplied by g0 plus w1 multiplied by g1 plus w2 multiplied by g2) multiplied by inv area plus 8388608), 24)
+                        Set bb to result of bshr with (((w0 multiplied by b0 plus w1 multiplied by b1 plus w2 multiplied by b2) multiplied by inv area plus 8388608), 24)
+                        If rr is greater than 255
+                            Set rr to 255
+                        End if
+                        If gg is greater than 255
+                            Set gg to 255
+                        End if
+                        If bb is greater than 255
+                            Set bb to 255
+                        End if
+                        Set argb to result of bor with (4278190080, (result of bor with ((result of bshl with (rr, 16)), (result of bor with ((result of bshl with (gg, 8)), bb)))))
+                        Run mem write u32 with (bptr plus (row off plus px) multiplied by 4), argb
+                        Increase drawn by 1
+                    End if
+                End if
+            End if
+            Increase px by 1
+        End while
+        Increase py by 1
+    End while
+    Return drawn
+End definition
+
+# Dispatch exported DLL functions for d3d11.dll (85..86) and dxgi.dll (87..88)
+Define fw dx dll dispatch with fw st as whole number and ctx as whole number and api id as whole number returning whole number
+    Set dx st to result of mem read u64 with (fw st plus 280)
+    If dx st is 0
+        Return 2147500037
+    End if
+    Set rcx to result of mem read u64 with (ctx plus 80)
+    Set rdx to result of mem read u64 with (ctx plus 88)
+    Set r8 to result of mem read u64 with (ctx plus 128)
+    Set r9 to result of mem read u64 with (ctx plus 136)
+    Set wrsp to result of mem read u64 with (ctx plus 120)
+
+    If api id is 85
+        # D3D11CreateDeviceAndSwapChain(
+        #   rcx=pAdapter, rdx=DriverType, r8=Software, r9=Flags,
+        #   [rsp+40]=pFeatureLevels, [rsp+48]=FeatureLevels, [rsp+56]=SDKVersion,
+        #   [rsp+64]=pSwapChainDesc, [rsp+72]=ppSwapChain, [rsp+80]=ppDevice,
+        #   [rsp+88]=pFeatureLevel, [rsp+96]=ppImmediateContext)
+        Set pscdesc to result of mem read u64 with (wrsp plus 64)
+        Set ppsc to result of mem read u64 with (wrsp plus 72)
+        Set ppdev to result of mem read u64 with (wrsp plus 80)
+        Set pfl to result of mem read u64 with (wrsp plus 88)
+        Set ppctx to result of mem read u64 with (wrsp plus 96)
+
+        Set bw to 640
+        Set bh to 380
+        Set hwnd to 0
+        If pscdesc is not 0
+            # DXGI_SWAP_CHAIN_DESC:
+            # +0 Width (u32), +4 Height (u32), +48 OutputWindow (HWND u64)
+            Set dw to result of mem read u32 with (pscdesc plus 0)
+            Set dh to result of mem read u32 with (pscdesc plus 4)
+            Set hwnd to result of mem read u64 with (pscdesc plus 48)
+            If dw is greater than 0
+                Set bw to dw
+            End if
+            If dh is greater than 0
+                Set bh to dh
+            End if
+        End if
+        # Match target HWND client dimensions if available
+        Set gui st to result of mem read u64 with (fw st plus 216)
+        If gui st is not 0 and hwnd is not 0
+            Set ws to result of fw gui hwnd slot with (gui st, hwnd)
+            If ws is not 0
+                Set cw to result of mem read u64 with (ws plus 64)
+                Set ch to result of mem read u64 with (ws plus 72)
+                If cw is greater than 0 and ch is greater than 0
+                    Set bw to cw
+                    Set bh to ch
+                End if
+            End if
+        End if
+        Run mem write u64 with (dx st plus 88), hwnd
+        Set bptr to result of dx ensure backbuf with (fw st, dx st, bw, bh)
+        If bptr is 0
+            Return 2147942414
+        End if
+
+        Set sc obj to result of dx alloc obj with (dx st, (dx st plus 1536), 2)
+        Set dev obj to result of dx alloc obj with (dx st, (dx st plus 2048), 3)
+        Set ctx obj to result of dx alloc obj with (dx st, (dx st plus 2560), 4)
+        Run mem write u64 with (sc obj plus 24), hwnd
+        Run mem write u64 with (sc obj plus 32), bw
+        Run mem write u64 with (sc obj plus 40), bh
+        Run mem write u64 with (dx st plus 8), sc obj
+        Run mem write u64 with (dx st plus 16), dev obj
+        Run mem write u64 with (dx st plus 24), ctx obj
+
+        If ppsc is not 0
+            Run mem write u64 with ppsc, sc obj
+        End if
+        If ppdev is not 0
+            Run mem write u64 with ppdev, dev obj
+        End if
+        If ppctx is not 0
+            Run mem write u64 with ppctx, ctx obj
+        End if
+        If pfl is not 0
+            # D3D_FEATURE_LEVEL_11_0 = 0xB000 = 45056
+            Run mem write u32 with pfl, 45056
+        End if
+        Run com1 puts with "[FLOW-DX] D3D11_DEVICE_SWAPCHAIN_OK W="
+        Run com1 put dec with bw
+        Run com1 puts with " H="
+        Run com1 put dec with bh
+        Run com1 putln with ""
+        Return 0
+    End if
+
+    If api id is 86
+        # D3D11CreateDevice(..., [rsp+64]=ppDevice, [rsp+72]=pFeatureLevel, [rsp+80]=ppImmediateContext)
+        Set ppdev to result of mem read u64 with (wrsp plus 64)
+        Set pfl to result of mem read u64 with (wrsp plus 72)
+        Set ppctx to result of mem read u64 with (wrsp plus 80)
+        Set dev obj to result of dx alloc obj with (dx st, (dx st plus 2048), 3)
+        Set ctx obj to result of dx alloc obj with (dx st, (dx st plus 2560), 4)
+        Run mem write u64 with (dx st plus 16), dev obj
+        Run mem write u64 with (dx st plus 24), ctx obj
+        If ppdev is not 0
+            Run mem write u64 with ppdev, dev obj
+        End if
+        If ppctx is not 0
+            Run mem write u64 with ppctx, ctx obj
+        End if
+        If pfl is not 0
+            Run mem write u32 with pfl, 45056
+        End if
+        Run com1 putln with "[FLOW-DX] D3D11_DEVICE_OK FL=11_0"
+        Return 0
+    End if
+
+    If api id is 87 or api id is 88
+        # CreateDXGIFactory(riid, ppFactory) / CreateDXGIFactory1(riid, ppFactory)
+        Set fac obj to result of dx alloc obj with (dx st, (dx st plus 1280), 1)
+        If rdx is not 0
+            Run mem write u64 with rdx, fac obj
+        End if
+        Run com1 putln with "[FLOW-DX] DXGI_FACTORY_OK"
+        Return 0
+    End if
+
+    Return 0
+End definition
+
+# Dispatch COM vtable methods (IDs 130..153)
+Define fw dx com dispatch with fw st as whole number and ctx as whole number and api id as whole number returning whole number
+    Set dx st to result of mem read u64 with (fw st plus 280)
+    If dx st is 0
+        Return 0
+    End if
+    Set rcx to result of mem read u64 with (ctx plus 80)
+    Set rdx to result of mem read u64 with (ctx plus 88)
+    Set r8 to result of mem read u64 with (ctx plus 128)
+    Set r9 to result of mem read u64 with (ctx plus 136)
+    Set wrsp to result of mem read u64 with (ctx plus 120)
+
+    If api id is 130
+        # IUnknown::QueryInterface(this, riid, ppvObject)
+        If r8 is not 0
+            Run mem write u64 with r8, rcx
+        End if
+        If rcx is not 0
+            Set rc to result of mem read u64 with (rcx plus 8)
+            Run mem write u64 with (rcx plus 8), (rc plus 1)
+        End if
+        Return 0
+    End if
+
+    If api id is 131
+        # IUnknown::AddRef(this)
+        If rcx is not 0
+            Set rc to (result of mem read u64 with (rcx plus 8)) plus 1
+            Run mem write u64 with (rcx plus 8), rc
+            Return rc
+        End if
+        Return 1
+    End if
+
+    If api id is 132
+        # IUnknown::Release(this)
+        If rcx is not 0
+            Set rc to result of mem read u64 with (rcx plus 8)
+            If rc is greater than 0
+                Set rc to rc minus 1
+                Run mem write u64 with (rcx plus 8), rc
+            End if
+            Return rc
+        End if
+        Return 0
+    End if
+
+    If api id is 133
+        # Generic COM stub returning S_OK (0)
+        Return 0
+    End if
+
+    If api id is 134
+        # IDXGISwapChain::Present(this, SyncInterval, Flags)
+        Set bptr to result of mem read u64 with (dx st plus 56)
+        Set bw to result of mem read u64 with (dx st plus 72)
+        Set bh to result of mem read u64 with (dx st plus 80)
+        Set hwnd to result of mem read u64 with (dx st plus 88)
+        Set gui st to result of mem read u64 with (fw st plus 216)
+        If bptr is not 0 and gui st is not 0 and hwnd is not 0
+            Set ws to result of fw gui hwnd slot with (gui st, hwnd)
+            If ws is not 0
+                Set wfb to result of mem read u64 with (ws plus 80)
+                Set wcw to result of mem read u64 with (ws plus 64)
+                Set wch to result of mem read u64 with (ws plus 72)
+                If wfb is not 0 and wcw is greater than 0 and wch is greater than 0
+                    Set cw to bw
+                    If wcw is below cw
+                        Set cw to wcw
+                    End if
+                    Set ch to bh
+                    If wch is below ch
+                        Set ch to wch
+                    End if
+                    Set row to 0
+                    While row is below ch
+                        Run pqc memcpy with (wfb plus row multiplied by wcw multiplied by 4), (bptr plus row multiplied by bw multiplied by 4), (cw multiplied by 4)
+                        Increase row by 1
+                    End while
+                    Run mem write u64 with (ws plus 8), 1
+                    Run mem write u64 with (ws plus 96), 0
+                    Set gops to result of mem read u64 with (ws plus 104)
+                    Run mem write u64 with (ws plus 104), (gops plus 1)
+                    Run mem write u64 with (gui st plus 16), hwnd
+                End if
+            End if
+        End if
+        Set frm to (result of mem read u64 with (dx st plus 32)) plus 1
+        Run mem write u64 with (dx st plus 32), frm
+        Run com1 puts with "[FLOW-DX] PRESENT_OK HWND="
+        Run com1 put dec with hwnd
+        Run com1 puts with " FRAME="
+        Run com1 put dec with frm
+        Run com1 putln with ""
+        Return 0
+    End if
+
+    If api id is 135
+        # IDXGISwapChain::GetBuffer(this, Buffer, riid, ppSurface) -> r9=ppSurface
+        Set tex obj to result of dx alloc obj with (dx st, (dx st plus 4096), 5)
+        Run mem write u64 with (tex obj plus 24), (result of mem read u64 with (dx st plus 56))
+        Run mem write u64 with (tex obj plus 32), (result of mem read u64 with (dx st plus 72))
+        Run mem write u64 with (tex obj plus 40), (result of mem read u64 with (dx st plus 80))
+        If r9 is not 0
+            Run mem write u64 with r9, tex obj
+        End if
+        Return 0
+    End if
+
+    If api id is 136
+        # IDXGISwapChain::GetDesc(this, pDesc)
+        If rdx is not 0
+            Run mem write u32 with (rdx plus 0), (result of mem read u64 with (dx st plus 72))
+            Run mem write u32 with (rdx plus 4), (result of mem read u64 with (dx st plus 80))
+            Run mem write u64 with (rdx plus 48), (result of mem read u64 with (dx st plus 88))
+        End if
+        Return 0
+    End if
+
+    If api id is 137
+        # ID3D11Device::CreateBuffer(this, pDesc, pInitialData, ppBuffer) -> rdx=pDesc, r8=pInit, r9=ppBuf
+        Set bsz to 0
+        If rdx is not 0
+            Set bsz to result of mem read u32 with (rdx plus 0)
+        End if
+        Set bobj to result of dx alloc obj with (dx st, (dx st plus 4096), 7)
+        Set boff to result of mem read u64 with (dx st plus 216)
+        Set dptr to 0
+        If bsz is greater than 0 and boff plus bsz is at most 49152
+            Set dptr to dx st plus 16384 plus boff
+            Run mem write u64 with (dx st plus 216), (boff plus ((bsz plus 15) minus (result of band with ((bsz plus 15), 15))))
+            If r8 is not 0
+                Set sysmem to result of mem read u64 with (r8 plus 0)
+                If sysmem is not 0
+                    Run pqc memcpy with dptr, sysmem, bsz
+                End if
+            End if
+        End if
+        Run mem write u64 with (bobj plus 24), dptr
+        Run mem write u64 with (bobj plus 32), bsz
+        If r9 is not 0
+            Run mem write u64 with r9, bobj
+        End if
+        Return 0
+    End if
+
+    If api id is 138
+        # ID3D11Device::CreateTexture2D(this, pDesc, pInitialData, ppTexture2D)
+        Set tobj to result of dx alloc obj with (dx st, (dx st plus 4096), 5)
+        If r9 is not 0
+            Run mem write u64 with r9, tobj
+        End if
+        Return 0
+    End if
+
+    If api id is 139
+        # ID3D11Device::CreateRenderTargetView(this, pResource, pDesc, ppRTView)
+        Set rtv to result of dx alloc obj with (dx st, (dx st plus 4096), 6)
+        Run mem write u64 with (rtv plus 24), rdx
+        If r9 is not 0
+            Run mem write u64 with r9, rtv
+        End if
+        Run com1 putln with "[FLOW-DX] RTV_CREATED"
+        Return 0
+    End if
+
+    If api id is 140
+        # ID3D11Device::CreateInputLayout(..., [rsp+40]=BytecodeLength, [rsp+48]=ppInputLayout)
+        Set ppil to result of mem read u64 with (wrsp plus 48)
+        Set ilobj to result of dx alloc obj with (dx st, (dx st plus 4096), 10)
+        If ppil is not 0
+            Run mem write u64 with ppil, ilobj
+        End if
+        Return 0
+    End if
+
+    If api id is 141
+        # ID3D11Device::CreateVertexShader(this, pBytecode, Len, pLinkage, [rsp+40]=ppVertexShader)
+        Set ppvs to result of mem read u64 with (wrsp plus 40)
+        Set vsobj to result of dx alloc obj with (dx st, (dx st plus 4096), 8)
+        If ppvs is not 0
+            Run mem write u64 with ppvs, vsobj
+        End if
+        Return 0
+    End if
+
+    If api id is 142
+        # ID3D11Device::CreatePixelShader(this, pBytecode, Len, pLinkage, [rsp+40]=ppPixelShader)
+        Set ppps to result of mem read u64 with (wrsp plus 40)
+        Set psobj to result of dx alloc obj with (dx st, (dx st plus 4096), 9)
+        If ppps is not 0
+            Run mem write u64 with ppps, psobj
+        End if
+        Return 0
+    End if
+
+    If api id is 143
+        # ID3D11Device::GetFeatureLevel(this) -> D3D_FEATURE_LEVEL_11_0 (0xB000)
+        Return 45056
+    End if
+
+    If api id is 144
+        # ID3D11DeviceContext::PSSetShader
+        Run mem write u64 with (dx st plus 176), rdx
+        Return 0
+    End if
+
+    If api id is 145
+        # ID3D11DeviceContext::VSSetShader
+        Run mem write u64 with (dx st plus 168), rdx
+        Return 0
+    End if
+
+    If api id is 146
+        # ID3D11DeviceContext::Draw(this, VertexCount, StartVertexLocation)
+        Set vcnt to rdx
+        Set vstart to r8
+        Set bptr to result of mem read u64 with (dx st plus 56)
+        Set bw to result of mem read u64 with (dx st plus 72)
+        Set bh to result of mem read u64 with (dx st plus 80)
+        Set vpx to result of mem read u64 with (dx st plus 96)
+        Set vpy to result of mem read u64 with (dx st plus 104)
+        Set vpw to result of mem read u64 with (dx st plus 112)
+        Set vph to result of mem read u64 with (dx st plus 120)
+        Set vb obj to result of mem read u64 with (dx st plus 136)
+        Set stride to result of mem read u64 with (dx st plus 144)
+        Set vboff to result of mem read u64 with (dx st plus 152)
+        If stride is below 28
+            Set stride to 28
+        End if
+        Set tris to 0
+        Set pix to 0
+        If bptr is not 0 and vb obj is not 0 and vcnt is at least 3
+            Set vdata to result of mem read u64 with (vb obj plus 24)
+            Set vsz to result of mem read u64 with (vb obj plus 32)
+            If vdata is not 0
+                Set vi to 0
+                While vi plus 2 is below vcnt
+                    Set p0 to vdata plus vboff plus (vstart plus vi) multiplied by stride
+                    Set p1 to vdata plus vboff plus (vstart plus vi plus 1) multiplied by stride
+                    Set p2 to vdata plus vboff plus (vstart plus vi plus 2) multiplied by stride
+                    If (vboff plus (vstart plus vi plus 3) multiplied by stride) is at most vsz
+                        Set fx0 to result of dx f32 fp16 with ((result of mem read u32 with (p0 plus 0)))
+                        Set fy0 to result of dx f32 fp16 with ((result of mem read u32 with (p0 plus 4)))
+                        Set r0 to result of dx f32 chan255 with ((result of mem read u32 with (p0 plus 12)))
+                        Set g0 to result of dx f32 chan255 with ((result of mem read u32 with (p0 plus 16)))
+                        Set b0 to result of dx f32 chan255 with ((result of mem read u32 with (p0 plus 20)))
+
+                        Set fx1 to result of dx f32 fp16 with ((result of mem read u32 with (p1 plus 0)))
+                        Set fy1 to result of dx f32 fp16 with ((result of mem read u32 with (p1 plus 4)))
+                        Set r1 to result of dx f32 chan255 with ((result of mem read u32 with (p1 plus 12)))
+                        Set g1 to result of dx f32 chan255 with ((result of mem read u32 with (p1 plus 16)))
+                        Set b1 to result of dx f32 chan255 with ((result of mem read u32 with (p1 plus 20)))
+
+                        Set fx2 to result of dx f32 fp16 with ((result of mem read u32 with (p2 plus 0)))
+                        Set fy2 to result of dx f32 fp16 with ((result of mem read u32 with (p2 plus 4)))
+                        Set r2 to result of dx f32 chan255 with ((result of mem read u32 with (p2 plus 12)))
+                        Set g2 to result of dx f32 chan255 with ((result of mem read u32 with (p2 plus 16)))
+                        Set b2 to result of dx f32 chan255 with ((result of mem read u32 with (p2 plus 20)))
+
+                        # NDC [-1, 1] -> Viewport pixels (Y-up NDC to Y-down screen)
+                        Set sx0 to vpx plus (result of bshr with (((fx0 plus 65536) multiplied by vpw), 17))
+                        Set sy0 to vpy plus (result of bshr with (((65536 minus fy0) multiplied by vph), 17))
+                        Set sx1 to vpx plus (result of bshr with (((fx1 plus 65536) multiplied by vpw), 17))
+                        Set sy1 to vpy plus (result of bshr with (((65536 minus fy1) multiplied by vph), 17))
+                        Set sx2 to vpx plus (result of bshr with (((fx2 plus 65536) multiplied by vpw), 17))
+                        Set sy2 to vpy plus (result of bshr with (((65536 minus fy2) multiplied by vph), 17))
+
+                        Set dp to result of dx raster tri with (bptr, bw, bh, sx0, sy0, r0, g0, b0, sx1, sy1, r1, g1, b1, sx2, sy2, r2, g2, b2)
+                        Set pix to pix plus dp
+                        Increase tris by 1
+                    End if
+                    Set vi to vi plus 3
+                End while
+            End if
+        End if
+        Run mem write u64 with (dx st plus 40), ((result of mem read u64 with (dx st plus 40)) plus tris)
+        Run mem write u64 with (dx st plus 48), ((result of mem read u64 with (dx st plus 48)) plus pix)
+        Run com1 puts with "[FLOW-DX] DRAW_TRIANGLES_OK TRIS="
+        Run com1 put dec with tris
+        Run com1 puts with " PIXELS="
+        Run com1 put dec with pix
+        Run com1 putln with ""
+        Return 0
+    End if
+
+    If api id is 147
+        # ID3D11DeviceContext::IASetInputLayout
+        Run mem write u64 with (dx st plus 184), rdx
+        Return 0
+    End if
+
+    If api id is 148
+        # ID3D11DeviceContext::IASetVertexBuffers(this, StartSlot, NumBuffers, ppVBs, [rsp+40]=pStrides, [rsp+48]=pOffsets)
+        If r8 is greater than 0 and r9 is not 0
+            Set vbp to result of mem read u64 with (r9 plus 0)
+            Run mem write u64 with (dx st plus 136), vbp
+            Set pstr to result of mem read u64 with (wrsp plus 40)
+            Set poff to result of mem read u64 with (wrsp plus 48)
+            If pstr is not 0
+                Run mem write u64 with (dx st plus 144), (result of mem read u32 with (pstr plus 0))
+            End if
+            If poff is not 0
+                Run mem write u64 with (dx st plus 152), (result of mem read u32 with (poff plus 0))
+            End if
+        End if
+        Return 0
+    End if
+
+    If api id is 149
+        # ID3D11DeviceContext::IASetPrimitiveTopology
+        Run mem write u64 with (dx st plus 160), rdx
+        Return 0
+    End if
+
+    If api id is 150
+        # ID3D11DeviceContext::OMSetRenderTargets(this, NumViews, ppRTVs, pDSV)
+        If rdx is greater than 0 and r8 is not 0
+            Run mem write u64 with (dx st plus 128), (result of mem read u64 with (r8 plus 0))
+        End if
+        Return 0
+    End if
+
+    If api id is 151
+        # ID3D11DeviceContext::RSSetViewports(this, NumViewports, pViewports)
+        If rdx is greater than 0 and r8 is not 0
+            Set vx to result of bshr with ((result of dx f32 fp16 with ((result of mem read u32 with (r8 plus 0)))), 16)
+            Set vy to result of bshr with ((result of dx f32 fp16 with ((result of mem read u32 with (r8 plus 4)))), 16)
+            Set vw to result of bshr with ((result of dx f32 fp16 with ((result of mem read u32 with (r8 plus 8)))), 16)
+            Set vh to result of bshr with ((result of dx f32 fp16 with ((result of mem read u32 with (r8 plus 12)))), 16)
+            If vw is greater than 0 and vh is greater than 0
+                Run mem write u64 with (dx st plus 96), vx
+                Run mem write u64 with (dx st plus 104), vy
+                Run mem write u64 with (dx st plus 112), vw
+                Run mem write u64 with (dx st plus 120), vh
+            End if
+        End if
+        Return 0
+    End if
+
+    If api id is 152
+        # ID3D11DeviceContext::ClearRenderTargetView(this, pRTV, ColorRGBA[4])
+        Set bptr to result of mem read u64 with (dx st plus 56)
+        Set bw to result of mem read u64 with (dx st plus 72)
+        Set bh to result of mem read u64 with (dx st plus 80)
+        Set cr to 12
+        Set cg to 18
+        Set cb to 36
+        If r8 is not 0
+            Set cr to result of dx f32 chan255 with ((result of mem read u32 with (r8 plus 0)))
+            Set cg to result of dx f32 chan255 with ((result of mem read u32 with (r8 plus 4)))
+            Set cb to result of dx f32 chan255 with ((result of mem read u32 with (r8 plus 8)))
+        End if
+        Set argb to result of bor with (4278190080, (result of bor with ((result of bshl with (cr, 16)), (result of bor with ((result of bshl with (cg, 8)), cb)))))
+        Run mem write u64 with (dx st plus 192), argb
+        If bptr is not 0
+            Set tot to bw multiplied by bh
+            Set ci to 0
+            While ci is below tot
+                Run mem write u32 with (bptr plus ci multiplied by 4), argb
+                Increase ci by 1
+            End while
+        End if
+        Run com1 putln with "[FLOW-DX] CLEAR_RTV_OK"
+        Return 0
+    End if
+
+    If api id is 153
+        # ID3D11DeviceContext::Flush
+        Return 0
+    End if
+
+    Return 0
+End definition

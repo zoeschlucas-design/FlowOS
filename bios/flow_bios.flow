@@ -316,6 +316,17 @@ Define efi main with image handle as whole number and system table as whole numb
         Run mem write u64 with (gui hdr plus 0), 5068591294879717445
         Run mem write u64 with (gui hdr plus 8), gexe size
     End if
+    Set dx hdr to exe buf plus 131072
+    Run mem write u64 with (dx hdr plus 0), 0
+    Run mem write u64 with (dx hdr plus 8), 0
+    Set dexe size to result of bios read esp file with (root, "/EFI/FLOWOS/DX11WIN64.EXE", (dx hdr plus 16), 65520, vars plus 256)
+    If dexe size is below 512
+        Set dexe size to result of bios read esp file with (root, "/DX11WIN64.EXE", (dx hdr plus 16), 65520, vars plus 256)
+    End if
+    If dexe size is at least 512
+        Run mem write u64 with (dx hdr plus 0), 5068591294879717446
+        Run mem write u64 with (dx hdr plus 8), dexe size
+    End if
     If ksize is at most 64
         Run com1 putln with "[FLOW-BIOS] ERR_READ_KERNEL"
         Return 6

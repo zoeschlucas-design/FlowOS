@@ -979,6 +979,10 @@ Define kernel main with boot info as whole number
     Set sh st to result of fsh init with (pmm st)
     Run mem write u64 with (ks plus 192), sh st
     Run fw gui reg attach with fw st, nvme st, dkey, scr, font ptr
+    If fw st is not 0
+        Run mem write u64 with (fw st plus 296), net base
+        Run mem write u64 with (fw st plus 304), rx tmp
+    End if
     Run mem write u64 with (ks plus 184), fw st
     Run ui render desktop with gfx ctx, ks
     Run com1 putln with "[FLOW-KERNEL] DESKTOP_RENDERED"
@@ -1409,6 +1413,11 @@ Define kernel main with boot info as whole number
                     Run mem write u64 with (uist plus 152), 0
                     Run mem write u64 with (uist plus 216), 0
                     Run fw cmd exec gui pe with fw st, term base
+                    Set view id to 12
+                Otherwise if result of k str eq mem with (cmd buf, cmd len, "run-dx-exe") is 1 or result of k str eq mem with (cmd buf, cmd len, "flowdx") is 1
+                    Run mem write u64 with (uist plus 152), 0
+                    Run mem write u64 with (uist plus 216), 0
+                    Run fw cmd exec dx pe with fw st, term base
                     Set view id to 12
                 Otherwise if result of k str eq mem with (cmd buf, cmd len, "win-info") is 1
                     Run mem write u64 with (uist plus 152), 0

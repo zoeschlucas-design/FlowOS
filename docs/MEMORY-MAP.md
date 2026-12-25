@@ -98,3 +98,10 @@ FlowOS `KERNEL.ELF` is compiled by `flowc_bare` (`bare-elf64`) with a fixed **8 
   - `+81280..+81359` stdin/stdout/redirection state; `+81464..+81535` kernel context pointers (term base, vfs base, vkey, scratch, `fc_st`, `fk_st`).
 - **Terminal capture block (`term_base + 768..+951`, inside the existing 2 KiB terminal slot `bss + 323584`):** `+0` active, `+8` capture buffer pointer, `+16` length, `+24` capacity, `+32` suppress-terminal flag, `+832` text staging (120 B). No new static `.bss` bytes.
 - **Command line buffer:** the kernel command buffer (`bss + 325632`, 2 KiB before `page_lines`) now accepts up to 110 characters (was 36).
+
+## v1.6.0 Dynamic PMM Allocation — FlowDX (Direct3D 11/DXGI) & Win32 Net/Crypto (Zero Static `.bss` Growth)
+
+- **`fw_dx_st` (64 KiB / 16 PMM pages, pointer stored at `fw_st + 280`):** COM object slots, 9 COM vtables wired to IAT/COM thunks `130..153`, Direct3D 11 pipeline bindings (render target view, viewport, vertex buffer, stride, topology), and DXGI SwapChain -> Win32 HWND binding. Marker: `[FLOW-DX] SUBSYSTEM_READY D3D11=11_0 PMM_PAGES=16`.
+- **`fw_nc_st` (64 KiB / 16 PMM pages, pointer stored at `fw_st + 288`):** Winsock 2.2 (`ws2_32.dll`) socket table, WinHTTP (`winhttp.dll`) 16-slot session/connect/request handle table, and CNG (`bcrypt.dll`) algorithm/SHA-256 hash context table, with kernel `net_base`/`rx_tmp` attached at `fw_st + 296/+304`. Marker: `[FLOW-WIN-NET] SUBSYSTEM_READY WS2_32=15 WINHTTP=8 BCRYPT=7`.
+- **Expanded API Thunk Table (`fw_st + 28672`):** Emits thunks `1..160` (2,560 B inside the existing 256 KiB `fw_st` block, well below `stack_bot` at `fw_st + 65536`).
+- **UEFI Boot Handoff:** `BOOTX64.EFI` stages `/EFI/FLOWOS/DX11WIN64.EXE` at BIOS BSS `+6029312` (`exe_buf + 131072`, 16-byte magic `5068591294879717446` + byte size + payload) and `fw_init` stores its pointer/length at `fw_st + 264/+272`.

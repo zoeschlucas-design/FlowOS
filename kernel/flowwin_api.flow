@@ -337,6 +337,11 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
     Set m u32 to 0
     Set m g32 to 0
     Set m adv to 0
+    Set m d3d to 0
+    Set m dxgi to 0
+    Set m ws2 to 0
+    Set m whttp to 0
+    Set m bcr to 0
     If dll ptr is 0
         Set m k32 to 1
         Set m ntdll to 1
@@ -344,6 +349,11 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
         Set m u32 to 1
         Set m g32 to 1
         Set m adv to 1
+        Set m d3d to 1
+        Set m dxgi to 1
+        Set m ws2 to 1
+        Set m whttp to 1
+        Set m bcr to 1
     Otherwise
         If result of fw cstr eq icase with (dll ptr, "kernel32.dll") is 1 or result of fw cstr eq icase with (dll ptr, "kernel32") is 1
             Set m k32 to 1
@@ -362,6 +372,21 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
         End if
         If result of fw cstr eq icase with (dll ptr, "advapi32.dll") is 1 or result of fw cstr eq icase with (dll ptr, "advapi32") is 1
             Set m adv to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "d3d11.dll") is 1 or result of fw cstr eq icase with (dll ptr, "d3d11") is 1
+            Set m d3d to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "dxgi.dll") is 1 or result of fw cstr eq icase with (dll ptr, "dxgi") is 1
+            Set m dxgi to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "ws2_32.dll") is 1 or result of fw cstr eq icase with (dll ptr, "ws2_32") is 1
+            Set m ws2 to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "winhttp.dll") is 1 or result of fw cstr eq icase with (dll ptr, "winhttp") is 1
+            Set m whttp to 1
+        End if
+        If result of fw cstr eq icase with (dll ptr, "bcrypt.dll") is 1 or result of fw cstr eq icase with (dll ptr, "bcrypt") is 1
+            Set m bcr to 1
         End if
     End if
 
@@ -557,11 +582,99 @@ Define fw api lookup id with dll ptr as whole number and fn ptr as whole number 
         End if
     End if
 
+    If m d3d is 1
+        If result of fw cstr eq with (fn ptr, "D3D11CreateDeviceAndSwapChain") is 1
+            Return 85
+        Otherwise if result of fw cstr eq with (fn ptr, "D3D11CreateDevice") is 1
+            Return 86
+        End if
+    End if
+
+    If m dxgi is 1
+        If result of fw cstr eq with (fn ptr, "CreateDXGIFactory") is 1
+            Return 87
+        Otherwise if result of fw cstr eq with (fn ptr, "CreateDXGIFactory1") is 1
+            Return 88
+        End if
+    End if
+
+    If m ws2 is 1
+        If result of fw cstr eq with (fn ptr, "WSAStartup") is 1
+            Return 89
+        Otherwise if result of fw cstr eq with (fn ptr, "WSACleanup") is 1
+            Return 90
+        Otherwise if result of fw cstr eq with (fn ptr, "WSAGetLastError") is 1
+            Return 91
+        Otherwise if result of fw cstr eq with (fn ptr, "htons") is 1
+            Return 92
+        Otherwise if result of fw cstr eq with (fn ptr, "htonl") is 1
+            Return 93
+        Otherwise if result of fw cstr eq with (fn ptr, "ntohs") is 1
+            Return 94
+        Otherwise if result of fw cstr eq with (fn ptr, "ntohl") is 1
+            Return 95
+        Otherwise if result of fw cstr eq with (fn ptr, "inet_addr") is 1
+            Return 96
+        Otherwise if result of fw cstr eq with (fn ptr, "socket") is 1
+            Return 97
+        Otherwise if result of fw cstr eq with (fn ptr, "connect") is 1
+            Return 98
+        Otherwise if result of fw cstr eq with (fn ptr, "send") is 1
+            Return 99
+        Otherwise if result of fw cstr eq with (fn ptr, "recv") is 1
+            Return 100
+        Otherwise if result of fw cstr eq with (fn ptr, "closesocket") is 1
+            Return 101
+        Otherwise if result of fw cstr eq with (fn ptr, "getaddrinfo") is 1
+            Return 102
+        Otherwise if result of fw cstr eq with (fn ptr, "freeaddrinfo") is 1
+            Return 103
+        End if
+    End if
+
+    If m whttp is 1
+        If result of fw cstr eq with (fn ptr, "WinHttpOpen") is 1
+            Return 104
+        Otherwise if result of fw cstr eq with (fn ptr, "WinHttpConnect") is 1
+            Return 105
+        Otherwise if result of fw cstr eq with (fn ptr, "WinHttpOpenRequest") is 1
+            Return 106
+        Otherwise if result of fw cstr eq with (fn ptr, "WinHttpSendRequest") is 1
+            Return 107
+        Otherwise if result of fw cstr eq with (fn ptr, "WinHttpReceiveResponse") is 1
+            Return 108
+        Otherwise if result of fw cstr eq with (fn ptr, "WinHttpQueryDataAvailable") is 1
+            Return 109
+        Otherwise if result of fw cstr eq with (fn ptr, "WinHttpReadData") is 1
+            Return 110
+        Otherwise if result of fw cstr eq with (fn ptr, "WinHttpCloseHandle") is 1
+            Return 111
+        End if
+    End if
+
+    If m bcr is 1
+        If result of fw cstr eq with (fn ptr, "BCryptGenRandom") is 1
+            Return 112
+        Otherwise if result of fw cstr eq with (fn ptr, "BCryptOpenAlgorithmProvider") is 1
+            Return 113
+        Otherwise if result of fw cstr eq with (fn ptr, "BCryptCreateHash") is 1
+            Return 114
+        Otherwise if result of fw cstr eq with (fn ptr, "BCryptHashData") is 1
+            Return 115
+        Otherwise if result of fw cstr eq with (fn ptr, "BCryptFinishHash") is 1
+            Return 116
+        Otherwise if result of fw cstr eq with (fn ptr, "BCryptDestroyHash") is 1
+            Return 117
+        Otherwise if result of fw cstr eq with (fn ptr, "BCryptCloseAlgorithmProvider") is 1
+            Return 118
+        End if
+    End if
+
     Return 0
 End definition
 
 Define fw api thunk addr with fw st as whole number and api id as whole number returning whole number
-    If api id is at most 0 or api id is greater than 120
+    If api id is at most 0 or api id is greater than 200
         Return 0
     End if
     Return fw st plus 28672 plus api id multiplied by 16
@@ -997,6 +1110,15 @@ Define fw api dispatch with fw st as whole number and ctx as whole number and ap
 
     Otherwise if api id is at least 79 and api id is at most 84
         Set ret to result of fw reg dispatch with (fw st, ctx, api id)
+
+    Otherwise if api id is at least 85 and api id is at most 88
+        Set ret to result of fw dx dll dispatch with (fw st, ctx, api id)
+
+    Otherwise if api id is at least 89 and api id is at most 118
+        Set ret to result of fw nc dispatch with (fw st, ctx, api id)
+
+    Otherwise if api id is at least 130 and api id is at most 153
+        Set ret to result of fw dx com dispatch with (fw st, ctx, api id)
     End if
 
     # Write return value to ctx->win_rax and simulate x86-64 'ret' (pop win_rip from [win_rsp])

@@ -369,9 +369,9 @@ Define fw emit all thunks with fw st as whole number
     Set wrel to xstub minus (wth plus wp plus 4)
     Set wp to result of r3 emit u32 with (wth, wp, (result of band with (wrel, 4294967295)))
 
-    # Thunks 1..100 at fw_st + 28672 + id * 16
+    # Thunks 1..160 at fw_st + 28672 + id * 16
     Set id to 1
-    While id is at most 100
+    While id is at most 160
         Set th to fw st plus 28672 plus id multiplied by 16
         Set tp to 0
         Set tp to result of r3 emit u8 with (th, tp, 184)
@@ -396,7 +396,7 @@ Define fw init with pmm st as whole number and boot info as whole number and ter
     Run mem write u64 with (fw st plus 16), boot info
     Run mem write u64 with (fw st plus 24), term base
     Run mem write u64 with (fw st plus 32), vfs base
-    Run mem write u64 with (fw st plus 40), 84
+    Run mem write u64 with (fw st plus 40), 140
     Run mem write u64 with (fw st plus 112), 1004
     Run mem write u64 with (fw st plus 120), 1008
     Run mem write u64 with (fw st plus 128), (fw st plus 131072)
@@ -418,6 +418,12 @@ Define fw init with pmm st as whole number and boot info as whole number and ter
                 Run mem write u64 with (fw st plus 200), (ghdr plus 16)
                 Run mem write u64 with (fw st plus 208), gsz
             End if
+            Set dhdr to ep plus 131072
+            If result of mem read u64 with (dhdr plus 0) is 5068591294879717446
+                Set dsz to result of mem read u64 with (dhdr plus 8)
+                Run mem write u64 with (fw st plus 264), (dhdr plus 16)
+                Run mem write u64 with (fw st plus 272), dsz
+            End if
         End if
     End if
 
@@ -431,7 +437,7 @@ Define fw init with pmm st as whole number and boot info as whole number and ter
     Run fw emit api xstub with (fw st plus 2304), ctx
     Run fw emit all thunks with fw st
 
-    Run com1 putln with "[FLOW-WIN] SUBSYSTEM_READY APIS=84 DLLS=7"
+    Run com1 putln with "[FLOW-WIN] SUBSYSTEM_READY APIS=140 DLLS=12"
     Return fw st
 End definition
 
@@ -446,6 +452,8 @@ Define fw gui reg attach with fw st as whole number and nvme st as whole number 
     Run mem write u64 with (fw st plus 256), font ptr
     Set gst to result of fw gui init with (fw st)
     Set rst to result of fw reg init with (fw st)
+    Set dxst to result of fw dx init with (fw st)
+    Set ncst to result of fw nc init with (fw st)
 End definition
 
 # Parse, map, relocate, resolve IAT, set up TEB/PEB, and execute a real Windows x86-64 PE32+ .exe!
@@ -747,13 +755,36 @@ Define fw cmd exec gui pe with fw st as whole number and term base as whole numb
     End if
 End definition
 
+# Terminal command: run-dx-exe / flowdx
+Define fw cmd exec dx pe with fw st as whole number and term base as whole number
+    If fw st is 0
+        Run term push line with term base, "[FlowDX] Subsystem not initialized"
+        Return
+    End if
+    Set dp to result of mem read u64 with (fw st plus 264)
+    Set dsz to result of mem read u64 with (fw st plus 272)
+    If dp is 0 or dsz is below 512
+        Run term push line with term base, "[FlowDX] dx11_win64.exe not found on ESP"
+        Return
+    End if
+    Run fw gui clear state with fw st
+    Run fw dx clear state with fw st
+    Run term push line with term base, "[FlowDX] Loading PE32+ dx11_win64.exe (D3D11 + Net + Crypto)..."
+    Set ec to result of fw exec pe32 with (fw st, dp, dsz)
+    If ec is 0
+        Run term push line with term base, "[FlowDX] D3D11 + DXGI + WS2_32 + WinHTTP + BCrypt OK (Exit=0)"
+    Otherwise
+        Run term push line with term base, "[FlowDX] Process exited with non-zero code"
+    End if
+End definition
+
 # Terminal command: win-info
 Define fw cmd win info with fw st as whole number and term base as whole number
-    Run term push line with term base, "FlowWin Core v1.4.0 (100% Pure-Flow Win64 PE32+)"
-    Run term push line with term base, "DLLs: kernel32, ntdll, msvcrt, ucrtbase (43 APIs)"
+    Run term push line with term base, "FlowWin + FlowDX v1.6.0 (100% Pure-Flow Win64 PE32+)"
+    Run term push line with term base, "140 APIs across 12 DLLs: kernel32/user32/gdi32/d3d11/ws2_32/bcrypt"
     Run term push line with term base, "Loader: PE32+ AMD64 | DIR64 Relocs | IAT | TEB/PEB (GS:)"
-    Run term push line with term base, "Demo: run-exe (executes ESP /EFI/FLOWOS/HELLO.EXE)"
-    Run com1 putln with "[FLOW-WIN] INFO_DISPLAYED APIS=43"
+    Run term push line with term base, "Demos: run-exe | run-gui-exe | run-dx-exe (flowdx)"
+    Run com1 putln with "[FLOW-WIN] INFO_DISPLAYED APIS=140"
 End definition
 
 # Sleek FlowOS Terminal Window (view_id == 11) displaying live term_base scrollback & FlowWin Core PE32+ telemetry
@@ -773,7 +804,7 @@ Define ui render terminal app with ctx as whole number and ks as whole number an
     Set amber to result of gfx rgb with (251, 191, 36)
     Set muted to result of gfx rgb with (148, 163, 184)
 
-    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "FlowOS Terminal - Shell v2 CLI v1.5.1", "PE32+ Win64", active
+    Run ui wm draw frame with ctx, uist, wx, wy, ww, wh, "FlowOS Terminal - FlowDX v1.6.0", "PE32+ Win64", active
 
     # Dark terminal body
     Run gfx fill rrect with ctx, (wx plus 14), (wy plus 46), (ww minus 28), (wh minus 60), bg dark
@@ -789,7 +820,7 @@ Define ui render terminal app with ctx as whole number and ks as whole number an
         Set nrel to result of mem read u64 with (fw st plus 80)
         Set nimp to result of mem read u64 with (fw st plus 88)
         Set nac to result of mem read u64 with (fw st plus 96)
-        Run gfx draw str with ctx, (wx plus 36), (wy plus 86), "APIs: 43 (kernel32/ntdll/msvcrt)  |  Sections:", muted
+        Run gfx draw str with ctx, (wx plus 36), (wy plus 86), "APIs: 140 (12 DLLs + FlowDX)  |  Sections:", muted
         Set rx to result of gfx draw dec with (ctx, (wx plus 360), (wy plus 86), nsec, white)
         Run gfx draw str with ctx, (rx plus 10), (wy plus 86), "Relocs:", muted
         Set rx2 to result of gfx draw dec with (ctx, (rx plus 68), (wy plus 86), nrel, green)

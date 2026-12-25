@@ -703,7 +703,7 @@ cat "$SERIAL5B"
 # ==============================================================================
 # SUITE 6: FlowOS v1.4.0 FlowWin Core (Real Windows x86-64 PE32+ .exe Execution)
 # ==============================================================================
-echo "=== [SUITE 6/8] Verifying FlowWin Core v1.4.0 (Real Windows x86-64 PE32+ .exe on FlowOS) ==="
+echo "=== [SUITE 6/9] Verifying FlowWin Core v1.4.0 (Real Windows x86-64 PE32+ .exe on FlowOS) ==="
 test -f build/verify/hello_win64.exe || python3 scripts/gen-hello-win64.py build/verify/hello_win64.exe
 FILE_OUT="$(file build/verify/hello_win64.exe)"
 echo "Host file(1): $FILE_OUT"
@@ -792,7 +792,7 @@ PYEOF
 wait "$QEMU_PID" 2>/dev/null || true
 QEMU_PID=""
 
-for m in     '[FLOW-WIN] SUBSYSTEM_READY APIS=84 DLLS=7'     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS='     '[FLOW-WIN] RELOCS_APPLIED COUNT='     '[FLOW-WIN] IAT_RESOLVED DLL=KERNEL32.dll FUNCS='     '[FLOW-WIN] TEB_PEB_READY GS_BASE='     '[FLOW-WIN-OUT] Hello from real Win64 PE32+ .exe on FlowOS!'     '[FLOW-WIN-OUT] [Win64] TEB/PEB + VirtualAlloc + Tick64 OK!'     '[FLOW-WIN] EXE_EXIT_OK CODE=0'
+for m in     '[FLOW-WIN] SUBSYSTEM_READY APIS=140 DLLS=12'     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS='     '[FLOW-WIN] RELOCS_APPLIED COUNT='     '[FLOW-WIN] IAT_RESOLVED DLL=KERNEL32.dll FUNCS='     '[FLOW-WIN] TEB_PEB_READY GS_BASE='     '[FLOW-WIN-OUT] Hello from real Win64 PE32+ .exe on FlowOS!'     '[FLOW-WIN-OUT] [Win64] TEB/PEB + VirtualAlloc + Tick64 OK!'     '[FLOW-WIN] EXE_EXIT_OK CODE=0'
 do
     grep -Fq "$m" "$SERIAL6" || { echo "FAIL: Suite 6 missing $m"; cat "$SERIAL6"; exit 1; }
 done
@@ -805,7 +805,7 @@ grep -E '\[FLOW-WIN' "$SERIAL6"
 # SUITE 7: FlowOS v1.5.0 FlowWin GUI (Real Windows x86-64 GUI PE32+ .exe +
 #          user32.dll + gdi32.dll + Persistent Encrypted advapi32.dll Registry)
 # ==============================================================================
-echo "=== [SUITE 7/8] Verifying FlowWin GUI v1.5.0 (Real Win64 GUI .exe + GDI32 + Persistent Registry) ==="
+echo "=== [SUITE 7/9] Verifying FlowWin GUI v1.5.0 (Real Win64 GUI .exe + GDI32 + Persistent Registry) ==="
 test -f build/verify/gui_win64.exe || python3 scripts/gen-gui-win64.py build/verify/gui_win64.exe
 FILE_GUI_OUT="$(file build/verify/gui_win64.exe)"
 echo "Host file(1): $FILE_GUI_OUT"
@@ -891,7 +891,7 @@ PYEOF
 wait "$QEMU_PID" 2>/dev/null || true
 QEMU_PID=""
 
-for m in     '[FLOW-WIN] SUBSYSTEM_READY APIS=84 DLLS=7'     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS='     '[FLOW-WIN] IAT_RESOLVED DLL=USER32.dll FUNCS='     '[FLOW-WIN] IAT_RESOLVED DLL=GDI32.dll FUNCS='     '[FLOW-WIN] IAT_RESOLVED DLL=ADVAPI32.dll FUNCS='     '[FLOW-WIN-REG] REG_WRITE_OK'     '[FLOW-WIN-REG] REG_READ_OK'     '[FLOW-WIN-REG] HIVE_PERSISTED_OK'     '[FLOW-WIN-GUI] CLASS_REGISTERED'     '[FLOW-WIN-GUI] WINDOW_CREATED HWND='     '[FLOW-WIN-GUI] WNDPROC_WM_CREATE_OK'     '[FLOW-WIN-GUI] WNDPROC_WM_PAINT_OK GDI_OPS='     '[FLOW-WIN-GUI] COMPOSITED_TO_DESKTOP_OK'     '[FLOW-WIN] EXE_EXIT_OK CODE=0'
+for m in     '[FLOW-WIN] SUBSYSTEM_READY APIS=140 DLLS=12'     '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS='     '[FLOW-WIN] IAT_RESOLVED DLL=USER32.dll FUNCS='     '[FLOW-WIN] IAT_RESOLVED DLL=GDI32.dll FUNCS='     '[FLOW-WIN] IAT_RESOLVED DLL=ADVAPI32.dll FUNCS='     '[FLOW-WIN-REG] REG_WRITE_OK'     '[FLOW-WIN-REG] REG_READ_OK'     '[FLOW-WIN-REG] HIVE_PERSISTED_OK'     '[FLOW-WIN-GUI] CLASS_REGISTERED'     '[FLOW-WIN-GUI] WINDOW_CREATED HWND='     '[FLOW-WIN-GUI] WNDPROC_WM_CREATE_OK'     '[FLOW-WIN-GUI] WNDPROC_WM_PAINT_OK GDI_OPS='     '[FLOW-WIN-GUI] COMPOSITED_TO_DESKTOP_OK'     '[FLOW-WIN] EXE_EXIT_OK CODE=0'
 do
     grep -Fq "$m" "$SERIAL7" || { echo "FAIL: Suite 7 missing $m"; cat "$SERIAL7"; exit 1; }
 done
@@ -906,7 +906,7 @@ grep -E '\[FLOW-WIN' "$SERIAL7"
 # SUITE 8: FlowOS v1.5.1 Terminal CLI v2 (flow CLI, pipes, > >> redirection,
 #          ; chaining, set/$VAR variables, sh .fsh scripts)
 # ==============================================================================
-echo "=== [SUITE 8/8] Verifying Terminal CLI v2 v1.5.1 (flow check/run, pipes, redirection, .fsh scripts) ==="
+echo "=== [SUITE 8/9] Verifying Terminal CLI v2 v1.5.1 (flow check/run, pipes, redirection, .fsh scripts) ==="
 SERIAL8="build/verify/serial-terminal-cli.log"
 MON_SOCK8="/tmp/flowos-mon8-$.sock"
 rm -f "$SERIAL8" "$MON_SOCK8" build/verify/flow-terminal-cli.ppm
@@ -1057,4 +1057,140 @@ echo "PASS: Suite 8 verified Terminal CLI v2 v1.5.1 (flow version/check/run, > >
 echo "=== SUITE 8 (TERMINAL CLI v2) SERIAL LOG ==="
 grep -E '\[FLOW-CLI' "$SERIAL8"
 
-echo "ALL 8 PURE-FLOW FLOWOS v1.5.1 VERIFICATION SUITES PASSED!"
+# ==============================================================================
+# SUITE 9: FlowOS v1.6.0 FlowDX (Real Windows x86-64 Direct3D 11 / DXGI GUI .exe
+#          + ws2_32.dll + winhttp.dll + bcrypt.dll SHA-256 & CSPRNG)
+# ==============================================================================
+echo "=== [SUITE 9/9] Verifying FlowDX v1.6.0 (Direct3D 11 + DXGI + WS2_32 + WinHTTP + BCrypt) ==="
+test -f build/verify/dx11_win64.exe || python3 scripts/gen-dx11-win64.py build/verify/dx11_win64.exe
+FILE_DX_OUT="$(file build/verify/dx11_win64.exe)"
+echo "Host file(1): $FILE_DX_OUT"
+echo "$FILE_DX_OUT" | grep -Fq "PE32+ executable" || { echo "FAIL: dx11_win64.exe is not PE32+"; exit 1; }
+echo "$FILE_DX_OUT" | grep -Fq "(GUI)" || { echo "FAIL: dx11_win64.exe is not Windows GUI subsystem"; exit 1; }
+echo "$FILE_DX_OUT" | grep -Fq "x86-64" || { echo "FAIL: dx11_win64.exe is not x86-64"; exit 1; }
+echo "$FILE_DX_OUT" | grep -Fq "MS Windows" || { echo "FAIL: dx11_win64.exe is not MS Windows"; exit 1; }
+
+SERIAL9="build/verify/serial-flowdx.log"
+MON_SOCK9="/tmp/flowos-mon9-$.sock"
+rm -f "$SERIAL9" "$MON_SOCK9" build/verify/flow-dx11.ppm build/verify/flow-settings-v16.ppm
+cp "$OVMF_VARS_SRC" build/verify/OVMF_VARS_S9.fd
+
+qemu-system-x86_64 \
+    -machine q35 -cpu max -smp 4 -m 512M -display none -no-reboot -vga std \
+    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+    -drive if=pflash,format=raw,file=build/verify/OVMF_VARS_S9.fd \
+    -drive format=raw,file=build/flowos.img \
+    -serial "file:$SERIAL9" \
+    -monitor "unix:$MON_SOCK9,server,nowait" &
+QEMU_PID=$!
+
+python3 - "$MON_SOCK9" "$SERIAL9" <<'PYEOF'
+import os, socket, sys, time
+from PIL import Image
+
+mon_sock, serial_log = sys.argv[1], sys.argv[2]
+for _ in range(100):
+    if os.path.exists(mon_sock):
+        break
+    time.sleep(0.1)
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.connect(mon_sock)
+s.settimeout(2.0)
+try:
+    s.recv(4096)
+except Exception:
+    pass
+
+def send_mon(cmd):
+    s.sendall((cmd + "\n").encode())
+    time.sleep(0.08)
+    try:
+        s.recv(4096)
+    except Exception:
+        pass
+
+keymap = {" ": "spc", "-": "minus", ".": "dot", "/": "slash"}
+def type_cmd(txt):
+    for ch in txt:
+        send_mon(f"sendkey {keymap.get(ch, ch)}")
+    send_mon("sendkey ret")
+
+def wait_marker(marker, timeout_s=90.0):
+    t = time.time()
+    while time.time() - t < timeout_s:
+        if os.path.exists(serial_log):
+            data = open(serial_log, errors="replace").read()
+            if marker in data:
+                return data
+        time.sleep(0.15)
+    cur = open(serial_log, errors="replace").read() if os.path.exists(serial_log) else "(no log)"
+    raise RuntimeError(f"Timed out waiting for {marker}. Log:\n" + cur)
+
+wait_marker("[FLOW-KERNEL] READY_INTERACTIVE", 90.0)
+time.sleep(0.4)
+for _ in range(4):
+    send_mon("sendkey ret")
+    time.sleep(0.25)
+wait_marker("[FLOW-UI] HOME_SCREEN_RENDERED", 20.0)
+time.sleep(0.3)
+
+type_cmd("run-dx-exe")
+wait_marker("[FLOW-DX] PRESENT_OK HWND=", 45.0)
+wait_marker("[FLOW-WIN] EXE_EXIT_OK CODE=0", 30.0)
+time.sleep(0.6)
+send_mon("screendump build/verify/flow-dx11.ppm")
+time.sleep(0.3)
+if os.path.exists("build/verify/flow-dx11.ppm"):
+    Image.open("build/verify/flow-dx11.ppm").save("docs/verification/flow-dx11.png")
+    print("Saved docs/verification/flow-dx11.png")
+
+type_cmd("open about")
+wait_marker("[FLOW-UI] SETTINGS_SYSTEM_ABOUT_OK", 15.0)
+time.sleep(0.5)
+send_mon("screendump build/verify/flow-settings-v16.ppm")
+time.sleep(0.3)
+if os.path.exists("build/verify/flow-settings-v16.ppm"):
+    Image.open("build/verify/flow-settings-v16.ppm").save("docs/verification/flow-settings-system-about.png")
+    print("Saved docs/verification/flow-settings-system-about.png")
+
+send_mon("quit")
+s.close()
+PYEOF
+
+wait "$QEMU_PID" 2>/dev/null || true
+QEMU_PID=""
+
+for m in \
+    '[FLOW-WIN] SUBSYSTEM_READY APIS=140 DLLS=12' \
+    '[FLOW-DX] SUBSYSTEM_READY D3D11=11_0 PMM_PAGES=16' \
+    '[FLOW-WIN-NET] SUBSYSTEM_READY WS2_32=15 WINHTTP=8 BCRYPT=7' \
+    '[FLOW-WIN] PE32_PARSED MACHINE=8664 SECTIONS=' \
+    '[FLOW-WIN] IAT_RESOLVED DLL=KERNEL32.dll FUNCS=' \
+    '[FLOW-WIN] IAT_RESOLVED DLL=USER32.dll FUNCS=' \
+    '[FLOW-WIN] IAT_RESOLVED DLL=D3D11.dll FUNCS=' \
+    '[FLOW-WIN] IAT_RESOLVED DLL=WS2_32.dll FUNCS=' \
+    '[FLOW-WIN] IAT_RESOLVED DLL=WINHTTP.dll FUNCS=' \
+    '[FLOW-WIN] IAT_RESOLVED DLL=BCRYPT.dll FUNCS=' \
+    '[FLOW-WIN-CRYPTO] BCRYPT_GENRANDOM_OK BYTES=' \
+    '[FLOW-WIN-CRYPTO] BCRYPT_SHA256_OK DIGEST=77a55a3b4b3df63ddae5f0b8c6652d1eb87662091824b31a3ea7ee36ae4a2860' \
+    '[FLOW-WIN-NET] WSA_STARTUP_OK VER=2.2' \
+    '[FLOW-WIN-NET] SOCKET_OK HANDLE=' \
+    '[FLOW-WIN-NET] WINHTTP_SESSION_OK HANDLE=' \
+    '[FLOW-DX] D3D11_DEVICE_SWAPCHAIN_OK W=' \
+    '[FLOW-DX] RTV_CREATED' \
+    '[FLOW-DX] CLEAR_RTV_OK' \
+    '[FLOW-DX] DRAW_TRIANGLES_OK TRIS=' \
+    '[FLOW-DX] PRESENT_OK HWND=' \
+    '[FLOW-WIN] EXE_EXIT_OK CODE=0'
+do
+    grep -Fq "$m" "$SERIAL9" || { echo "FAIL: Suite 9 missing $m"; cat "$SERIAL9"; exit 1; }
+done
+test -s docs/verification/flow-dx11.png || { echo "FAIL: Suite 9 flow-dx11.png missing"; exit 1; }
+test -s docs/verification/flow-settings-system-about.png || { echo "FAIL: Suite 9 flow-settings-system-about.png missing"; exit 1; }
+
+echo "PASS: Suite 9 verified FlowDX v1.6.0 (Direct3D 11 + DXGI + WS2_32 + WinHTTP + BCrypt)!"
+echo "=== SUITE 9 (FLOWDX + NET + CRYPTO) SERIAL LOG ==="
+grep -E '\[FLOW-(DX|WIN)' "$SERIAL9"
+
+echo "ALL 9 PURE-FLOW FLOWOS v1.6.0 VERIFICATION SUITES PASSED!"
